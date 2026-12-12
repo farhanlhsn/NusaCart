@@ -12,14 +12,18 @@ services:
       TZ: Asia/Jakarta
     volumes:
       - mysql-data:/var/lib/mysql
+    # TCP ke 127.0.0.1, bukan socket "localhost": selama inisialisasi pertama mysqld sementara hanya membuka socket,
+    # sehingga ping lewat socket lolos terlalu dini dan backend gagal terhubung.
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
       interval: 5s
       timeout: 5s
       retries: 20
+      start_period: 30s
 
   backend:
     build: ./backend
+    restart: unless-stopped
     depends_on:
       mysql:
         condition: service_healthy
@@ -28,7 +32,7 @@ services:
       DB_URL: jdbc:mysql://mysql:3306/nusacart
       DB_USERNAME: root
       DB_PASSWORD: ${DB_PASSWORD}
-      JWT_SECRET: ${JWT_SECRET:?isi JWT_SECRET di .env (openssl rand -base64 64)}
+      JWT_SECRET: ${JWT_SECRET:?isi JWT_SECRET di .env (openssl rand -hex 64)}
       WHATSAPP_API_URL: ${WHATSAPP_API_URL:-}
       WHATSAPP_API_USERNAME: ${WHATSAPP_API_USERNAME:-}
       WHATSAPP_API_PASSWORD: ${WHATSAPP_API_PASSWORD:-}
@@ -39,6 +43,8 @@ services:
       PAYMENT_MANUAL_BANK_NAME: ${PAYMENT_MANUAL_BANK_NAME:?isi PAYMENT_MANUAL_BANK_NAME di .env}
       PAYMENT_MANUAL_ACCOUNT_NUMBER: ${PAYMENT_MANUAL_ACCOUNT_NUMBER:?isi PAYMENT_MANUAL_ACCOUNT_NUMBER di .env}
       PAYMENT_MANUAL_ACCOUNT_NAME: ${PAYMENT_MANUAL_ACCOUNT_NAME:?isi PAYMENT_MANUAL_ACCOUNT_NAME di .env}
+      # Kosong = zona JVM (TZ). Lihat README "Cutover zona waktu".
+      DB_TIME_ZONE: ${DB_TIME_ZONE:-}
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-}
       # Backend berada di balik nginx: pakai IP klien asli untuk pembatas laju (rate limiter).
@@ -51,6 +57,12 @@ services:
       context: ./Frontend/NusaCart
       args:
         VITE_API_BASE_URL: ""
+        # Kontak resmi yang tampil di situs; kosong = disembunyikan (lihat Frontend/NusaCart/.env.example).
+        VITE_CONTACT_EMAIL: ${VITE_CONTACT_EMAIL:-}
+        VITE_CONTACT_WHATSAPP: ${VITE_CONTACT_WHATSAPP:-}
+        VITE_CONTACT_PHONE_DISPLAY: ${VITE_CONTACT_PHONE_DISPLAY:-}
+        VITE_CONTACT_ADDRESS: ${VITE_CONTACT_ADDRESS:-}
+    restart: unless-stopped
     depends_on:
       - backend
     ports:

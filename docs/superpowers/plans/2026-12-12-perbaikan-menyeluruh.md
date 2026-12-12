@@ -214,7 +214,7 @@ Test baru di `backend/src/test/java/com/TryCatch/NusaCart/...` dan `backend/src/
 - [ ] **Step 1: Tulis tes yang gagal.** `ConfigurationTest.contextLoadsWithTestProfile()` dengan `@SpringBootTest @ActiveProfiles("test")` memastikan context hidup dan `jwtConfig.secretKey().getEncoded().length >= 64`. Tambahkan `JwtConfigTest.rejectsShortSecret()`: `new JwtConfig("pendek")` lalu `validate()` melempar `IllegalStateException`.
 - [ ] **Step 2:** `cd backend && mvn -q -B test`. Harapan: GAGAL (context mencoba MySQL / secret masih hard-coded).
 - [ ] **Step 3: Implementasi** sesuai daftar file. `application.properties` tidak lagi berisi host DB produksi, password, atau IP WA. Default `DB_URL` = `jdbc:mysql://localhost:3306/nusacart`.
-- [ ] **Step 4:** `mvn -q -B test`. Harapan: LULUS. Lalu cek `grep -rn "Atmin\|NusaCart@OTP\|Sinergi Bangun\|213\.210" backend/src` → kosong.
+- [ ] **Step 4:** `mvn -q -B test`. Harapan: LULUS. Lalu cari di `backend/src` password DB lama, password gateway WhatsApp lama, secret JWT lama, dan IP/host produksi lama (nilainya diambil dari riwayat git atau pengelola rahasia, jangan ditulis di dokumen ini) → tidak boleh ada yang tersisa.
 - [ ] **Step 5: Commit** `[Tahap 1] Pindahkan rahasia ke env dan tambah profil test H2`.
 
 ### Task 2: Aturan keamanan per method, peran ADMIN, dan format error seragam
