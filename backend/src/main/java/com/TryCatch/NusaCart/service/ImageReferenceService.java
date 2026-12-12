@@ -28,11 +28,16 @@ public class ImageReferenceService {
 
     /**
      * Menolak URL dari klien yang bukan file milik server untuk {@code type}, atau yang sudah dipakai
-     * entitas lain. {@code currentUrl} adalah gambar entitas yang sedang diubah (boleh dikirim ulang).
+     * entitas lain. {@code currentUrl} adalah gambar entitas yang sedang diubah (boleh dikirim ulang apa adanya).
      */
     public void requireClientUrl(String url, ImageUploadService.ImageType type, String currentUrl, String message) {
-        if (!imageUploadService.isManagedUrl(url, type)
-                || (!url.equals(currentUrl) && isReferenced(url))) {
+        if (url == null) {
+            throw new IllegalArgumentException(message);
+        }
+        if (url.equals(currentUrl)) {
+            return; // nilai yang sudah tersimpan (termasuk data lama/eksternal) tidak memblokir edit
+        }
+        if (!imageUploadService.isManagedUrl(url, type) || isReferenced(url)) {
             throw new IllegalArgumentException(message);
         }
     }

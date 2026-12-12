@@ -19,6 +19,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 import jakarta.servlet.ServletException;
 import jakarta.persistence.EntityNotFoundException;
@@ -130,6 +131,11 @@ public class GlobalExceptionHandler {
             default -> "Permintaan tidak valid";
         };
         return build(resolved, code, message);
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<Map<String, Object>> handleUploadTooLarge(MaxUploadSizeExceededException ex) {
+        return build(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "Ukuran file maksimal 5MB per gambar (total 30MB)");
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

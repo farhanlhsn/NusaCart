@@ -221,6 +221,33 @@ class ImageOwnershipTest {
         assertThat(file(theirs)).exists();
     }
 
+    @Test
+    void storeResaveKeepsLegacyExternalPicture() throws Exception {
+        UserEntity seller = seller();
+        String legacy = "https://cdn.example/lama.png";
+        TokoEntity toko = toko(seller, legacy);
+
+        mockMvc.perform(put("/api/toko/" + toko.getIdToko()).with(authentication(auth(seller, "SELLER")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"namaToko\":\"Nama Baru " + UUID.randomUUID() + "\",\"profilePictureToko\":\"" + legacy + "\"}"))
+                .andExpect(status().isOk());
+
+        assertThat(tokoRepository.findByIdToko(toko.getIdToko()).orElseThrow().getProfilePictureToko()).isEqualTo(legacy);
+    }
+
+    @Test
+    void productUpdateKeepsLegacyImageUrl() throws Exception {
+        UserEntity seller = seller();
+        String legacy = "/uploads/products/gambar-lama.PNG";
+        String b = newFile(ImageType.PRODUCT);
+        ProductEntity product = product(toko(seller, null), List.of(legacy, b));
+
+        putProduct(seller, product, "{\"existingImageUrls\":[\"" + legacy + "\"]}", null).andExpect(status().isOk());
+
+        assertThat(imagesOf(product)).containsExactly(legacy);
+        assertThat(file(b)).doesNotExist();
+    }
+
     private List<String> imagesOf(ProductEntity product) {
         return new TransactionTemplate(txManager).execute(status -> new ArrayList<>(
                 productRepository.findByProductId(product.getProductId()).orElseThrow().getImageUrls()));

@@ -29,6 +29,15 @@ class GlobalExceptionHandlerTest {
             .build();
 
     @Test
+    void oversizeUploadIs400NotServerError() throws Exception {
+        mockMvc.perform(get("/errors/too-large"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value("error"))
+                .andExpect(jsonPath("$.code").value("BAD_REQUEST"))
+                .andExpect(jsonPath("$.message").value("Ukuran file maksimal 5MB per gambar (total 30MB)"));
+    }
+
+    @Test
     void businessRuleIs422() throws Exception {
         mockMvc.perform(get("/errors/business"))
                 .andExpect(status().isUnprocessableEntity())
@@ -89,6 +98,7 @@ class GlobalExceptionHandlerTest {
                 case "business" -> new BusinessRuleException("Stok tidak cukup");
                 case "conflict" -> new ConflictException("Kode sudah dipakai");
                 case "not-found" -> new NotFoundException("Produk tidak ditemukan");
+                case "too-large" -> new org.springframework.web.multipart.MaxUploadSizeExceededException(5L * 1024 * 1024);
                 case "too-many" -> new TooManyRequestsException("Coba lagi nanti");
                 default -> new IllegalStateException("detail-internal: koneksi db ke 10.0.0.5 gagal");
             };
