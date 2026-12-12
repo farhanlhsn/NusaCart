@@ -2,6 +2,8 @@ package com.TryCatch.NusaCart.entity;
 
 import java.time.LocalDateTime;
 
+import org.hibernate.annotations.DynamicUpdate;
+
 import com.TryCatch.NusaCart.enums.UserRole;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
@@ -30,7 +32,9 @@ import java.util.Set;
 @NoArgsConstructor
 @Builder
 @Entity
-@Table(name = "users") 
+@Table(name = "users")
+// Hanya kolom yang berubah yang ditulis: entity yang dibaca sebelum reset password tidak menimpa hash baru.
+@DynamicUpdate
 public class UserEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -70,9 +74,11 @@ public class UserEntity {
      * Versi sesi. Disematkan sebagai claim {@code tv} di setiap token; token dengan versi lama ditolak.
      * Dinaikkan saat login, logout, ganti password/email/nomor, reset password, dan saat refresh token
      * dipakai ulang. Kolom nullable untuk baris lama: null dianggap 0.
+     * Hanya diubah lewat {@code UserRepository.incrementTokenVersion} (atomik); {@code updatable = false}
+     * mencegah entity usang menulis balik nilai lama.
      */
     @JsonIgnore
-    @Column(name = "token_version")
+    @Column(name = "token_version", updatable = false)
     @Builder.Default
     private Integer tokenVersion = 0;
 
@@ -94,11 +100,6 @@ public class UserEntity {
 
     public int tokenVersionOrZero() {
         return tokenVersion == null ? 0 : tokenVersion;
-    }
-
-    /** Membuat semua token yang sudah terbit untuk user ini tidak berlaku lagi. */
-    public void incrementTokenVersion() {
-        tokenVersion = tokenVersionOrZero() + 1;
     }
 
 }

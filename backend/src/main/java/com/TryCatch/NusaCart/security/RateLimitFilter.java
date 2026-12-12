@@ -65,7 +65,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
         String path = path(request);
-        long retryAfter = rateLimiter.tryAcquire(path + "|" + clientKey(request.getRemoteAddr()),
+        long retryAfter = rateLimiter.tryAcquire(path, clientKey(request.getRemoteAddr()),
                 LIMITS_PER_MINUTE.get(path), MINUTE);
         if (retryAfter > 0) {
             log.debug("Rate limit tercapai untuk {} dari {}", path, request.getRemoteAddr());

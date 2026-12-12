@@ -124,12 +124,13 @@ public class UserService {
 
     /**
      * Mencabut semua sesi user: access token yang sudah terbit ditolak karena tokenVersion naik, dan
-     * refresh token dihapus.
+     * refresh token dihapus. tokenVersion dinaikkan atomik di DB (yang juga mengunci baris user sampai
+     * transaksi selesai), lalu nilai barunya disalin ke entity untuk token yang akan diterbitkan.
      */
     @Transactional
     public void revokeSessions(UserEntity user) {
-        user.incrementTokenVersion();
-        userRepository.save(user);
+        userRepository.incrementTokenVersion(user.getUserId());
+        user.setTokenVersion(userRepository.findTokenVersion(user.getUserId()));
         refreshTokenRepository.deleteByUser(user);
     }
 

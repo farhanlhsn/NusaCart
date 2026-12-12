@@ -11,8 +11,16 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import javax.crypto.SecretKey;
 
@@ -24,6 +32,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
@@ -60,6 +69,12 @@ class SessionSecurityTest {
 
     @Autowired
     private SecretKey secretKey;
+
+    @Autowired
+    private JwtUtil jwtUtil;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @MockBean
     private WhatsAppClient whatsAppClient;
@@ -146,11 +161,60 @@ class SessionSecurityTest {
         String secondAccess = cookie(rotated, "access_token");
         assertThat(secondRefresh).isNotEqualTo(firstRefresh);
         profile(secondAccess).andExpect(status().isOk());
+        rotatedSecondsAgo(user, 31);
 
-        // Refresh token yang sudah dirotasi dipakai lagi: dianggap dicuri, semua sesi dicabut.
+        // Refresh token yang sudah dirotasi dipakai lagi setelah masa tenggang: dianggap dicuri,
+        // semua sesi dicabut.
         refresh(firstRefresh).andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
         refresh(secondRefresh).andExpect(status().isUnauthorized());
         profile(secondAccess).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void concurrentRefreshWithinGraceDoesNotRevoke() throws Exception {
+        UserEntity user = createVerifiedUser(userRepository, passwordEncoder, PASSWORD);
+        String firstRefresh = cookie(login(user.getEmail(), PASSWORD), "refresh_token");
+
+        MockHttpServletResponse winner = refresh(firstRefresh).andExpect(status().isOk()).andReturn().getResponse();
+        rotatedSecondsAgo(user, 29);
+
+        // Tab kedua mengirim cookie lama dalam 30 detik setelah rotasi: ditolak tanpa token baru,
+        // tetapi sesi pemenang tetap hidup.
+        MockHttpServletResponse loser = refresh(firstRefresh)
+                .andExpect(status().isUnauthorized()).andReturn().getResponse();
+        assertThat(loser.getHeaders(HttpHeaders.SET_COOKIE)).isEmpty();
+        profile(cookie(winner, "access_token")).andExpect(status().isOk());
+        refresh(cookie(winner, "refresh_token")).andExpect(status().isOk());
+    }
+
+    @Test
+    void parallelRefreshesKeepOneSession() throws Exception {
+        UserEntity user = createVerifiedUser(userRepository, passwordEncoder, PASSWORD);
+        String refreshToken = cookie(login(user.getEmail(), PASSWORD), "refresh_token");
+
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService tabs = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<MockHttpServletResponse>> results = new ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                results.add(tabs.submit(() -> {
+                    start.await();
+                    return refresh(refreshToken).andReturn().getResponse();
+                }));
+            }
+            start.countDown();
+            List<MockHttpServletResponse> responses = new ArrayList<>();
+            for (Future<MockHttpServletResponse> result : results) {
+                responses.add(result.get(10, TimeUnit.SECONDS));
+            }
+
+            assertThat(responses).extracting(MockHttpServletResponse::getStatus).containsExactlyInAnyOrder(200, 401);
+            MockHttpServletResponse winner = responses.stream().filter(r -> r.getStatus() == 200).findFirst().orElseThrow();
+            profile(cookie(winner, "access_token")).andExpect(status().isOk());
+            refresh(cookie(winner, "refresh_token")).andExpect(status().isOk());
+        } finally {
+            tabs.shutdownNow();
+        }
     }
 
     @Test
@@ -164,6 +228,13 @@ class SessionSecurityTest {
         refresh(cookie(first, "refresh_token")).andExpect(status().isUnauthorized());
         profile(cookie(second, "access_token")).andExpect(status().isOk());
         refresh(cookie(second, "refresh_token")).andExpect(status().isOk());
+    }
+
+    /** Menggeser waktu rotasi terakhir refresh token user ini ke {@code seconds} detik yang lalu. */
+    private void rotatedSecondsAgo(UserEntity user, long seconds) {
+        LocalDateTime rotatedAt = LocalDateTime.now().minusSeconds(seconds);
+        jdbcTemplate.update("update refresh_tokens set expired_at = ? where user_id = ?",
+                Timestamp.valueOf(rotatedAt.plus(jwtUtil.getRefreshTokenTtl())), user.getUserId());
     }
 
     private MockHttpServletResponse login(String email, String password) throws Exception {

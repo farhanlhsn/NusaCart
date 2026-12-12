@@ -1,4 +1,5 @@
 package com.TryCatch.NusaCart.service;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.Map;
@@ -41,6 +42,9 @@ import org.springframework.security.authentication.BadCredentialsException;
 @Service
 @Slf4j
 public class AuthService {
+    /** Masa tenggang setelah rotasi: refresh token lama yang datang bersamaan tidak dianggap dicuri. */
+    static final Duration ROTATION_GRACE = Duration.ofSeconds(30);
+
     @Autowired
     UserRepository userRepository;
     
@@ -82,7 +86,9 @@ public class AuthService {
         
         log.info("Login attempt for email: {}", request.getEmail());
         
-        Optional<UserEntity> userOpt = userRepository.findByEmail(request.getEmail());
+        // Baris user dikunci sampai login selesai: reset password atau perubahan profil yang berjalan
+        // bersamaan menunggu, dan login yang mulai sesudahnya membaca hash password yang baru.
+        Optional<UserEntity> userOpt = userRepository.findByEmailForUpdate(request.getEmail());
         
         // Pesan sama untuk email tak dikenal maupun password salah
         if (!userOpt.isPresent() || !passwordEncoder.matches(request.getPassword(), userOpt.get().getPassword())) {
@@ -248,7 +254,8 @@ public class AuthService {
     /**
      * Merotasi refresh token: token lama diganti token baru dan access token baru diterbitkan. Kosong
      * jika token tidak sah, kedaluwarsa, atau sesinya sudah dicabut. Refresh token lama yang dipakai
-     * ulang setelah dirotasi dianggap bocor: semua sesi user dicabut.
+     * ulang lebih dari {@link #ROTATION_GRACE} setelah rotasi terakhir dianggap bocor: semua sesi user
+     * dicabut. Dalam masa tenggang itu (refresh bersamaan dari dua tab) hanya ditolak.
      */
     @Transactional
     public Optional<SessionTokens> refreshSession(String refreshToken) {
@@ -266,10 +273,21 @@ public class AuthService {
                     now.plus(jwtUtil.getAccessTokenTtl())));
         }
         // Versi sesinya masih berlaku, tetapi bukan token yang tersimpan: token ini sudah pernah dirotasi.
-        if (refreshTokenRepository.existsByUser(user)) {
-            log.warn("Refresh token lama dipakai ulang untuk user {}; semua sesi dicabut", user.getUserId());
-            userService.revokeSessions(user);
+        Optional<RefreshTokenEntity> stored = refreshTokenRepository.findFirstByUserOrderByExpiredAtDesc(user);
+        if (stored.isEmpty()) {
+            return Optional.empty();
         }
+        // Rotasi selalu menyetel expiredAt = waktu rotasi + TTL, jadi waktu rotasi terakhir bisa dihitung balik.
+        LocalDateTime lastRotation = stored.get().getExpiredAt().minus(jwtUtil.getRefreshTokenTtl());
+        if (lastRotation.isAfter(now.minus(ROTATION_GRACE))) {
+            // Dua tab me-refresh bersamaan dengan cookie yang sama: yang kalah ditolak tanpa token baru,
+            // sesi pemenang tidak ikut dicabut.
+            log.info("Refresh token lama user {} dipakai lagi dalam masa tenggang rotasi; ditolak tanpa mencabut sesi",
+                    user.getUserId());
+            return Optional.empty();
+        }
+        log.warn("Refresh token lama dipakai ulang untuk user {}; semua sesi dicabut", user.getUserId());
+        userService.revokeSessions(user);
         return Optional.empty();
     }
 
@@ -296,6 +314,8 @@ public class AuthService {
             log.debug("Refresh token ditolak: {}", e.getClass().getSimpleName());
             return Optional.empty();
         }
-        return userRepository.findById(userId).filter(user -> user.tokenVersionOrZero() == tokenVersion);
+        // Dikunci: refresh/logout bersamaan untuk user yang sama berjalan satu per satu, dengan urutan
+        // kunci yang sama seperti login (users lalu refresh_tokens).
+        return userRepository.findByUserIdForUpdate(userId).filter(user -> user.tokenVersionOrZero() == tokenVersion);
     }
 }

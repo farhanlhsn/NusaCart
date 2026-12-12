@@ -1,6 +1,7 @@
 package com.TryCatch.NusaCart.repository;
 
 import java.time.LocalDateTime;
+import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
@@ -16,7 +17,8 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshTokenEntity
 
     boolean existsByUserAndTokenHash(UserEntity user, String tokenHash);
 
-    boolean existsByUser(UserEntity user);
+    /** Baris terbaru milik user; expiredAt-nya menandai waktu rotasi terakhir (rotasi + TTL). */
+    Optional<RefreshTokenEntity> findFirstByUserOrderByExpiredAtDesc(UserEntity user);
 
     /**
      * Rotasi atomik: mengganti hash hanya jika hash lama masih tersimpan. 0 berarti token itu sudah
