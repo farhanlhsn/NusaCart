@@ -75,6 +75,8 @@ const ProductDetail = () => {
   }
 
   const product = currentProduct;
+  // Backend (ProductResponseDTO) mengirim nama toko sebagai `namaToko`.
+  const storeName = product.namaToko || product.tokoName || 'Toko';
   const active = product.isActive !== false;
   const inStock = (product.stock ?? 0) > 0;
   const canBuy = active && inStock;
@@ -190,7 +192,7 @@ const ProductDetail = () => {
             <p className="text-gray-700">
               <span className="font-medium">Toko:</span>{' '}
               <Link to={`/toko/${product.idToko}`} className="text-blue-600 hover:underline">
-                {product.tokoName}
+                {storeName}
               </Link>
             </p>
             {product.categoryName && (
@@ -259,12 +261,12 @@ const ProductDetail = () => {
             <div className="mt-4 border-t pt-4">
               <ChatButton
                 storeId={product.idToko}
-                storeName={product.tokoName}
+                storeName={storeName}
                 variant="outline"
                 className="w-full justify-center"
                 size="large"
               >
-                Chat dengan Toko {product.tokoName}
+                Chat dengan Toko {storeName}
               </ChatButton>
             </div>
           </div>
