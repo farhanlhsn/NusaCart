@@ -32,6 +32,8 @@ const useSellerStore = create((set, get) => ({
   orderPage: EMPTY_PAGE,
   ordersLoading: false,
   ordersError: null,
+  /** Query daftar pesanan terakhir yang diminta: `{ status, page }`. */
+  ordersQuery: null,
   /** id pesanan yang sedang diubah statusnya. */
   busyOrderId: null,
 
@@ -89,7 +91,7 @@ const useSellerStore = create((set, get) => ({
   fetchOrders: async ({ status = '', page = 0 } = {}) => {
     const generation = getSessionGeneration();
     const seq = ++orderSeq;
-    set({ ordersLoading: true, ordersError: null });
+    set({ ordersLoading: true, ordersError: null, ordersQuery: { status, page } });
     try {
       const response = await sellerOrderAPI.list({ status: status || undefined, page, size: ORDER_PAGE_SIZE });
       if (generation !== getSessionGeneration() || seq !== orderSeq) return;
@@ -102,16 +104,20 @@ const useSellerStore = create((set, get) => ({
   },
 
   /**
-   * Jalankan aksi seller (`confirmPayment`, `process`, `ship`, `deliver`, `cancel`) lalu ganti pesanan di daftar
-   * dengan versi terbaru dari server. Melempar error dengan pesan backend.
+   * Jalankan aksi seller (`confirmPayment`, `process`, `ship`, `deliver`, `cancel`). Pesanan di daftar langsung
+   * diganti versi terbaru, lalu halaman yang sama dimuat ulang: dengan filter status, pesanan yang pindah status
+   * harus keluar dari daftar dan isi/jumlah halaman berikutnya bergeser. Melempar error dengan pesan backend.
    */
   runOrderAction: async (orderId, action, ...args) => {
     const generation = getSessionGeneration();
     set({ busyOrderId: orderId });
     try {
       const updated = unwrap(await sellerOrderAPI[action](orderId, ...args));
-      if (generation === getSessionGeneration() && updated?.id) {
-        set((state) => ({ orders: state.orders.map((o) => (o.id === updated.id ? updated : o)) }));
+      if (generation === getSessionGeneration()) {
+        if (updated?.id) {
+          set((state) => ({ orders: state.orders.map((o) => (o.id === updated.id ? updated : o)) }));
+        }
+        get().fetchOrders(get().ordersQuery ?? {});
       }
       return updated;
     } finally {

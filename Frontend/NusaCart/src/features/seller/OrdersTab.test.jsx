@@ -60,16 +60,18 @@ const renderTab = (path = '/seller/orders') => {
 const findCard = (id) => screen.findByRole('article', { name: `Pesanan #${id}` });
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  // reset (bukan clear): antrean mockResolvedValueOnce yang belum terpakai tidak bocor ke tes berikutnya.
+  vi.resetAllMocks();
   useSellerStore.setState(useSellerStore.getInitialState(), true);
 });
 
 describe('OrdersTab', () => {
   it('PENDING_PAYMENT + WAITING_CONFIRMATION: tombol Konfirmasi Pembayaran, nama pembeli, alamat, dan item tampil', async () => {
-    sellerOrderAPI.list.mockResolvedValue(pageOf([
-      order(1, { paymentStatus: 'WAITING_CONFIRMATION', buyerMarkedPaidAt: '2026-12-10T10:00:00' }),
-    ]));
-    sellerOrderAPI.confirmPayment.mockResolvedValue({ data: order(1, { orderStatus: 'PAID', paymentStatus: 'PAID' }) });
+    const confirmed = order(1, { orderStatus: 'PAID', paymentStatus: 'PAID' });
+    sellerOrderAPI.list
+      .mockResolvedValueOnce(pageOf([order(1, { paymentStatus: 'WAITING_CONFIRMATION', buyerMarkedPaidAt: '2026-12-10T10:00:00' })]))
+      .mockResolvedValue(pageOf([confirmed]));
+    sellerOrderAPI.confirmPayment.mockResolvedValue({ data: confirmed });
     renderTab();
 
     const card = await findCard(1);
@@ -89,10 +91,11 @@ describe('OrdersTab', () => {
   });
 
   it('PROCESSING menampilkan Kirim; submit modal Kirim tanpa resi tidak memanggil API', async () => {
-    sellerOrderAPI.list.mockResolvedValue(pageOf([order(2, { orderStatus: 'PROCESSING', paymentStatus: 'PAID' })]));
-    sellerOrderAPI.ship.mockResolvedValue({
-      data: order(2, { orderStatus: 'SHIPPED', paymentStatus: 'PAID', courier: 'JNE', trackingNumber: 'JNE123' }),
-    });
+    const shipped = order(2, { orderStatus: 'SHIPPED', paymentStatus: 'PAID', courier: 'JNE', trackingNumber: 'JNE123' });
+    sellerOrderAPI.list
+      .mockResolvedValueOnce(pageOf([order(2, { orderStatus: 'PROCESSING', paymentStatus: 'PAID' })]))
+      .mockResolvedValue(pageOf([shipped]));
+    sellerOrderAPI.ship.mockResolvedValue({ data: shipped });
     renderTab();
 
     const card = await findCard(2);
@@ -115,10 +118,11 @@ describe('OrdersTab', () => {
   });
 
   it('Batalkan mewajibkan alasan; pesanan lunas yang dibatalkan menampilkan catatan pengembalian dana', async () => {
-    sellerOrderAPI.list.mockResolvedValue(pageOf([order(3, { orderStatus: 'PAID', paymentStatus: 'PAID' })]));
-    sellerOrderAPI.cancel.mockResolvedValue({
-      data: order(3, { orderStatus: 'CANCELLED', paymentStatus: 'REFUND_REQUIRED', cancelReason: 'Stok habis' }),
-    });
+    const cancelled = order(3, { orderStatus: 'CANCELLED', paymentStatus: 'REFUND_REQUIRED', cancelReason: 'Stok habis' });
+    sellerOrderAPI.list
+      .mockResolvedValueOnce(pageOf([order(3, { orderStatus: 'PAID', paymentStatus: 'PAID' })]))
+      .mockResolvedValue(pageOf([cancelled]));
+    sellerOrderAPI.cancel.mockResolvedValue({ data: cancelled });
     renderTab();
 
     fireEvent.click(within(await findCard(3)).getByRole('button', { name: 'Batalkan' }));
@@ -149,6 +153,44 @@ describe('OrdersTab', () => {
     await waitFor(() => expect(sellerOrderAPI.list).toHaveBeenLastCalledWith({ status: 'PROCESSING', page: 0, size: 10 }));
     expect(router.state.location.search).toBe('?status=PROCESSING');
     expect(screen.getByRole('button', { name: 'Diproses' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('dengan filter status, aksi yang berhasil memuat ulang halaman sehingga pesanan yang pindah status hilang', async () => {
+    const paid = (id) => order(id, { orderStatus: 'PAID', paymentStatus: 'PAID' });
+    sellerOrderAPI.list.mockResolvedValueOnce(pageOf([paid(5), paid(6)])).mockResolvedValue(pageOf([paid(6)]));
+    sellerOrderAPI.process.mockResolvedValue({ data: order(5, { orderStatus: 'PROCESSING', paymentStatus: 'PAID' }) });
+    renderTab('/seller/orders?status=PAID');
+
+    fireEvent.click(within(await findCard(5)).getByRole('button', { name: 'Proses' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Ya, Proses' }));
+
+    await waitFor(() => expect(sellerOrderAPI.process).toHaveBeenCalledWith(5));
+    await waitFor(() => expect(sellerOrderAPI.list).toHaveBeenCalledTimes(2));
+    expect(sellerOrderAPI.list).toHaveBeenLastCalledWith({ status: 'PAID', page: 0, size: 10 });
+    await waitFor(() => expect(screen.queryByRole('article', { name: 'Pesanan #5' })).not.toBeInTheDocument());
+    expect(screen.getByRole('article', { name: 'Pesanan #6' })).toBeInTheDocument();
+  });
+
+  it('halaman yang kosong setelah dimuat ulang mundur ke halaman terakhir yang masih ada', async () => {
+    const paid = (id) => order(id, { orderStatus: 'PAID', paymentStatus: 'PAID' });
+    sellerOrderAPI.list
+      .mockResolvedValueOnce({ data: { content: [paid(11)], page: 1, size: 10, totalElements: 11, totalPages: 2 } })
+      .mockResolvedValueOnce({ data: { content: [], page: 1, size: 10, totalElements: 10, totalPages: 1 } })
+      .mockResolvedValue({ data: { content: [paid(1)], page: 0, size: 10, totalElements: 10, totalPages: 1 } });
+    sellerOrderAPI.process.mockResolvedValue({ data: order(11, { orderStatus: 'PROCESSING', paymentStatus: 'PAID' }) });
+    const router = renderTab('/seller/orders?status=PAID&page=2');
+
+    // Dibuka langsung di halaman 2: tidak boleh dianggap halaman kosong sebelum datanya dimuat.
+    const card = await findCard(11);
+    expect(sellerOrderAPI.list).toHaveBeenCalledWith({ status: 'PAID', page: 1, size: 10 });
+    expect(router.state.location.search).toBe('?status=PAID&page=2');
+
+    fireEvent.click(within(card).getByRole('button', { name: 'Proses' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Ya, Proses' }));
+
+    await waitFor(() => expect(router.state.location.search).toBe('?status=PAID'));
+    expect(sellerOrderAPI.list).toHaveBeenLastCalledWith({ status: 'PAID', page: 0, size: 10 });
+    expect(await findCard(1)).toBeInTheDocument();
   });
 
   it('galat aksi menampilkan pesan backend dan memuat ulang daftar', async () => {

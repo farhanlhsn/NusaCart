@@ -162,6 +162,8 @@ function OrderCard({ order, busy, onAction }) {
 
 const readStatus = (value) => (ORDER_STATUSES.includes(value) ? value : '');
 const readPageParam = (value) => Math.max(0, (Number.parseInt(value, 10) || 1) - 1);
+/** Parameter URL: `status` bila ada filter, `page` 1-based bila bukan halaman pertama. */
+const toSearch = (status, page) => ({ ...(status ? { status } : {}), ...(page > 0 ? { page: String(page + 1) } : {}) });
 
 /** Menu Pesanan seller: filter status, paginasi, dan aksi sesuai transisi status. */
 export default function OrdersTab() {
@@ -175,6 +177,7 @@ export default function OrdersTab() {
   const loading = useSellerStore((s) => s.ordersLoading);
   const error = useSellerStore((s) => s.ordersError);
   const busyOrderId = useSellerStore((s) => s.busyOrderId);
+  const ordersQuery = useSellerStore((s) => s.ordersQuery);
   const fetchOrders = useSellerStore((s) => s.fetchOrders);
   const runOrderAction = useSellerStore((s) => s.runOrderAction);
 
@@ -185,12 +188,20 @@ export default function OrdersTab() {
     reload();
   }, [reload]);
 
+  // Halaman ini kosong setelah dimuat (mis. semua pesanannya pindah status lewat aksi): mundur ke halaman terakhir
+  // yang masih ada. Hanya bila data yang tampil memang hasil query saat ini.
+  const showingCurrentQuery =
+    !loading && !error && ordersQuery?.status === status && ordersQuery?.page === page;
+  const lastPage = Math.max(0, orderPage.totalPages - 1);
+  useEffect(() => {
+    if (showingCurrentQuery && orders.length === 0 && lastPage < page) {
+      setParams(toSearch(status, lastPage), { replace: true });
+    }
+  }, [showingCurrentQuery, orders.length, lastPage, page, status, setParams]);
+
   const changeQuery = (next) => {
     const merged = { status, page, ...next };
-    const search = {};
-    if (merged.status) search.status = merged.status;
-    if (merged.page > 0) search.page = String(merged.page + 1);
-    setParams(search);
+    setParams(toSearch(merged.status, merged.page));
   };
 
   /** Jalankan aksi; mengembalikan null bila berhasil, atau `{ message, forbidden }`. */
