@@ -51,6 +51,25 @@ describe('ChatPage', () => {
     expect(screen.queryByText(/Pesan terakhir/)).not.toBeInTheDocument();
   });
 
+  it('saat muat pertama menampilkan spinner, bukan keadaan kosong', async () => {
+    let resolve;
+    chatAPI.conversations.mockReturnValue(new Promise((r) => { resolve = r; }));
+    renderPage();
+    expect(await screen.findByText('Memuat percakapan')).toBeInTheDocument();
+    expect(screen.queryByText('Belum ada percakapan')).not.toBeInTheDocument();
+    await act(async () => resolve({ data: [] }));
+  });
+
+  it('galat muat pertama menampilkan ErrorState dan Coba lagi memuat ulang', async () => {
+    chatAPI.conversations.mockRejectedValueOnce(Object.assign(new Error('x'), { response: { data: { message: 'Server sedang bermasalah' } } }));
+    renderPage();
+    expect(await screen.findByText('Server sedang bermasalah')).toBeInTheDocument();
+    expect(screen.queryByText('Belum ada percakapan')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Coba lagi' }));
+    expect(await screen.findByText('Halo kak')).toBeInTheDocument();
+    expect(chatAPI.conversations).toHaveBeenCalledTimes(2);
+  });
+
   it('menampilkan percakapan nyata dari API', async () => {
     renderPage();
     expect(await screen.findByText('Halo kak')).toBeInTheDocument();

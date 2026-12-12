@@ -52,6 +52,16 @@ describe('chatStore data', () => {
     expect(tokoAPI.getById).not.toHaveBeenCalled();
   });
 
+  it('permintaan daftar tidak ditumpuk saat masih berjalan', async () => {
+    let resolve;
+    chatAPI.conversations.mockReturnValue(new Promise((r) => { resolve = r; }));
+    const a = useChatStore.getState().fetchConversations({ silent: true });
+    const b = useChatStore.getState().fetchConversations({ silent: true });
+    resolve({ data: [conv()] });
+    await Promise.all([a, b]);
+    expect(chatAPI.conversations).toHaveBeenCalledTimes(1);
+  });
+
   it('daftar kosong tetap kosong', async () => {
     chatAPI.conversations.mockResolvedValue({ data: [] });
     await useChatStore.getState().fetchConversations();

@@ -41,6 +41,7 @@ let intervalId = null;
 let polling = false;
 let tick = 0;
 const inFlightHistory = new Set();
+let listRequest = null; // { generation, promise } permintaan daftar yang sedang berjalan
 
 const isVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
 const clearTimer = () => {
@@ -54,10 +55,11 @@ const useChatStore = create((set, get) => {
     if (id) get().fetchHistory(id, { silent: true });
   };
 
-  const armTimer = () => {
+  // Muat pertama kali (`silent: false`) menampilkan spinner/galat; muat ulang dan polling selalu senyap.
+  const armTimer = ({ silent = true } = {}) => {
     clearTimer();
     tick = 0;
-    get().fetchConversations({ silent: true });
+    get().fetchConversations({ silent });
     pollActive();
     intervalId = setInterval(() => {
       tick += 1;
@@ -83,24 +85,35 @@ const useChatStore = create((set, get) => {
     clearError: () => set({ error: null }),
 
     /** Daftar percakapan nyata. `silent` (polling) tidak menyalakan spinner dan tidak menampilkan galat. */
-    fetchConversations: async ({ silent = false } = {}) => {
+    fetchConversations: ({ silent = false } = {}) => {
       const generation = getSessionGeneration();
-      if (!silent) set({ loading: true, error: null });
-      try {
-        const list = (unwrap(await chatAPI.conversations()) ?? []).map(toConversation);
-        if (generation !== getSessionGeneration()) return [];
-        set((state) => {
-          const current = state.currentConversation;
-          const fresh = current ? list.find((c) => c.id === current.id) : null;
-          return { conversations: list, loading: false, currentConversation: fresh ?? current };
-        });
-        return list;
-      } catch (error) {
-        if (generation !== getSessionGeneration()) return [];
-        if (silent) return get().conversations;
-        set({ error: getErrorMessage(error, 'Percakapan belum bisa dimuat. Silakan coba lagi.'), loading: false });
-        return [];
+      // Permintaan daftar tidak ditumpuk: pemanggil memakai permintaan yang sedang berjalan.
+      if (listRequest && listRequest.generation === generation) {
+        if (!silent) set({ loading: true, error: null });
+        return listRequest.promise;
       }
+      if (!silent) set({ loading: true, error: null });
+      const promise = (async () => {
+        try {
+          const list = (unwrap(await chatAPI.conversations()) ?? []).map(toConversation);
+          if (generation !== getSessionGeneration()) return [];
+          set((state) => {
+            const current = state.currentConversation;
+            const fresh = current ? list.find((c) => c.id === current.id) : null;
+            return { conversations: list, loading: false, error: null, currentConversation: fresh ?? current };
+          });
+          return list;
+        } catch (error) {
+          if (generation !== getSessionGeneration()) return [];
+          if (silent && !get().loading) return get().conversations;
+          set({ error: getErrorMessage(error, 'Percakapan belum bisa dimuat. Silakan coba lagi.'), loading: false });
+          return [];
+        } finally {
+          if (listRequest?.promise === promise) listRequest = null;
+        }
+      })();
+      listRequest = { generation, promise };
+      return promise;
     },
 
     /** Riwayat dengan satu lawan bicara; selalu diambil dari server (tidak ada cache permanen). */
@@ -193,7 +206,7 @@ const useChatStore = create((set, get) => {
       if (polling) return;
       polling = true;
       document.addEventListener('visibilitychange', onVisibilityChange);
-      if (isVisible()) armTimer();
+      if (isVisible()) armTimer({ silent: false });
     },
 
     stopPolling: () => {
