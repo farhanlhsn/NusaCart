@@ -1,143 +1,155 @@
 package com.TryCatch.NusaCart.exception;
 
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.NoSuchElementException;
+import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
-import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.ErrorResponse;
+import org.springframework.web.ErrorResponseException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
-import io.jsonwebtoken.ExpiredJwtException;
-import io.jsonwebtoken.MalformedJwtException;
-import io.jsonwebtoken.SignatureException;
-import io.jsonwebtoken.UnsupportedJwtException;
+import jakarta.servlet.ServletException;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.extern.slf4j.Slf4j;
 
+/**
+ * Semua error 4xx/5xx memakai bentuk:
+ * {"status":"error","message":"...","code":"...","fieldErrors":{...}}.
+ */
 @RestControllerAdvice
 @Slf4j
 public class GlobalExceptionHandler {
-    
-    // Handle JWT specific exceptions
-    @ExceptionHandler({ExpiredJwtException.class})
-    public ResponseEntity<Map<String, String>> handleExpiredJwtException(ExpiredJwtException ex) {
-        log.error("JWT token expired: {}", ex.getMessage());
-        Map<String, String> response = new HashMap<>();
-        response.put("status", "error");
-        response.put("message", "Token sudah kadaluarsa, silakan login kembali");
-        response.put("error_code", "TOKEN_EXPIRED");
-        return new ResponseEntity<>(response, HttpStatus.UNAUTHORIZED);
-    }
-    
-    @ExceptionHandler({MalformedJwtException.class, SignatureException.class, UnsupportedJwtException.class})
-    public ResponseEntity<Map<String, String>> handleInvalidJwtException(Exception ex) {
-        log.error("Invalid JWT token: {}", ex.getMessage());
-        Map<String, String> response = new HashMap<>();
-        response.put("status", "error");
-        response.put("message", "Token tidak valid, silakan login kembali");
-        response.put("error_code", "INVALID_TOKEN");
-        return new ResponseEntity<>(response, HttpStatus.UNAUTHORIZED);
-    }
-    
-    // Handle Spring Security Authentication exceptions
-    @ExceptionHandler(AuthenticationException.class)
-    public ResponseEntity<Map<String, String>> handleAuthenticationException(AuthenticationException ex) {
-        log.error("Authentication exception: {}", ex.getMessage());
-        Map<String, String> response = new HashMap<>();
-        response.put("status", "error");
-        response.put("message", "Autentikasi gagal: " + ex.getMessage());
-        response.put("error_code", "AUTHENTICATION_FAILED");
-        return new ResponseEntity<>(response, HttpStatus.UNAUTHORIZED);
-    }
-    
-    @ExceptionHandler(AuthenticationCredentialsNotFoundException.class)
-    public ResponseEntity<Map<String, String>> handleAuthenticationCredentialsNotFoundException(
-            AuthenticationCredentialsNotFoundException ex) {
-        log.error("Authentication credentials not found exception: {}", ex.getMessage());
-        Map<String, String> response = new HashMap<>();
-        response.put("status", "error");
-        response.put("message", ex.getMessage());
-        response.put("error_code", "CREDENTIALS_NOT_FOUND");
-        return new ResponseEntity<>(response, HttpStatus.UNAUTHORIZED);
-    }
-    
-    @ExceptionHandler(AccessDeniedException.class)
-    public ResponseEntity<Map<String, String>> handleAccessDeniedException(AccessDeniedException ex) {
-        log.error("Access denied exception: {}", ex.getMessage());
-        Map<String, String> response = new HashMap<>();
-        response.put("status", "error");
-        response.put("message", "Akses ditolak: " + ex.getMessage());
-        response.put("error_code", "ACCESS_DENIED");
-        return new ResponseEntity<>(response, HttpStatus.FORBIDDEN);
-    }
-    
-    // Handle Entity not found
-    @ExceptionHandler(EntityNotFoundException.class)
-    public ResponseEntity<Map<String, String>> handleEntityNotFoundException(EntityNotFoundException ex) {
-        log.error("Entity not found exception: {}", ex.getMessage());
-        Map<String, String> response = new HashMap<>();
-        response.put("status", "error");
-        response.put("message", ex.getMessage());
-        response.put("error_code", "ENTITY_NOT_FOUND");
-        return new ResponseEntity<>(response, HttpStatus.NOT_FOUND);
-    }
-    
-    // Handle validation errors
-    @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<Map<String, String>> handleIllegalArgumentException(IllegalArgumentException ex) {
-        log.error("Illegal argument exception: {}", ex.getMessage());
-        Map<String, String> response = new HashMap<>();
-        response.put("status", "error");
-        response.put("message", ex.getMessage());
-        response.put("error_code", "INVALID_ARGUMENT");
-        return new ResponseEntity<>(response, HttpStatus.BAD_REQUEST);
-    }
-    
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<Map<String, Object>> handleValidationExceptions(MethodArgumentNotValidException ex) {
-        log.error("Validation exception: {}", ex.getMessage());
-        Map<String, Object> response = new HashMap<>();
-        Map<String, String> errors = new HashMap<>();
-        
-        ex.getBindingResult().getAllErrors().forEach(error -> {
-            String fieldName = ((FieldError) error).getField();
-            String errorMessage = error.getDefaultMessage();
-            errors.put(fieldName, errorMessage);
-        });
-        
-        response.put("status", "error");
-        response.put("message", "Validasi gagal");
-        response.put("error_code", "VALIDATION_FAILED");
-        response.put("errors", errors);
-        
-        return new ResponseEntity<>(response, HttpStatus.BAD_REQUEST);
-    }
-    
-    // Handle generic runtime exceptions
-    @ExceptionHandler(RuntimeException.class)
-    public ResponseEntity<Map<String, String>> handleRuntimeException(RuntimeException ex) {
-        log.error("Runtime exception: {}", ex.getMessage(), ex);
-        Map<String, String> response = new HashMap<>();
-        response.put("status", "error");
-        response.put("message", ex.getMessage());
-        response.put("error_code", "RUNTIME_ERROR");
-        return new ResponseEntity<>(response, HttpStatus.BAD_REQUEST);
+
+    private ResponseEntity<Map<String, Object>> build(HttpStatus status, String code, String message) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("status", "error");
+        body.put("message", message);
+        body.put("code", code);
+        return ResponseEntity.status(status).body(body);
     }
 
-    // Handle all other exceptions
-    // @ExceptionHandler(Exception.class)
-    // public ResponseEntity<Map<String, String>> handleGlobalException(Exception ex) {
-    //     log.error("Unhandled exception: {}", ex.getMessage(), ex);
-    //     Map<String, String> response = new HashMap<>();
-    //     response.put("status", "error");
-    //     response.put("message", "Terjadi kesalahan pada server");
-    //     response.put("error_code", "INTERNAL_SERVER_ERROR");
-    //     return new ResponseEntity<>(response, HttpStatus.INTERNAL_SERVER_ERROR);
-    // }
+    @ExceptionHandler(NotFoundException.class)
+    public ResponseEntity<Map<String, Object>> handleNotFound(NotFoundException ex) {
+        return build(HttpStatus.NOT_FOUND, "NOT_FOUND", ex.getMessage());
+    }
+
+    // Service lama memakai Optional.orElseThrow() polos; itu berarti data tidak ada.
+    @ExceptionHandler({EntityNotFoundException.class, NoSuchElementException.class})
+    public ResponseEntity<Map<String, Object>> handleEntityNotFound(RuntimeException ex) {
+        String message = ex instanceof NoSuchElementException ? "Data tidak ditemukan" : ex.getMessage();
+        return build(HttpStatus.NOT_FOUND, "NOT_FOUND", message);
+    }
+
+    @ExceptionHandler(ForbiddenException.class)
+    public ResponseEntity<Map<String, Object>> handleForbidden(ForbiddenException ex) {
+        return build(HttpStatus.FORBIDDEN, "FORBIDDEN", ex.getMessage());
+    }
+
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<Map<String, Object>> handleAccessDenied(AccessDeniedException ex) {
+        return build(HttpStatus.FORBIDDEN, "FORBIDDEN", "Anda tidak memiliki akses ke sumber daya ini");
+    }
+
+    @ExceptionHandler(AuthenticationException.class)
+    public ResponseEntity<Map<String, Object>> handleAuthentication(AuthenticationException ex) {
+        return build(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Silakan login terlebih dahulu");
+    }
+
+    @ExceptionHandler(ConflictException.class)
+    public ResponseEntity<Map<String, Object>> handleConflict(ConflictException ex) {
+        return build(HttpStatus.CONFLICT, "CONFLICT", ex.getMessage());
+    }
+
+    @ExceptionHandler(BusinessRuleException.class)
+    public ResponseEntity<Map<String, Object>> handleBusinessRule(BusinessRuleException ex) {
+        return build(HttpStatus.UNPROCESSABLE_ENTITY, "BUSINESS_RULE", ex.getMessage());
+    }
+
+    @ExceptionHandler(TooManyRequestsException.class)
+    public ResponseEntity<Map<String, Object>> handleTooMany(TooManyRequestsException ex) {
+        return build(HttpStatus.TOO_MANY_REQUESTS, "TOO_MANY_REQUESTS", ex.getMessage());
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<Map<String, Object>> handleValidation(MethodArgumentNotValidException ex) {
+        Map<String, String> fieldErrors = new LinkedHashMap<>();
+        ex.getBindingResult().getAllErrors().forEach(error -> {
+            String name = error instanceof FieldError fe ? fe.getField() : error.getObjectName();
+            fieldErrors.putIfAbsent(name, error.getDefaultMessage());
+        });
+        ResponseEntity<Map<String, Object>> response = build(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Validasi gagal");
+        response.getBody().put("fieldErrors", fieldErrors);
+        return response;
+    }
+
+    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})
+    public ResponseEntity<Map<String, Object>> handleUnreadable(Exception ex) {
+        return build(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "Permintaan tidak valid");
+    }
+
+    // 404 resource, 405, 415, parameter hilang, dsb. dari Spring MVC sendiri.
+    @ExceptionHandler({ServletException.class, ErrorResponseException.class})
+    public ResponseEntity<Map<String, Object>> handleSpringErrorResponse(Exception exception) {
+        if (!(exception instanceof ErrorResponse ex)) {
+            return handleUnexpected(exception);
+        }
+        HttpStatusCode status = ex.getStatusCode();
+        HttpStatus resolved = HttpStatus.resolve(status.value());
+        if (resolved == null) {
+            resolved = HttpStatus.INTERNAL_SERVER_ERROR;
+        }
+        String code = switch (resolved) {
+            case NOT_FOUND -> "NOT_FOUND";
+            case UNAUTHORIZED -> "UNAUTHORIZED";
+            case FORBIDDEN -> "FORBIDDEN";
+            case CONFLICT -> "CONFLICT";
+            case TOO_MANY_REQUESTS -> "TOO_MANY_REQUESTS";
+            default -> resolved.is5xxServerError() ? "INTERNAL_ERROR" : "BAD_REQUEST";
+        };
+        String message = switch (resolved) {
+            case NOT_FOUND -> "Sumber daya tidak ditemukan";
+            case METHOD_NOT_ALLOWED -> "Metode HTTP tidak didukung";
+            case UNSUPPORTED_MEDIA_TYPE -> "Tipe konten tidak didukung";
+            default -> "Permintaan tidak valid";
+        };
+        return build(resolved, code, message);
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<Map<String, Object>> handleIllegalArgument(IllegalArgumentException ex) {
+        return build(HttpStatus.BAD_REQUEST, "BAD_REQUEST", ex.getMessage());
+    }
+
+    // Banyak service lama masih melempar RuntimeException polos untuk kesalahan validasi.
+    // Dipetakan ke 400 sampai service-nya dimigrasikan ke exception domain.
+    // Subclass framework (mis. DataAccessException) harus dikecualikan agar tidak bocor sebagai 400.
+    @ExceptionHandler(RuntimeException.class)
+    public ResponseEntity<Map<String, Object>> handleRuntime(RuntimeException ex) {
+        if (ex.getClass() != RuntimeException.class) {
+            return handleUnexpected(ex);
+        }
+        log.warn("RuntimeException: {}", ex.getMessage());
+        return build(HttpStatus.BAD_REQUEST, "BAD_REQUEST", ex.getMessage());
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<Map<String, Object>> handleUnexpected(Exception ex) {
+        String errorId = UUID.randomUUID().toString();
+        log.error("Unhandled exception, errorId={}", errorId, ex);
+        ResponseEntity<Map<String, Object>> response = build(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR",
+                "Terjadi kesalahan pada server");
+        response.getBody().put("errorId", errorId);
+        return response;
+    }
 }

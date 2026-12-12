@@ -27,6 +27,7 @@ import com.TryCatch.NusaCart.repository.TokoRepository;
 import com.TryCatch.NusaCart.repository.UserRepository;
 import com.TryCatch.NusaCart.security.JwtUtil;
 
+import com.TryCatch.NusaCart.security.AdminRoleSynchronizer;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.transaction.Transactional;
 import lombok.extern.slf4j.Slf4j;
@@ -52,6 +53,9 @@ public class AuthService {
     
     @Autowired
     private UserService userService;
+
+    @Autowired
+    private AdminRoleSynchronizer adminRoleSynchronizer;
 
     public AuthService(UserRepository userRepository, 
                       PasswordEncoder passwordEncoder, 
@@ -98,6 +102,8 @@ public class AuthService {
             
             return response;
         }
+
+        adminRoleSynchronizer.sync(user);
 
         // Always delete any existing refresh token for this user (regardless of login status)
         refreshTokenRepository.deleteByUser(user);

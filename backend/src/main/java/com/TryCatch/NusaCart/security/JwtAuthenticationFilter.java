@@ -14,11 +14,6 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import jakarta.servlet.http.Cookie;
 
 // Import exceptions to catch
-import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
-import io.jsonwebtoken.ExpiredJwtException;
-import io.jsonwebtoken.MalformedJwtException;
-import io.jsonwebtoken.SignatureException;
-import io.jsonwebtoken.UnsupportedJwtException;
 // IllegalArgumentException juga bisa ditambahkan jika diperlukan untuk penanganan error token dari jjwt
 
 import com.TryCatch.NusaCart.repository.UserRepository;
@@ -46,7 +41,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String requestURI = request.getRequestURI();
         String method = request.getMethod();
         
-        log.info("=== JWT Filter Processing: {} {} ===", method, requestURI);
+        log.debug("JWT filter: {} {}", method, requestURI);
         
         // Skip JWT processing for public endpoints
         if (isPublicEndpoint(requestURI)) {
@@ -57,20 +52,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         
         log.debug("Processing JWT authentication for: {}", requestURI);
         
-        // Debug: Print all cookies
-        if (request.getCookies() != null) {
-            log.debug("Available cookies:");
-            for (Cookie cookie : request.getCookies()) {
-                log.debug("Cookie: {} = {}", cookie.getName(), cookie.getValue().length() > 20 ? cookie.getValue().substring(0, 20) + "..." : cookie.getValue());
-            }
-        } else {
-            log.debug("No cookies found in request");
-        }
-            
         try {
             // 1. HANYA ekstrak token dari cookies, bukan dari header
             String token = getTokenFromCookie(request, "access_token");
-            log.debug("Token from cookie: {}", token != null ? "Present (length: " + token.length() + ")" : "Not found");
+            
             
             // 2. Validasi token (jwtUtil.validateToken akan throw exception jika tidak valid)
             if (StringUtils.hasText(token) && jwtUtil.validateToken(token)) {
@@ -112,34 +97,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     
                     // 8. Set Authentication ke Security Context
                     SecurityContextHolder.getContext().setAuthentication(authentication);
-                    log.info("✅ Authentication successfully set for user: {} for URI: {}", user.getEmail(), requestURI);
+                    log.debug("Authentication set for user: {} for URI: {}", user.getEmail(), requestURI);
                 });
             } else {
                 log.debug("No valid token found for request: {}", requestURI);
             }
-        } catch (AuthenticationCredentialsNotFoundException e) {
-            log.warn("Authentication credentials not found or token issue (e.g., expired): {} for request URI: {}", e.getMessage(), request.getRequestURI());
+        } catch (Exception e) {
+            // Token rusak/kedaluwarsa tidak memblokir request: konteks dibiarkan anonim,
+            // dan aturan authorizeHttpRequests yang menghasilkan 401 bila endpoint butuh login.
+            // Nilai cookie tidak pernah di-log.
+            log.debug("Token diabaikan ({}) untuk {}", e.getClass().getSimpleName(), requestURI);
             SecurityContextHolder.clearContext();
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.getWriter().write("{\"error\": \"Authentication failed or token expired\", \"message\": \"" + e.getMessage() + "\"}");
-            response.setContentType("application/json");
-            return; // Hentikan filter chain
-        } catch (ExpiredJwtException e) {
-            log.warn("JWT token has explicitly expired: {} for request URI: {}", e.getMessage(), request.getRequestURI());
-            SecurityContextHolder.clearContext();
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.getWriter().write("{\"error\": \"JWT token has expired\", \"message\": \"" + e.getMessage() + "\"}");
-            response.setContentType("application/json");
-            return; // Hentikan filter chain
-        } catch (SignatureException | MalformedJwtException | UnsupportedJwtException | IllegalArgumentException e) {
-            log.warn("Invalid JWT token (Signature/Malformed/Unsupported/Argument): {} for request URI: {}", e.getMessage(), request.getRequestURI());
-            SecurityContextHolder.clearContext();
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.getWriter().write("{\"error\": \"Invalid JWT token\", \"message\": \"" + e.getMessage() + "\"}");
-            response.setContentType("application/json");
-            return; // Hentikan filter chain
         }
-        
+
         log.debug("=== JWT Filter Completed for: {} {} ===", method, requestURI);
         
         // Lanjutkan filter chain
