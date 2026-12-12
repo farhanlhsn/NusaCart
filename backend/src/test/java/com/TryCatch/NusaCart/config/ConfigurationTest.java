@@ -30,6 +30,10 @@ class ConfigurationTest {
         assertFalse(appProperties.getCookie().isSecure());
         assertEquals(java.util.List.of("http://localhost:5173"), appProperties.getCors().getAllowedOrigins());
         assertTrue(appProperties.getAdmin().getEmails().isEmpty());
+        // Zona DB kosong = zona JVM; klien WhatsApp "log saja" tidak pernah aktif di luar profil dev.
+        assertEquals("", appProperties.getTime().getDbZone());
+        assertFalse(appProperties.getWhatsapp().isLogOnly());
+        assertFalse(new AppProperties().getWhatsapp().isLogOnly());
     }
 
     @Test

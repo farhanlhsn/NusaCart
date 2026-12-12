@@ -154,6 +154,21 @@ class RegistrationFlowTest {
         assertThat(read(byEmail, "message")).doesNotContain(existing.getEmail());
     }
 
+    /** Batas kolom DB (email 64, nama 255) diperiksa sebelum OTP dikirim, agar penyimpanan setelah OTP tidak gagal 500. */
+    @Test
+    void overlongEmailOrNameIsRejectedBeforeSending() throws Exception {
+        String longEmail = "a".repeat(55) + "@example.com";
+        postJson("/api/auth/register",
+                json("name", "Calon", "email", longEmail, "password", PASSWORD, "phoneNumber", uniqueLocalPhone()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.email").isString());
+        postJson("/api/auth/register", json("name", "n".repeat(256), "email", uniqueEmail("daftar"),
+                        "password", PASSWORD, "phoneNumber", uniqueLocalPhone()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.name").isString());
+        verify(whatsAppClient, never()).send(anyString(), anyString());
+    }
+
     @Test
     void updatePhoneWithoutTokenIs403() throws Exception {
         String email = uniqueEmail("daftar");

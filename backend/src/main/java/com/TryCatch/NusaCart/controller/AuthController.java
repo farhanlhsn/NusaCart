@@ -78,7 +78,7 @@ public class AuthController {
         produces = MediaType.APPLICATION_JSON_VALUE
     )
     public ResponseEntity<Map<String, String>> register(@Valid @RequestBody UserRegisterDTO registerDto) {
-        log.info("Registration attempt for email: {}", registerDto.getEmail());
+        log.debug("Permintaan registrasi untuk {}", UserService.maskEmail(registerDto.getEmail()));
         Map<String, String> response = authService.register(registerDto);
         return new ResponseEntity<>(response, HttpStatus.CREATED);
     }
@@ -89,7 +89,7 @@ public class AuthController {
         produces = MediaType.APPLICATION_JSON_VALUE
     )
     public ResponseEntity<Map<String, String>> verifyRegistration(@RequestBody Map<String, String> request) {
-        log.info("Registration verification attempt for email: {}", request.get("email"));
+        log.debug("Verifikasi registrasi untuk {}", UserService.maskEmail(request.get("email")));
         return ResponseEntity.ok(authService.verifyRegistration(
                 required(request, "email"), required(request, "verificationCode")));
     }
@@ -101,7 +101,7 @@ public class AuthController {
         produces = MediaType.APPLICATION_JSON_VALUE
     )
     public ResponseEntity<Map<String, String>> resendRegistrationOTP(@RequestBody Map<String, String> request) {
-        log.info("Resend registration OTP for email: {}", request.get("email"));
+        log.debug("Kirim ulang OTP registrasi untuk {}", UserService.maskEmail(request.get("email")));
         return ResponseEntity.ok(authService.resendRegistrationOTP(
                 required(request, "email"), request.get("registrationToken")));
     }
@@ -112,7 +112,7 @@ public class AuthController {
         produces = MediaType.APPLICATION_JSON_VALUE
     )
     public ResponseEntity<Map<String, String>> updatePhoneRegistration(@RequestBody Map<String, String> request) {
-        log.info("Update phone number for registration email: {}", request.get("email"));
+        log.debug("Ganti nomor pendaftaran untuk {}", UserService.maskEmail(request.get("email")));
         return ResponseEntity.ok(authService.updatePhoneRegistration(
                 required(request, "email"), request.get("registrationToken"), required(request, "newPhoneNumber")));
     }
@@ -123,7 +123,8 @@ public class AuthController {
         produces = MediaType.APPLICATION_JSON_VALUE
     )
     public ResponseEntity<Map<String, String>> updateEmailRegistration(@RequestBody Map<String, String> request) {
-        log.info("Update email for registration from: {} to: {}", request.get("oldEmail"), request.get("newEmail"));
+        log.debug("Ganti email pendaftaran {} menjadi {}", UserService.maskEmail(request.get("oldEmail")),
+                UserService.maskEmail(request.get("newEmail")));
         return ResponseEntity.ok(authService.updateEmailRegistration(
                 required(request, "oldEmail"), required(request, "newEmail"), request.get("registrationToken")));
     }
@@ -134,7 +135,7 @@ public class AuthController {
         produces = MediaType.APPLICATION_JSON_VALUE
     )
     public ResponseEntity<Map<String, String>> getRegistrationInfo(@RequestBody Map<String, String> request) {
-        log.info("Get registration info for email: {}", request.get("email"));
+        log.debug("Info pendaftaran untuk {}", UserService.maskEmail(request.get("email")));
         return ResponseEntity.ok(authService.getRegistrationInfo(
                 required(request, "email"), request.get("registrationToken")));
     }

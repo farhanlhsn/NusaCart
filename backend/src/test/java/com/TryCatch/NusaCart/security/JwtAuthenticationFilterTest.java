@@ -3,6 +3,7 @@ package com.TryCatch.NusaCart.security;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.HashSet;
@@ -74,6 +75,19 @@ class JwtAuthenticationFilterTest {
 
         filter.doFilter(requestWithToken("baru"), new MockHttpServletResponse(), new MockFilterChain());
         assertThat(SecurityContextHolder.getContext().getAuthentication().getPrincipal()).isSameAs(user);
+    }
+
+    /** Gambar publik dimuat berkali-kali per halaman; tidak perlu parse token maupun query user. */
+    @Test
+    void uploadsAreServedWithoutUserLookup() throws Exception {
+        MockHttpServletRequest request = requestWithToken("token");
+        request.setRequestURI("/uploads/products/foto.png");
+        MockFilterChain chain = new MockFilterChain();
+
+        filter.doFilter(request, new MockHttpServletResponse(), chain);
+
+        assertThat(chain.getRequest()).isNotNull();
+        verifyNoInteractions(jwtUtil, userRepository);
     }
 
     private static MockHttpServletRequest requestWithToken(String token) {

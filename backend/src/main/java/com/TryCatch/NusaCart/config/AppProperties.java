@@ -22,6 +22,8 @@ public class AppProperties {
     private Order order = new Order();
     private Payment payment = new Payment();
     private RateLimit rateLimit = new RateLimit();
+    private Time time = new Time();
+    private Whatsapp whatsapp = new Whatsapp();
 
     @Getter
     @Setter
@@ -68,6 +70,27 @@ public class AppProperties {
         private String bankName = "ATUR_DI_ENV";
         private String accountNumber = "ATUR_DI_ENV";
         private String accountName = "ATUR_DI_ENV";
+    }
+
+    /** Lihat README "Cutover zona waktu". */
+    @Getter
+    @Setter
+    public static class Time {
+        /**
+         * Zona waktu nilai DATETIME mentah di DB (env {@code DB_TIME_ZONE}), dipakai analitik saat mengelompokkan
+         * penjualan per jam di DB. Kosong = zona JVM. Isi {@code UTC} bila DB_URL memakai {@code serverTimezone=UTC}.
+         */
+        private String dbZone = "";
+    }
+
+    @Getter
+    @Setter
+    public static class Whatsapp {
+        /**
+         * Hanya pengembangan lokal: OTP tidak dikirim, tetapi dicatat di log (WARN). Hanya berlaku di profil
+         * {@code dev}; diabaikan di profil lain.
+         */
+        private boolean logOnly = false;
     }
 
     @Getter

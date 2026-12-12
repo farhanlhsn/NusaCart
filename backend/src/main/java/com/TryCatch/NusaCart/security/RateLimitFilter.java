@@ -41,14 +41,18 @@ import lombok.extern.slf4j.Slf4j;
 public class RateLimitFilter extends OncePerRequestFilter {
 
     private static final Duration MINUTE = Duration.ofMinutes(1);
-    private static final Map<String, Integer> LIMITS_PER_MINUTE = Map.of(
-            "/api/auth/login", 10,
-            "/api/auth/register", 5,
-            "/api/auth/forget_password", 5,
-            "/api/auth/resend-registration-otp", 5,
-            "/api/user/request-profile-otp", 5,
-            "/api/auth/verify_reset_otp", 10,
-            "/api/auth/verify-registration", 10);
+    private static final Map<String, Integer> LIMITS_PER_MINUTE = Map.ofEntries(
+            Map.entry("/api/auth/login", 10),
+            Map.entry("/api/auth/register", 5),
+            Map.entry("/api/auth/forget_password", 5),
+            Map.entry("/api/auth/resend-registration-otp", 5),
+            // Keduanya mengirim OTP WhatsApp (ke nomor baru / nomor pendaftar).
+            Map.entry("/api/auth/update-phone-registration", 5),
+            Map.entry("/api/auth/update-email-registration", 5),
+            Map.entry("/api/user/request-profile-otp", 5),
+            Map.entry("/api/auth/verify_reset_otp", 10),
+            Map.entry("/api/auth/verify-registration", 10),
+            Map.entry("/api/user/verify-profile-otp", 10));
 
     private final RateLimiter rateLimiter;
     private final AppProperties appProperties;

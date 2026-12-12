@@ -14,11 +14,14 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 @Builder
 public class UserRegisterDTO {
+    // Batas panjang = panjang kolom DB; diperiksa sebelum OTP dikirim agar penyimpanan sesudah OTP tidak gagal.
     @NotBlank(message = "Nama tidak boleh kosong")
+    @Size(max = 255, message = "Nama maksimal 255 karakter")
     private String name;
 
     @NotBlank(message = "Email tidak boleh kosong")
     @Email(message = "Format email tidak valid")
+    @Size(max = 64, message = "Email maksimal 64 karakter")
     private String email;
 
     @NotBlank(message = "Password tidak boleh kosong")

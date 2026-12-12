@@ -4,13 +4,13 @@ import java.time.LocalDateTime;
 
 import org.hibernate.annotations.DynamicUpdate;
 
+import com.TryCatch.NusaCart.entity.converter.UserRoleConverter;
 import com.TryCatch.NusaCart.enums.UserRole;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.ElementCollection;
@@ -24,6 +24,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import lombok.ToString;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -44,11 +45,16 @@ public class UserEntity {
 
     @Column(unique = true, length = 64, nullable = false)
     private String email;
+
+    /** Hash BCrypt; tidak pernah ikut toString() (log, pesan error). */
+    @ToString.Exclude
     private String password;
 
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "user_roles", joinColumns = @JoinColumn(name = "user_id"))
-    @Enumerated(EnumType.STRING)
+    // Converter + VARCHAR, bukan @Enumerated (ENUM di MySQL); kolom lama diperlebar oleh SchemaCompatibility.
+    @Convert(converter = UserRoleConverter.class)
+    @Column(name = "roles", length = 32, nullable = false)
     @Builder.Default
     private Set<UserRole> roles = new HashSet<>(); 
 
@@ -78,6 +84,7 @@ public class UserEntity {
      * mencegah entity usang menulis balik nilai lama.
      */
     @JsonIgnore
+    @ToString.Exclude
     @Column(name = "token_version", updatable = false)
     @Builder.Default
     private Integer tokenVersion = 0;

@@ -93,7 +93,7 @@ public class AuthService {
      * reset atau perubahan profil yang mulai sesudahnya menunggu lalu mencabut sesi ini.
      */
     public AuthResponseDTO login(UserLoginDTO request) {
-        log.info("Login attempt for email: {}", request.getEmail());
+        log.debug("Percobaan login untuk {}", UserService.maskEmail(request.getEmail()));
 
         Optional<UserEntity> candidate = userRepository.findByEmail(request.getEmail());
         // Pesan sama untuk email tak dikenal maupun password salah
@@ -112,7 +112,7 @@ public class AuthService {
         // Check if user is verified
         if (!user.isVerified()) {
             // For unverified users, return user data without setting login status or generating tokens
-            log.info("User {} attempted login but is not verified", user.getEmail());
+            log.debug("User {} login tetapi belum terverifikasi", user.getUserId());
             
             // Create response with user data but no tokens - this allows frontend to redirect to verification
             AuthResponseDTO response = new AuthResponseDTO(
@@ -260,6 +260,9 @@ public class AuthService {
         int rotated = refreshTokenRepository.rotate(user, presentedHash, JwtUtil.hash(newRefreshToken),
                 now.plus(jwtUtil.getRefreshTokenTtl()), predecessorMarker(presentedHash));
         if (rotated == 1) {
+            // Peran ADMIN mengikuti ADMIN_EMAILS terbaru: email yang dicabut dari daftar kehilangan ADMIN
+            // paling lambat pada refresh berikutnya, bukan baru saat login ulang.
+            adminRoleSynchronizer.sync(user);
             return Optional.of(new SessionTokens(jwtUtil.generateAccessToken(user), newRefreshToken,
                     now.plus(jwtUtil.getAccessTokenTtl())));
         }

@@ -22,6 +22,7 @@ import com.TryCatch.NusaCart.enums.OtpPurpose;
 import com.TryCatch.NusaCart.exception.BusinessRuleException;
 import com.TryCatch.NusaCart.exception.TooManyRequestsException;
 import com.TryCatch.NusaCart.repository.OtpRepository;
+import com.TryCatch.NusaCart.service.UserService;
 import com.TryCatch.NusaCart.service.notification.WhatsAppClient;
 
 import lombok.RequiredArgsConstructor;
@@ -32,6 +33,8 @@ import lombok.extern.slf4j.Slf4j;
  * Hanya hash SHA-256 yang disimpan. Kode baru menonaktifkan kode lama untuk tujuan dan subjek yang
  * sama; baris lama tetap disimpan 24 jam sebagai riwayat untuk batas per subjek:
  * jeda 60 detik, maksimal 5 kode per jam, dan kunci 24 jam setelah 15 kode salah.
+ *
+ * Di atas batas per subjek, {@link OtpPhoneThrottle} membatasi kode per nomor tujuan (1 per menit, 5 per jam).
  *
  * {@link #issue} dan {@link #verify} wajib dipanggil di luar transaksi (NEVER). Keduanya membuka
  * transaksi pendek sendiri, sehingga hitungan percobaan tidak ikut di-rollback oleh pemanggil,
@@ -54,35 +57,54 @@ public class OtpService {
     private final OtpRepository otpRepository;
     private final WhatsAppClient whatsAppClient;
     private final TransactionTemplate transactionTemplate;
+    private final OtpPhoneThrottle phoneThrottle;
     private final SecureRandom secureRandom = new SecureRandom();
 
     /**
      * Membuat OTP 6 digit dan mengirimnya ke nomor WhatsApp (format 62xxx). Kode di-commit dulu,
      * lalu dikirim di luar transaksi. Jika pengiriman gagal, kode dihapus lagi dan
      * {@link BusinessRuleException} dilempar. Melempar {@link TooManyRequestsException} jika batas
-     * per subjek tercapai.
+     * per subjek atau per nomor tujuan tercapai (tidak ada yang disimpan maupun dikirim).
      */
     @Transactional(propagation = Propagation.NEVER)
     public void issue(OtpPurpose purpose, String subject, String payload, String phoneE164) {
         String code = String.format("%06d", secureRandom.nextInt(1_000_000));
         String message = messageFor(purpose, code);
-        Long id = transactionTemplate.execute(status -> {
-            assertResendAllowed(purpose, subject);
-            return store(purpose, subject, code, payload).getId();
-        });
+        OtpPhoneThrottle.Reservation[] reservation = new OtpPhoneThrottle.Reservation[1];
+        Long id;
+        try {
+            id = transactionTemplate.execute(status -> {
+                assertResendAllowed(purpose, subject);
+                reservation[0] = phoneThrottle.acquire(phoneE164);
+                return store(purpose, subject, code, payload).getId();
+            });
+        } catch (RuntimeException e) {
+            phoneThrottle.release(reservation[0]);
+            throw e;
+        }
 
         boolean sent = false;
         try {
             sent = whatsAppClient.send(phoneE164, message);
         } finally {
             if (!sent) {
+                // Kode tidak terkirim: hapus kodenya dan kembalikan jatah nomor agar bisa langsung dicoba lagi.
+                phoneThrottle.release(reservation[0]);
                 transactionTemplate.executeWithoutResult(status -> otpRepository.deleteById(id));
             }
         }
         if (!sent) {
             throw new BusinessRuleException("Kode verifikasi gagal dikirim lewat WhatsApp. Silakan coba lagi.");
         }
-        log.info("OTP {} diterbitkan untuk {}", purpose, subject);
+        log.debug("OTP {} diterbitkan untuk {}", purpose, maskSubject(subject));
+    }
+
+    /** Subjek untuk log: email disamarkan (mis. a***@example.com); subjek lain (userId:JENIS) apa adanya. */
+    static String maskSubject(String subject) {
+        if (subject == null || subject.indexOf('@') >= 0) {
+            return UserService.maskEmail(subject);
+        }
+        return subject.replaceAll("[^\\w:]", "?");
     }
 
     /**

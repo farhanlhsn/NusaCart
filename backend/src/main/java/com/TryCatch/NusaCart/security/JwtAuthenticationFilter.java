@@ -80,12 +80,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         SecurityContextHolder.getContext().setAuthentication(authentication);
     }
 
-    /** Endpoint /api/auth/** tidak membaca access token, kecuali logout (untuk mencabut sesi user yang login). */
+    /**
+     * Endpoint /api/auth/** tidak membaca access token, kecuali logout (untuk mencabut sesi user yang login).
+     * Berkas /uploads/** publik dan dimuat berkali-kali per halaman, jadi tidak perlu query user per gambar.
+     */
     private static boolean isPublicEndpoint(String requestURI) {
         if (requestURI.equals("/api/auth/logout")) {
             return false;
         }
         return requestURI.startsWith("/api/auth/")
+                || requestURI.startsWith("/uploads/")
                 || requestURI.equals("/error")
                 || requestURI.equals("/favicon.ico")
                 || requestURI.startsWith("/api/public/");

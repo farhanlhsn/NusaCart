@@ -35,6 +35,7 @@ import com.TryCatch.NusaCart.exception.NotFoundException;
 import com.TryCatch.NusaCart.exception.TooManyRequestsException;
 import com.TryCatch.NusaCart.repository.RefreshTokenRepository;
 import com.TryCatch.NusaCart.repository.UserRepository;
+import com.TryCatch.NusaCart.security.AdminRoleSynchronizer;
 import com.TryCatch.NusaCart.service.otp.OtpService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -75,6 +76,9 @@ public class UserService {
     @Autowired
     ObjectMapper objectMapper;
 
+    @Autowired
+    AdminRoleSynchronizer adminRoleSynchronizer;
+
     // Alur OTP sengaja tanpa @Transactional: OtpService.issue/verify menolak dipanggil di dalam
     // transaksi. Langkah penyimpanan sesudahnya memakai transaksi pendek lewat template ini.
     @Autowired
@@ -104,7 +108,7 @@ public class UserService {
 
         if (authentication != null && authentication.getPrincipal() instanceof UserEntity) {
             UserEntity user = (UserEntity) authentication.getPrincipal();
-            log.info("Getting fresh data for user: {} with roles: {}", user.getEmail(), user.getRoles());
+            log.debug("Memuat data terbaru user {}", user.getUserId());
 
             return userRepository.findByUserId(user.getUserId())
                 .orElseThrow(() -> {
@@ -201,15 +205,45 @@ public class UserService {
         return digits.substring(0, 4) + "****" + digits.substring(digits.length() - 3);
     }
 
-    /** Melempar 409 dengan pesan generik jika email atau nomor dipakai akun lain. */
+    /**
+     * Menyamarkan email untuk log, mis. budi@example.com menjadi b***@example.com. Karakter selain huruf, angka,
+     * dan {@code @._+-} diganti {@code ?} agar nilai dari request tidak bisa menyisipkan baris log palsu.
+     */
+    public static String maskEmail(String email) {
+        if (email == null || email.isBlank()) {
+            return "(kosong)";
+        }
+        String trimmed = email.trim();
+        int at = trimmed.indexOf('@');
+        String masked = at <= 0 ? "***" : trimmed.charAt(0) + "***" + trimmed.substring(at);
+        return masked.replaceAll("[^\\w@.*+-]", "?");
+    }
+
+    /**
+     * Melempar 409 dengan pesan generik jika email atau nomor dipakai akun lain, atau email tercantum di
+     * ADMIN_EMAILS (dicadangkan, lihat {@link #emailTakenOrReserved}).
+     */
     public void ensureEmailAndPhoneAvailable(String email, String phoneNumber, Integer ownUserId) {
-        boolean emailTaken = userRepository.findByEmail(email)
-                .filter(user -> !Objects.equals(user.getUserId(), ownUserId)).isPresent();
+        boolean emailTaken = emailTakenOrReserved(email, ownUserId);
         boolean phoneTaken = userRepository.findByPhoneNumber(phoneNumber)
                 .filter(user -> !Objects.equals(user.getUserId(), ownUserId)).isPresent();
         if (emailTaken || phoneTaken) {
             throw new ConflictException(ALREADY_REGISTERED);
         }
+    }
+
+    /**
+     * Email dipakai akun lain, atau tercantum di ADMIN_EMAILS dan belum menjadi milik akun ini. Email tidak
+     * diverifikasi, jadi alamat admin tidak boleh bisa diklaim lewat pendaftaran atau ganti email; akun admin
+     * harus terdaftar sebelum emailnya dimasukkan ke ADMIN_EMAILS.
+     */
+    private boolean emailTakenOrReserved(String email, Integer ownUserId) {
+        String normalized = email == null ? "" : email.trim();
+        Optional<UserEntity> owner = userRepository.findByEmail(normalized);
+        if (owner.isPresent()) {
+            return !Objects.equals(owner.get().getUserId(), ownUserId);
+        }
+        return adminRoleSynchronizer.isAdminEmail(normalized);
     }
 
     // ---------------------------------------------------------------- Lupa password
@@ -357,8 +391,7 @@ public class UserService {
         if (!EMAIL_PATTERN.matcher(email).matches()) {
             throw new IllegalArgumentException("Format email tidak valid");
         }
-        if (userRepository.findByEmail(email)
-                .filter(user -> !Objects.equals(user.getUserId(), pending.userId())).isPresent()) {
+        if (emailTakenOrReserved(email, pending.userId())) {
             throw new ConflictException("Email sudah terdaftar.");
         }
         // Jeda dan batas subjek lama tetap berlaku; subjek baru diperiksa lagi saat kode diterbitkan.
@@ -440,7 +473,7 @@ public class UserService {
             imageUploadService.deleteAfterCommit(List.of(oldImageUrl));
         }
 
-        log.info("Profile image updated for user: {} from {} to {}", user.getEmail(), oldImageUrl, imageUrl);
+        log.debug("Foto profil user {} diperbarui", user.getUserId());
 
         Map<String, String> response = new HashMap<>();
         response.put("status", "success");
@@ -516,25 +549,28 @@ public class UserService {
     public UserEntity verifyProfileOTP(ProfileOTPVerifyDTO request) {
         UserEntity user = getCurrentUser();
         ProfileChange change = profileChange(request.getChangeType());
-        String newPasswordHash = change == ProfileChange.PASSWORD ? newPasswordHash(request.getUpdateData()) : null;
+        String newPassword = change == ProfileChange.PASSWORD ? validatedNewPassword(request.getUpdateData()) : null;
 
         // Payload: nomor atau email baru dari permintaan kode (kosong untuk PASSWORD).
         String payload = otpService.verify(OtpPurpose.PROFILE_CHANGE, profileSubject(user, change),
                         request.getVerificationCode())
                 .orElseThrow(() -> new IllegalArgumentException(INVALID_CODE));
 
+        // BCrypt (mahal) hanya setelah kode terbukti benar, dan di luar transaksi.
+        String newPasswordHash = newPassword == null ? null : passwordEncoder.encode(newPassword);
         return transactionTemplate.execute(
                 status -> applyProfileChange(user.getUserId(), change, payload, newPasswordHash));
     }
 
-    private String newPasswordHash(ProfileOTPVerifyDTO.UpdateData updateData) {
+    /** Memeriksa format password baru tanpa hashing; mengembalikan password mentah. */
+    private static String validatedNewPassword(ProfileOTPVerifyDTO.UpdateData updateData) {
         if (updateData == null || !StringUtils.hasText(updateData.getNewPassword())) {
             throw new IllegalArgumentException("Password baru wajib diisi");
         }
         if (!updateData.getNewPassword().equals(updateData.getConfirmPassword())) {
             throw new IllegalArgumentException("Password baru dan konfirmasi password tidak cocok");
         }
-        return passwordEncoder.encode(updateData.getNewPassword());
+        return updateData.getNewPassword();
     }
 
     private UserEntity applyProfileChange(Integer userId, ProfileChange change, String payload,
@@ -570,8 +606,7 @@ public class UserService {
     }
 
     private void ensureEmailAvailable(String email, Integer ownUserId) {
-        if (userRepository.findByEmail(email)
-                .filter(other -> !Objects.equals(other.getUserId(), ownUserId)).isPresent()) {
+        if (emailTakenOrReserved(email, ownUserId)) {
             throw new ConflictException("Email sudah digunakan oleh pengguna lain");
         }
     }

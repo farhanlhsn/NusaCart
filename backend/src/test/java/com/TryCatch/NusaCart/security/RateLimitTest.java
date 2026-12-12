@@ -1,14 +1,23 @@
 package com.TryCatch.NusaCart.security;
 
+import static com.TryCatch.NusaCart.auth.AuthTestSupport.createVerifiedUser;
+import static com.TryCatch.NusaCart.auth.AuthTestSupport.deliverOutsideTransactions;
 import static com.TryCatch.NusaCart.auth.AuthTestSupport.json;
+import static com.TryCatch.NusaCart.auth.AuthTestSupport.toE164;
 import static com.TryCatch.NusaCart.auth.AuthTestSupport.uniqueEmail;
+import static com.TryCatch.NusaCart.auth.AuthTestSupport.uniqueLocalPhone;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.net.URI;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,13 +25,18 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import com.TryCatch.NusaCart.entity.UserEntity;
+import com.TryCatch.NusaCart.enums.OtpPurpose;
+import com.TryCatch.NusaCart.repository.UserRepository;
 import com.TryCatch.NusaCart.service.notification.WhatsAppClient;
+import com.TryCatch.NusaCart.service.otp.OtpService;
 
 /** Batas per IP untuk endpoint autentikasi (profil test mematikannya; di sini dinyalakan). */
 @SpringBootTest
@@ -36,6 +50,15 @@ class RateLimitTest {
 
     @MockBean
     private WhatsAppClient whatsAppClient;
+
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private PasswordEncoder passwordEncoder;
+
+    @Autowired
+    private OtpService otpService;
 
     @Test
     void loginEleventhRequestIs429() throws Exception {
@@ -94,6 +117,62 @@ class RateLimitTest {
                     .andReturn().getResponse().getStatus();
             assertThat(status).isNotEqualTo(429);
         }
+    }
+
+    @Test
+    void registrationUpdatesAndProfileVerificationAreLimitedPerIp() throws Exception {
+        Map<String, Integer> limits = Map.of(
+                "/api/auth/update-phone-registration", 5,
+                "/api/auth/update-email-registration", 5,
+                "/api/user/verify-profile-otp", 10);
+        int ipSuffix = 50;
+        for (Map.Entry<String, Integer> limit : limits.entrySet()) {
+            String ip = "203.0.113." + ipSuffix++;
+            for (int i = 0; i < limit.getValue(); i++) {
+                int status = postJson(limit.getKey(), ip, json("email", uniqueEmail("x"))).andReturn()
+                        .getResponse().getStatus();
+                assertThat(status).as("%s permintaan ke-%d", limit.getKey(), i + 1).isNotEqualTo(429);
+            }
+            postJson(limit.getKey(), ip, json("email", uniqueEmail("x")))
+                    .andExpect(status().isTooManyRequests())
+                    .andExpect(jsonPath("$.code").value("TOO_MANY_REQUESTS"));
+        }
+    }
+
+    /** Mendaftar banyak email dengan nomor korban dari banyak IP tetap hanya mengirim satu kode per menit. */
+    @Test
+    void otpToTheSamePhoneIsThrottledAcrossEmailsAndIps() throws Exception {
+        deliverOutsideTransactions(whatsAppClient);
+        String phone = uniqueLocalPhone();
+
+        register("203.0.113.60", uniqueEmail("korban"), phone).andExpect(status().isCreated());
+        register("203.0.113.61", uniqueEmail("korban"), phone)
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("TOO_MANY_REQUESTS"));
+
+        verify(whatsAppClient, times(1)).send(eq(toE164(phone)), anyString());
+    }
+
+    @Test
+    void forgetPasswordStaysGenericAndSendsNothingWhenThePhoneIsThrottled() throws Exception {
+        deliverOutsideTransactions(whatsAppClient);
+        UserEntity user = createVerifiedUser(userRepository, passwordEncoder, "Password1");
+        otpService.issue(OtpPurpose.REGISTRATION, uniqueEmail("lain"), null, user.getPhoneNumber());
+
+        postJson("/api/auth/forget_password", "203.0.113.62", json("email", user.getEmail()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").isString());
+
+        verify(whatsAppClient, times(1)).send(eq(user.getPhoneNumber()), anyString());
+    }
+
+    private ResultActions register(String ip, String email, String phone) throws Exception {
+        return postJson("/api/auth/register", ip,
+                json("name", "Calon", "email", email, "password", "RahasiaKuat1", "phoneNumber", phone));
+    }
+
+    private ResultActions postJson(String path, String ip, String body) throws Exception {
+        return mockMvc.perform(fromIp(post(path), ip, null).contentType(MediaType.APPLICATION_JSON).content(body));
     }
 
     private ResultActions login(String ip, String forwardedFor) throws Exception {
