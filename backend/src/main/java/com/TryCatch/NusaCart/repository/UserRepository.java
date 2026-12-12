@@ -29,13 +29,20 @@ public interface UserRepository extends JpaRepository<UserEntity, Integer> {
     boolean existsByPhoneNumber(String phoneNumber);
 
     /**
-     * Membaca user sambil mengunci barisnya sampai transaksi selesai. Dipakai login dan refresh agar
-     * reset password atau pencabutan sesi yang berjalan bersamaan menunggu, bukan saling menimpa.
+     * Langkah kedua login: mengunci baris user hanya jika email dan hash password di DB masih sama dengan
+     * yang baru saja diverifikasi BCrypt. Perbandingan dilakukan oleh DB pada bacaan berkunci (selalu data
+     * terbaru), bukan pada entity yang mungkin sudah ada di persistence context.
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select u from UserEntity u where u.email = :email")
-    Optional<UserEntity> findByEmailForUpdate(@Param("email") String email);
+    @Query("select u from UserEntity u "
+            + "where u.userId = :userId and u.email = :email and u.password = :passwordHash")
+    Optional<UserEntity> findByUserIdEmailAndPasswordForUpdate(@Param("userId") Integer userId,
+            @Param("email") String email, @Param("passwordHash") String passwordHash);
 
+    /**
+     * Membaca user sambil mengunci barisnya sampai transaksi selesai (refresh dan logout), agar
+     * pencabutan sesi yang berjalan bersamaan untuk user yang sama berjalan satu per satu.
+     */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select u from UserEntity u where u.userId = :userId")
     Optional<UserEntity> findByUserIdForUpdate(@Param("userId") Integer userId);

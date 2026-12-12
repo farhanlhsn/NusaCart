@@ -17,18 +17,22 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshTokenEntity
 
     boolean existsByUserAndTokenHash(UserEntity user, String tokenHash);
 
-    /** Baris terbaru milik user; expiredAt-nya menandai waktu rotasi terakhir (rotasi + TTL). */
+    /**
+     * Baris terbaru milik user: expiredAt menandai waktu rotasi terakhir (rotasi + TTL) dan
+     * predecessorMarker menandai token yang ditukar pada rotasi itu.
+     */
     Optional<RefreshTokenEntity> findFirstByUserOrderByExpiredAtDesc(UserEntity user);
 
     /**
-     * Rotasi atomik: mengganti hash hanya jika hash lama masih tersimpan. 0 berarti token itu sudah
-     * dirotasi atau dicabut oleh permintaan lain.
+     * Rotasi atomik: mengganti hash hanya jika hash lama masih tersimpan, dan mencatat penanda token
+     * lama sebagai pendahulu. 0 berarti token itu sudah dirotasi atau dicabut oleh permintaan lain.
      */
     @Modifying(flushAutomatically = true)
-    @Query("update RefreshTokenEntity r set r.tokenHash = :newHash, r.expiredAt = :expiredAt "
-            + "where r.user = :user and r.tokenHash = :oldHash")
+    @Query("update RefreshTokenEntity r set r.tokenHash = :newHash, r.expiredAt = :expiredAt, "
+            + "r.predecessorMarker = :predecessorMarker where r.user = :user and r.tokenHash = :oldHash")
     int rotate(@Param("user") UserEntity user, @Param("oldHash") String oldHash,
-               @Param("newHash") String newHash, @Param("expiredAt") LocalDateTime expiredAt);
+               @Param("newHash") String newHash, @Param("expiredAt") LocalDateTime expiredAt,
+               @Param("predecessorMarker") LocalDateTime predecessorMarker);
 
     @Modifying(flushAutomatically = true)
     @Query("delete from RefreshTokenEntity r where r.user = :user")

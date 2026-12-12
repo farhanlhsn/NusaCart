@@ -188,6 +188,20 @@ class SessionSecurityTest {
     }
 
     @Test
+    void tokenTwoRotationsOldRevokesAllEvenWithinGrace() throws Exception {
+        UserEntity user = createVerifiedUser(userRepository, passwordEncoder, PASSWORD);
+        String firstRefresh = cookie(login(user.getEmail(), PASSWORD), "refresh_token");
+        String secondRefresh = cookie(refresh(firstRefresh).andExpect(status().isOk()).andReturn().getResponse(),
+                "refresh_token");
+        MockHttpServletResponse third = refresh(secondRefresh).andExpect(status().isOk()).andReturn().getResponse();
+
+        // Masa tenggang hanya untuk pendahulu langsung token yang tersimpan; token yang lebih tua = dicuri.
+        refresh(firstRefresh).andExpect(status().isUnauthorized());
+        refresh(cookie(third, "refresh_token")).andExpect(status().isUnauthorized());
+        profile(cookie(third, "access_token")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void parallelRefreshesKeepOneSession() throws Exception {
         UserEntity user = createVerifiedUser(userRepository, passwordEncoder, PASSWORD);
         String refreshToken = cookie(login(user.getEmail(), PASSWORD), "refresh_token");

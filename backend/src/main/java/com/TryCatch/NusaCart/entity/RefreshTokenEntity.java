@@ -17,7 +17,8 @@ import lombok.NoArgsConstructor;
 
 /**
  * Refresh token yang berlaku untuk satu user (satu sesi aktif per akun). Yang disimpan hanya hash
- * SHA-256 dari token; saat refresh, baris ini diperbarui ke hash token baru (rotasi).
+ * SHA-256 dari token; saat refresh, baris ini diperbarui ke hash token baru (rotasi) dan
+ * {@link #predecessorMarker} ke penanda token yang baru saja ditukar.
  */
 @Data
 @AllArgsConstructor
@@ -38,8 +39,14 @@ public class RefreshTokenEntity {
     @JoinColumn(name = "user_id", referencedColumnName = "userId")
     private UserEntity user;
 
-    @Column(nullable = false, updatable = false)
-    private LocalDateTime createdAt;
+    /**
+     * Kolom lama {@code created_at}, dipakai ulang tanpa mengubah skema: penanda refresh token
+     * pendahulu (token yang ditukar pada rotasi terakhir), diturunkan dari hash-nya. Saat sesi dimulai
+     * belum ada pendahulu, jadi berisi waktu login. Dipakai untuk masa tenggang rotasi di
+     * {@code AuthService#refreshSession}.
+     */
+    @Column(name = "created_at", nullable = false)
+    private LocalDateTime predecessorMarker;
 
     @Column(nullable = false)
     private LocalDateTime expiredAt;

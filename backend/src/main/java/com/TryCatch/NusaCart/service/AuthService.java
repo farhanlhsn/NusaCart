@@ -1,6 +1,7 @@
 package com.TryCatch.NusaCart.service;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -8,10 +9,9 @@ import java.util.concurrent.TimeUnit;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 import com.TryCatch.NusaCart.dto.AuthResponseDTO;
@@ -36,12 +36,13 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import jakarta.transaction.Transactional;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 import org.springframework.security.authentication.BadCredentialsException;
 
 @Service
 @Slf4j
 public class AuthService {
+    private static final String BAD_CREDENTIALS = "Email atau password salah";
+
     /** Masa tenggang setelah rotasi: refresh token lama yang datang bersamaan tidak dianggap dicuri. */
     static final Duration ROTATION_GRACE = Duration.ofSeconds(30);
 
@@ -66,6 +67,9 @@ public class AuthService {
     @Autowired
     private AdminRoleSynchronizer adminRoleSynchronizer;
 
+    @Autowired
+    private TransactionTemplate transactionTemplate;
+
     public AuthService(UserRepository userRepository, 
                       PasswordEncoder passwordEncoder, 
                       JwtUtil jwtUtil,
@@ -81,21 +85,29 @@ public class AuthService {
     }
 
 
-    @Transactional
+    /**
+     * Login dua tahap. BCrypt berjalan pada bacaan tanpa kunci, jadi tebakan password yang salah tidak
+     * pernah mengantre di kunci baris user. Setelah password cocok, baris user dikunci dan email serta
+     * hash password dicocokkan ulang di DB: jika salah satunya berubah selama BCrypt (mis. reset password),
+     * login ditolak seperti password salah. Sesi diterbitkan sambil memegang kunci (singkat), sehingga
+     * reset atau perubahan profil yang mulai sesudahnya menunggu lalu mencabut sesi ini.
+     */
     public AuthResponseDTO login(UserLoginDTO request) {
-        
         log.info("Login attempt for email: {}", request.getEmail());
-        
-        // Baris user dikunci sampai login selesai: reset password atau perubahan profil yang berjalan
-        // bersamaan menunggu, dan login yang mulai sesudahnya membaca hash password yang baru.
-        Optional<UserEntity> userOpt = userRepository.findByEmailForUpdate(request.getEmail());
-        
+
+        Optional<UserEntity> candidate = userRepository.findByEmail(request.getEmail());
         // Pesan sama untuk email tak dikenal maupun password salah
-        if (!userOpt.isPresent() || !passwordEncoder.matches(request.getPassword(), userOpt.get().getPassword())) {
-            throw new BadCredentialsException("Email atau password salah");
+        if (candidate.isEmpty() || !passwordEncoder.matches(request.getPassword(), candidate.get().getPassword())) {
+            throw new BadCredentialsException(BAD_CREDENTIALS);
         }
-        
-        UserEntity user = userOpt.get();
+        UserEntity verified = candidate.get();
+        return transactionTemplate.execute(status ->
+                completeLogin(verified.getUserId(), verified.getEmail(), verified.getPassword()));
+    }
+
+    private AuthResponseDTO completeLogin(Integer userId, String email, String verifiedPasswordHash) {
+        UserEntity user = userRepository.findByUserIdEmailAndPasswordForUpdate(userId, email, verifiedPasswordHash)
+                .orElseThrow(() -> new BadCredentialsException(BAD_CREDENTIALS));
 
         // Check if user is verified
         if (!user.isVerified()) {
@@ -147,7 +159,7 @@ public class AuthService {
         refreshTokenRepository.save(RefreshTokenEntity.builder()
                 .tokenHash(JwtUtil.hash(refreshToken))
                 .user(current)
-                .createdAt(now)
+                .predecessorMarker(now) // belum ada pendahulu
                 .expiredAt(now.plus(jwtUtil.getRefreshTokenTtl()))
                 .build());
         return new SessionTokens(accessToken, refreshToken, now.plus(jwtUtil.getAccessTokenTtl()));
@@ -204,16 +216,10 @@ public class AuthService {
 
     @Transactional
     public Map<String, String> registerSeller(SellerRegisterDTO request) {
-        // Get current authenticated user
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        
-        if (authentication == null || !authentication.isAuthenticated() || authentication.getPrincipal().equals("anonymousUser")) {
-            log.error("Registrasi seller gagal: user tidak terautentikasi");
-            throw new AuthenticationCredentialsNotFoundException("User harus login terlebih dahulu");
-        }
-        
-        UserEntity user = (UserEntity) authentication.getPrincipal();
-        log.info("Registering seller for user: {}", user.getEmail());
+        // Dibaca ulang di dalam transaksi: principal dari filter adalah salinan lepas yang bisa sudah usang,
+        // dan menyimpannya akan menimpa password/email/nomor yang diubah sejak request dimulai.
+        UserEntity user = userService.getCurrentUser();
+        log.info("Registering seller for user: {}", user.getUserId());
         
         // Check if email toko already exists
         if (tokoRepository.existsByEmailToko(request.getEmailToko())) {
@@ -254,8 +260,9 @@ public class AuthService {
     /**
      * Merotasi refresh token: token lama diganti token baru dan access token baru diterbitkan. Kosong
      * jika token tidak sah, kedaluwarsa, atau sesinya sudah dicabut. Refresh token lama yang dipakai
-     * ulang lebih dari {@link #ROTATION_GRACE} setelah rotasi terakhir dianggap bocor: semua sesi user
-     * dicabut. Dalam masa tenggang itu (refresh bersamaan dari dua tab) hanya ditolak.
+     * ulang setelah dirotasi dianggap bocor: semua sesi user dicabut. Pengecualian: pendahulu langsung
+     * token yang tersimpan, dalam {@link #ROTATION_GRACE} setelah rotasi (refresh bersamaan dari dua tab),
+     * hanya ditolak.
      */
     @Transactional
     public Optional<SessionTokens> refreshSession(String refreshToken) {
@@ -264,10 +271,11 @@ public class AuthService {
             return Optional.empty();
         }
         UserEntity user = owner.get();
+        String presentedHash = JwtUtil.hash(refreshToken);
         String newRefreshToken = jwtUtil.generateRefreshToken(user);
         LocalDateTime now = LocalDateTime.now();
-        int rotated = refreshTokenRepository.rotate(user, JwtUtil.hash(refreshToken), JwtUtil.hash(newRefreshToken),
-                now.plus(jwtUtil.getRefreshTokenTtl()));
+        int rotated = refreshTokenRepository.rotate(user, presentedHash, JwtUtil.hash(newRefreshToken),
+                now.plus(jwtUtil.getRefreshTokenTtl()), predecessorMarker(presentedHash));
         if (rotated == 1) {
             return Optional.of(new SessionTokens(jwtUtil.generateAccessToken(user), newRefreshToken,
                     now.plus(jwtUtil.getAccessTokenTtl())));
@@ -279,9 +287,10 @@ public class AuthService {
         }
         // Rotasi selalu menyetel expiredAt = waktu rotasi + TTL, jadi waktu rotasi terakhir bisa dihitung balik.
         LocalDateTime lastRotation = stored.get().getExpiredAt().minus(jwtUtil.getRefreshTokenTtl());
-        if (lastRotation.isAfter(now.minus(ROTATION_GRACE))) {
+        boolean directPredecessor = stored.get().getPredecessorMarker().equals(predecessorMarker(presentedHash));
+        if (directPredecessor && lastRotation.isAfter(now.minus(ROTATION_GRACE))) {
             // Dua tab me-refresh bersamaan dengan cookie yang sama: yang kalah ditolak tanpa token baru,
-            // sesi pemenang tidak ikut dicabut.
+            // sesi pemenang tidak ikut dicabut. Token yang lebih tua dari pendahulu langsung tetap dianggap dicuri.
             log.info("Refresh token lama user {} dipakai lagi dalam masa tenggang rotasi; ditolak tanpa mencabut sesi",
                     user.getUserId());
             return Optional.empty();
@@ -289,6 +298,15 @@ public class AuthService {
         log.warn("Refresh token lama dipakai ulang untuk user {}; semua sesi dicabut", user.getUserId());
         userService.revokeSessions(user);
         return Optional.empty();
+    }
+
+    /**
+     * Penanda token pendahulu yang muat di kolom DATETIME lama: 31 bit pertama hash token sebagai detik
+     * sejak epoch (UTC, tanpa pecahan detik, jadi utuh pada presisi kolom berapa pun).
+     */
+    static LocalDateTime predecessorMarker(String tokenHash) {
+        long seconds = Long.parseLong(tokenHash.substring(0, 8), 16) & 0x7FFF_FFFFL;
+        return LocalDateTime.ofEpochSecond(seconds, 0, ZoneOffset.UTC);
     }
 
     /** Menghapus refresh token kedaluwarsa agar tabel tidak menyimpan sesi mati. */

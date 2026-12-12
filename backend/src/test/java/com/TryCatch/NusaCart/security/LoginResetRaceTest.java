@@ -2,12 +2,14 @@ package com.TryCatch.NusaCart.security;
 
 import static com.TryCatch.NusaCart.auth.AuthTestSupport.createVerifiedUser;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -21,9 +23,11 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.TryCatch.NusaCart.dto.AuthResponseDTO;
 import com.TryCatch.NusaCart.dto.ResetPasswordDTO;
@@ -39,8 +43,9 @@ import com.TryCatch.NusaCart.service.otp.OtpService;
 import jakarta.servlet.http.Cookie;
 
 /**
- * Login yang sedang memeriksa password lama (BCrypt) saat reset password di-commit tidak boleh menulis
- * balik hash lama atau menghasilkan sesi yang lolos dari pencabutan.
+ * Login yang berjalan bersamaan dengan reset password: hash password yang lebih baru tidak pernah
+ * tertimpa, dan tidak ada sesi berlaku yang terbit untuk password lama. BCrypt berjalan tanpa kunci baris,
+ * jadi tebakan password yang salah tidak pernah mengantre di kunci.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -64,60 +69,144 @@ class LoginResetRaceTest {
     private UserRepository userRepository;
 
     @Autowired
+    private TransactionTemplate transactionTemplate;
+
+    @Autowired
     private MockMvc mockMvc;
 
     @SpyBean
     private PasswordEncoder passwordEncoder;
 
+    @SpyBean
+    private AdminRoleSynchronizer adminRoleSynchronizer;
+
     @MockBean
     private WhatsAppClient whatsAppClient;
 
     private final ExecutorService loginExecutor = Executors.newSingleThreadExecutor(r -> new Thread(r, LOGIN_THREAD));
-    private final ExecutorService resetExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService otherExecutor = Executors.newSingleThreadExecutor();
 
     @AfterEach
     void shutdown() {
         loginExecutor.shutdownNow();
-        resetExecutor.shutdownNow();
+        otherExecutor.shutdownNow();
     }
 
     @Test
-    void loginRacingPasswordResetCannotRestoreOldPasswordOrKeepSession() throws Exception {
+    void resetCommittedDuringPasswordCheckRejectsLogin() throws Exception {
         UserEntity user = createVerifiedUser(userRepository, passwordEncoder, OLD_PASSWORD);
-        String resetToken = otpService.issueToken(OtpPurpose.RESET_TOKEN, user.getEmail(),
-                String.valueOf(user.getUserId()));
-
-        // Login berhenti tepat saat memeriksa password lama, sampai dilepas oleh tes.
-        CountDownLatch loginCheckingPassword = new CountDownLatch(1);
-        CountDownLatch releaseLogin = new CountDownLatch(1);
+        CountDownLatch paused = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        // Login berhenti tepat saat BCrypt memeriksa password lama.
         doAnswer(invocation -> {
-            if (LOGIN_THREAD.equals(Thread.currentThread().getName())) {
-                loginCheckingPassword.countDown();
-                assertThat(releaseLogin.await(10, TimeUnit.SECONDS)).isTrue();
-            }
+            pauseIfLoginThread(paused, release);
             return invocation.callRealMethod();
         }).when(passwordEncoder).matches(any(), any());
 
-        Future<AuthResponseDTO> login = loginExecutor.submit(
-                () -> authService.login(new UserLoginDTO(user.getEmail(), OLD_PASSWORD)));
-        assertThat(loginCheckingPassword.await(10, TimeUnit.SECONDS)).isTrue();
+        Future<AuthResponseDTO> login = loginExecutor.submit(() -> login(user, OLD_PASSWORD));
+        assertThat(paused.await(10, TimeUnit.SECONDS)).isTrue();
+        Future<?> reset = otherExecutor.submit(() -> resetPassword(user, NEW_PASSWORD));
+        // BCrypt tidak memegang kunci baris, jadi reset tidak perlu menunggu login.
+        reset.get(5, TimeUnit.SECONDS);
+        release.countDown();
 
-        Future<?> reset = resetExecutor.submit(
-                () -> userService.resetPassword(new ResetPasswordDTO(resetToken, NEW_PASSWORD)));
-        try {
-            // Tanpa kunci baris, reset selesai di sini, di tengah login.
-            reset.get(500, TimeUnit.MILLISECONDS);
-        } catch (TimeoutException expected) {
-            // Dengan kunci baris, reset menunggu login selesai.
-        }
-        releaseLogin.countDown();
-        AuthResponseDTO session = login.get(10, TimeUnit.SECONDS);
+        assertNewPasswordKeptAndNoValidSession(user, login);
+    }
+
+    @Test
+    void resetStartedWhileSessionIsIssuedWaitsAndRevokesIt() throws Exception {
+        UserEntity user = createVerifiedUser(userRepository, passwordEncoder, OLD_PASSWORD);
+        CountDownLatch paused = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        // Login berhenti setelah password cocok dan baris user dikunci, sebelum sesi diterbitkan.
+        doAnswer(invocation -> {
+            pauseIfLoginThread(paused, release);
+            return invocation.callRealMethod();
+        }).when(adminRoleSynchronizer).sync(any());
+
+        Future<AuthResponseDTO> login = loginExecutor.submit(() -> login(user, OLD_PASSWORD));
+        assertThat(paused.await(10, TimeUnit.SECONDS)).isTrue();
+        Future<?> reset = otherExecutor.submit(() -> resetPassword(user, NEW_PASSWORD));
+        assertThatThrownBy(() -> reset.get(500, TimeUnit.MILLISECONDS))
+                .as("reset menunggu kunci baris yang dipegang login").isInstanceOf(TimeoutException.class);
+        release.countDown();
         reset.get(10, TimeUnit.SECONDS);
+
+        assertNewPasswordKeptAndNoValidSession(user, login);
+    }
+
+    @Test
+    void wrongPasswordLoginDoesNotWaitForRowLock() throws Exception {
+        UserEntity user = createVerifiedUser(userRepository, passwordEncoder, OLD_PASSWORD);
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch releaseLock = new CountDownLatch(1);
+        Future<?> lockHolder = otherExecutor.submit(() -> transactionTemplate.executeWithoutResult(status -> {
+            userRepository.findByUserIdForUpdate(user.getUserId()).orElseThrow();
+            locked.countDown();
+            await(releaseLock);
+        }));
+        assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+
+        try {
+            // Password salah: ditolak cepat walaupun baris user sedang dikunci transaksi lain.
+            Future<AuthResponseDTO> wrong = loginExecutor.submit(() -> login(user, "SalahSekali1"));
+            assertThatThrownBy(() -> wrong.get(3, TimeUnit.SECONDS))
+                    .isInstanceOf(ExecutionException.class)
+                    .hasCauseInstanceOf(BadCredentialsException.class);
+
+            // Password benar: menunggu kunci, lalu berhasil setelah kunci dilepas.
+            Future<AuthResponseDTO> right = loginExecutor.submit(() -> login(user, OLD_PASSWORD));
+            assertThatThrownBy(() -> right.get(500, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+            releaseLock.countDown();
+            assertThat(right.get(10, TimeUnit.SECONDS).getAccess_token()).isNotBlank();
+        } finally {
+            releaseLock.countDown();
+            lockHolder.get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    private AuthResponseDTO login(UserEntity user, String password) {
+        return authService.login(new UserLoginDTO(user.getEmail(), password));
+    }
+
+    private void resetPassword(UserEntity user, String newPassword) {
+        String resetToken = otpService.issueToken(OtpPurpose.RESET_TOKEN, user.getEmail(),
+                String.valueOf(user.getUserId()));
+        userService.resetPassword(new ResetPasswordDTO(resetToken, newPassword));
+    }
+
+    /** Hash baru tetap tersimpan; login ditolak, atau sesinya sudah dicabut oleh reset. */
+    private void assertNewPasswordKeptAndNoValidSession(UserEntity user, Future<AuthResponseDTO> login)
+            throws Exception {
+        AuthResponseDTO session = null;
+        try {
+            session = login.get(10, TimeUnit.SECONDS);
+        } catch (ExecutionException e) {
+            assertThat(e.getCause()).isInstanceOf(BadCredentialsException.class);
+        }
 
         UserEntity stored = userRepository.findByUserId(user.getUserId()).orElseThrow();
         assertThat(passwordEncoder.matches(NEW_PASSWORD, stored.getPassword()))
                 .as("hash password baru tidak tertimpa hash lama").isTrue();
-        mockMvc.perform(get("/api/user/profile").cookie(new Cookie("access_token", session.getAccess_token())))
-                .andExpect(status().isUnauthorized());
+        if (session != null) {
+            mockMvc.perform(get("/api/user/profile").cookie(new Cookie("access_token", session.getAccess_token())))
+                    .andExpect(status().isUnauthorized());
+        }
+    }
+
+    private static void pauseIfLoginThread(CountDownLatch paused, CountDownLatch release) {
+        if (LOGIN_THREAD.equals(Thread.currentThread().getName())) {
+            paused.countDown();
+            await(release);
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 }
