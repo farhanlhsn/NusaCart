@@ -1,267 +1,180 @@
-import React, { useState, useCallback, memo, useRef, useEffect } from 'react';
-import { Send, Paperclip, Smile, Package, ShoppingCart, X, Clock, CheckCircle, Tag, Receipt } from 'lucide-react';
-import useOrderStore from '../stores/orderStore';
-import useProductStore from '../stores/productStore';
-import useAuthStore from '../stores/authStore';
+import { useState, useCallback, useRef, useEffect } from 'react';
+import { Send, Paperclip, Smile, Package, ShoppingCart, X, Tag, Receipt } from 'lucide-react';
+import { orderAPI, productAPI, unwrap, getErrorMessage } from '../services/api';
 import { assetUrl } from '../config';
+import { formatRupiah } from '../utils/format';
+import { notify } from '../lib/notify';
+import placeholder from '../assets/product-placeholder.svg';
 
-const ChatInput = memo(({ onSendMessage, disabled = false, currentConversation }) => {
+const MAX_LENGTH = 2000;
+
+const commonEmojis = [
+  '😀', '😃', '😄', '😁', '😆', '😅', '😂', '🤣',
+  '😊', '😇', '🙂', '🙃', '😉', '😌', '😍', '🥰',
+  '😘', '😗', '😙', '😚', '😋', '😛', '😝', '😜',
+  '🤪', '🤨', '🧐', '🤓', '😎', '🤩', '🥳', '😏',
+  '😒', '😞', '😔', '😟', '😕', '🙁', '☹️', '😣',
+  '😖', '😫', '😩', '🥺', '😢', '😭', '😤', '😠',
+  '😡', '🤬', '🤯', '😳', '🥵', '🥶', '😱', '😨',
+  '😰', '😥', '😓', '🤗', '🤔', '🤭', '🤫', '🤥',
+  '😶', '😐', '😑', '😬', '🙄', '😯', '😦', '😧',
+  '😮', '😲', '🥱', '😴', '🤤', '😪', '😵', '🤐',
+  '🥴', '🤢', '🤮', '🤧', '😷', '🤒', '🤕', '🤑',
+  '🤠', '😈', '👿', '👹', '👺', '🤡', '💩', '👻',
+  '💀', '☠️', '👽', '👾', '🤖', '🎃', '😺', '😸',
+  '😹', '😻', '😼', '😽', '🙀', '😿', '😾', '👋',
+  '🤚', '🖐️', '✋', '🖖', '👌', '🤌', '🤏', '✌️',
+  '🤞', '🤟', '🤘', '🤙', '👈', '👉', '👆', '🖕',
+  '👇', '☝️', '👍', '👎', '👊', '✊', '🤛', '🤜',
+  '👏', '🙌', '👐', '🤲', '🤝', '🙏', '✍️', '💅'
+];
+
+const STATUS_COLORS = {
+  PENDING_PAYMENT: 'text-yellow-700 bg-yellow-50',
+  PROCESSING: 'text-blue-700 bg-blue-50',
+  SHIPPED: 'text-purple-700 bg-purple-50',
+  DELIVERED: 'text-green-700 bg-green-50',
+  COMPLETED: 'text-green-700 bg-green-50',
+  CANCELLED: 'text-red-700 bg-red-50',
+};
+const statusColor = (status) => STATUS_COLORS[String(status ?? '').toUpperCase()] ?? 'text-gray-600 bg-gray-50';
+
+const productImage = (product) => {
+  const first = product.imageUrls?.[0] ?? product.imageUrl ?? product.images?.[0];
+  return first ? assetUrl(first) : placeholder;
+};
+
+const belongsToToko = (order, tokoId) =>
+  order.storeId === tokoId || order.items?.some((item) => item.storeId === tokoId);
+
+/** Kotak input pesan dengan lampiran pesanan/produk toko lawan bicara dan pemilih emoji. */
+export default function ChatInput({ onSendMessage, disabled = false, currentConversation }) {
   const [message, setMessage] = useState('');
+  const [sending, setSending] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [showAttachmentMenu, setShowAttachmentMenu] = useState(false);
-  const [attachmentData, setAttachmentData] = useState({ orders: [], products: [] });
+  const [attachmentData, setAttachmentData] = useState(null);
   const [loadingAttachment, setLoadingAttachment] = useState(false);
-  const [selectedAttachment, setSelectedAttachment] = useState(null); // For showing attached item
+  const [selectedAttachment, setSelectedAttachment] = useState(null);
   const emojiPickerRef = useRef(null);
   const attachmentMenuRef = useRef(null);
 
-  const { user } = useAuthStore();
-  const { fetchOrders } = useOrderStore();
-  const { fetchProductsByTokoId } = useProductStore();
+  const tokoId = currentConversation?.tokoId ?? null;
 
-  // Common emojis for quick access
-  const commonEmojis = [
-    '😀', '😃', '😄', '😁', '😆', '😅', '😂', '🤣',
-    '😊', '😇', '🙂', '🙃', '😉', '😌', '😍', '🥰',
-    '😘', '😗', '😙', '😚', '😋', '😛', '😝', '😜',
-    '🤪', '🤨', '🧐', '🤓', '😎', '🤩', '🥳', '😏',
-    '😒', '😞', '😔', '😟', '😕', '🙁', '☹️', '😣',
-    '😖', '😫', '😩', '🥺', '😢', '😭', '😤', '😠',
-    '😡', '🤬', '🤯', '😳', '🥵', '🥶', '😱', '😨',
-    '😰', '😥', '😓', '🤗', '🤔', '🤭', '🤫', '🤥',
-    '😶', '😐', '😑', '😬', '🙄', '😯', '😦', '😧',
-    '😮', '😲', '🥱', '😴', '🤤', '😪', '😵', '🤐',
-    '🥴', '🤢', '🤮', '🤧', '😷', '🤒', '🤕', '🤑',
-    '🤠', '😈', '👿', '👹', '👺', '🤡', '💩', '👻',
-    '💀', '☠️', '👽', '👾', '🤖', '🎃', '😺', '😸',
-    '😹', '😻', '😼', '😽', '🙀', '😿', '😾', '👋',
-    '🤚', '🖐️', '✋', '🖖', '👌', '🤌', '🤏', '✌️',
-    '🤞', '🤟', '🤘', '🤙', '👈', '👉', '👆', '🖕',
-    '👇', '☝️', '👍', '👎', '👊', '✊', '🤛', '🤜',
-    '👏', '🙌', '👐', '🤲', '🤝', '🙏', '✍️', '💅'
-  ];
-
-  // Fetch orders and products when attachment menu is opened
+  // Pesanan dan produk dimuat lokal (tidak menimpa productStore global).
   const fetchAttachmentData = useCallback(async () => {
-    if (!currentConversation?.storeId || !user) return;
-
     setLoadingAttachment(true);
     try {
-      // Fetch user's orders (all statuses)
-      const userOrders = await fetchOrders();
-      
-      // Debug: Log order structure
-      if (userOrders && userOrders.length > 0) {
-        console.log('First order structure:', userOrders[0]);
-        console.log('First order items:', userOrders[0].items);
-      }
-      
-      // Filter orders that contain products from this store (include all statuses)
-      const storeOrders = userOrders?.filter(order => 
-        order.items?.some(item => item.storeId === currentConversation.storeId)
-      ) || [];
-
-      console.log('Store orders found:', storeOrders.length);
-      console.log('Current conversation storeId:', currentConversation.storeId);
-
-      // Fetch products from this store
-      await fetchProductsByTokoId(currentConversation.storeId, 0, 20);
-      
-      // Get products from store
-      const storeProducts = useProductStore.getState().products || [];
-      
-      // Debug: Log first product to see structure
-      if (storeProducts.length > 0) {
-        console.log('First product structure:', storeProducts[0]);
-      }
-
-      // Transform product images to ensure proper URLs
-      const transformedProducts = storeProducts.map(product => {
-        let imageUrl = null;
-        
-        // Try imageUrls first (main field)
-        if (product.imageUrls && Array.isArray(product.imageUrls) && product.imageUrls.length > 0) {
-          const firstImage = product.imageUrls[0];
-          imageUrl = assetUrl(firstImage);
-        }
-        // Fallback to imageUrl field
-        else if (product.imageUrl) {
-          imageUrl = assetUrl(product.imageUrl);
-        }
-        // Fallback to images field (legacy)
-        else if (product.images && Array.isArray(product.images) && product.images.length > 0) {
-          const firstImage = product.images[0];
-          imageUrl = assetUrl(firstImage);
-        }
-        
-        return {
-          ...product,
-          imageUrl
-        };
-      });
-
-      setAttachmentData({
-        orders: storeOrders.slice(0, 10), // Show max 10 recent orders (increased from 5)
-        products: transformedProducts.slice(0, 15) // Show max 15 products (increased from 10)
-      });
+      const [ordersRes, productsRes] = await Promise.all([
+        orderAPI.getAll(),
+        productAPI.list({ tokoId, page: 0, size: 15 }),
+      ]);
+      const orders = (unwrap(ordersRes) ?? []).filter((order) => belongsToToko(order, tokoId)).slice(0, 10);
+      const productsPage = unwrap(productsRes);
+      const products = Array.isArray(productsPage) ? productsPage : productsPage?.content ?? [];
+      setAttachmentData({ orders, products: products.slice(0, 15) });
     } catch (error) {
-      console.error('Error fetching attachment data:', error);
-      setAttachmentData({ orders: [], products: [] });
+      setAttachmentData(null);
+      setShowAttachmentMenu(false);
+      notify.error(getErrorMessage(error, 'Lampiran belum bisa dimuat. Silakan coba lagi.'), { id: 'chat-attachment' });
     } finally {
       setLoadingAttachment(false);
     }
-  }, [currentConversation?.storeId, user, fetchOrders, fetchProductsByTokoId]);
+  }, [tokoId]);
 
-  const handleSubmit = useCallback((e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    
-    if ((message.trim() || selectedAttachment) && !disabled) {
-      // Send message with attachment data
-      const messageData = {
-        text: message.trim() || (selectedAttachment ? `Lampiran ${selectedAttachment.type}` : ''),
-        attachment: selectedAttachment
-      };
-      
-      onSendMessage(messageData);
-      setMessage('');
-      setSelectedAttachment(null);
-      setShowEmojiPicker(false);
-      setShowAttachmentMenu(false);
-    }
-  }, [message, selectedAttachment, disabled, onSendMessage]);
-
-  const handleKeyDown = useCallback((e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+  const handleSubmit = useCallback(
+    async (e) => {
       e.preventDefault();
-      handleSubmit(e);
-    }
-  }, [handleSubmit]);
+      if ((!message.trim() && !selectedAttachment) || disabled || sending) return;
+      setSending(true);
+      try {
+        await onSendMessage({ text: message.trim(), attachment: selectedAttachment });
+        setMessage('');
+        setSelectedAttachment(null);
+        setShowEmojiPicker(false);
+        setShowAttachmentMenu(false);
+      } catch {
+        // Isi input dipertahankan agar bisa dikirim ulang; galat sudah ditampilkan pemanggil.
+      } finally {
+        setSending(false);
+      }
+    },
+    [message, selectedAttachment, disabled, sending, onSendMessage],
+  );
 
-  const handleChange = useCallback((e) => {
-    setMessage(e.target.value);
-  }, []);
-
-  const handleEmojiClick = useCallback((emoji) => {
-    setMessage(prev => prev + emoji);
-  }, []);
-
-  const handleAttachmentToggle = useCallback(() => {
-    const newShowState = !showAttachmentMenu;
-    setShowAttachmentMenu(newShowState);
-    
-    if (newShowState && attachmentData.orders.length === 0 && attachmentData.products.length === 0) {
-      fetchAttachmentData();
-    }
-  }, [showAttachmentMenu, attachmentData, fetchAttachmentData]);
-
-  const handleOrderSelect = useCallback((order) => {
-    setSelectedAttachment({
-      type: 'order',
-      id: order.id,
-      data: order
-    });
-    setShowAttachmentMenu(false);
-  }, []);
-
-  const handleProductSelect = useCallback((product) => {
-    setSelectedAttachment({
-      type: 'product',
-      id: product.productId,
-      data: product
-    });
-    setShowAttachmentMenu(false);
-  }, []);
-
-  const handleRemoveAttachment = useCallback(() => {
-    setSelectedAttachment(null);
-  }, []);
-
-  const formatPrice = (price) => {
-    return new Intl.NumberFormat('id-ID', {
-      style: 'currency',
-      currency: 'IDR',
-      minimumFractionDigits: 0
-    }).format(price);
+  const handleKeyDown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) handleSubmit(e);
   };
 
-  const getOrderStatusColor = (status) => {
-    switch (status?.toLowerCase()) {
-      case 'pending': return 'text-yellow-600 bg-yellow-50';
-      case 'processing': return 'text-blue-600 bg-blue-50';
-      case 'confirmed': return 'text-blue-600 bg-blue-50';
-      case 'shipped': return 'text-purple-600 bg-purple-50';
-      case 'delivered': return 'text-green-600 bg-green-50';
-      case 'cancelled': return 'text-red-600 bg-red-50';
-      case 'paid': return 'text-green-600 bg-green-50';
-      case 'failed': return 'text-red-600 bg-red-50';
-      default: return 'text-gray-600 bg-gray-50';
-    }
+  const toggleAttachmentMenu = () => {
+    const next = !showAttachmentMenu;
+    setShowAttachmentMenu(next);
+    if (next && !attachmentData) fetchAttachmentData();
   };
 
-  // Close dropdowns when clicking outside
+  const selectOrder = (order) => {
+    setSelectedAttachment({ type: 'order', id: order.id, data: order });
+    setShowAttachmentMenu(false);
+  };
+  const selectProduct = (product) => {
+    setSelectedAttachment({ type: 'product', id: product.productId, data: product });
+    setShowAttachmentMenu(false);
+  };
+
   useEffect(() => {
     const handleClickOutside = (event) => {
-      if (emojiPickerRef.current && !emojiPickerRef.current.contains(event.target)) {
-        setShowEmojiPicker(false);
-      }
-      if (attachmentMenuRef.current && !attachmentMenuRef.current.contains(event.target)) {
-        setShowAttachmentMenu(false);
-      }
+      if (emojiPickerRef.current && !emojiPickerRef.current.contains(event.target)) setShowEmojiPicker(false);
+      if (attachmentMenuRef.current && !attachmentMenuRef.current.contains(event.target)) setShowAttachmentMenu(false);
     };
-
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const canSend = (message.trim() || selectedAttachment) && !disabled && !sending;
+  const orders = attachmentData?.orders ?? [];
+  const products = attachmentData?.products ?? [];
+
   return (
-    <div className="bg-white border-t border-gray-200 p-4 shadow-lg">
-      {/* Attachment Preview */}
+    <div className="border-t border-gray-200 bg-white p-3 shadow-lg">
       {selectedAttachment && (
-        <div className="mb-3 p-3 bg-gray-50 rounded-lg border border-gray-200">
-          <div className="flex items-center justify-between mb-2">
+        <div className="mb-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
+          <div className="mb-2 flex items-center justify-between">
             <span className="text-sm font-medium text-gray-700">
               {selectedAttachment.type === 'order' ? 'Lampiran Pesanan' : 'Lampiran Produk'}
             </span>
             <button
               type="button"
-              onClick={handleRemoveAttachment}
-              className="p-1 hover:bg-gray-200 rounded-full transition-colors"
+              onClick={() => setSelectedAttachment(null)}
+              aria-label="Hapus lampiran"
+              className="rounded-full p-1 hover:bg-gray-200"
             >
-              <X className="w-4 h-4 text-gray-500" />
+              <X className="h-4 w-4 text-gray-500" />
             </button>
           </div>
-          
           {selectedAttachment.type === 'order' ? (
-            <div className="flex items-center p-2 bg-white rounded border">
-              <div className="w-10 h-10 bg-green-100 rounded-lg flex items-center justify-center mr-3">
-                <ShoppingCart className="w-5 h-5 text-green-600" />
+            <div className="flex items-center rounded border bg-white p-2">
+              <div className="mr-3 flex h-10 w-10 items-center justify-center rounded-lg bg-green-100">
+                <ShoppingCart className="h-5 w-5 text-green-600" />
               </div>
-              <div className="flex-1">
-                <div className="font-medium text-gray-900">
-                  Pesanan #{selectedAttachment.data.id}
-                </div>
+              <div className="min-w-0 flex-1">
+                <div className="font-medium text-gray-900">Pesanan #{selectedAttachment.data.id}</div>
                 <div className="text-sm text-gray-500">
-                  {selectedAttachment.data.items?.length || 0} item • {formatPrice(selectedAttachment.data.total || selectedAttachment.data.totalAmount || 0)}
+                  {selectedAttachment.data.items?.length || 0} item • {formatRupiah(selectedAttachment.data.total)}
                 </div>
               </div>
-              <span className={`px-2 py-1 rounded-full text-xs font-medium ${getOrderStatusColor(selectedAttachment.data.orderStatus)}`}>
-                {selectedAttachment.data.orderStatus || selectedAttachment.data.status || 'Pending'}
-              </span>
             </div>
           ) : (
-            <div className="flex items-center p-2 bg-white rounded border">
-              <img loading="lazy"
-                src={selectedAttachment.data.imageUrls?.[0] || selectedAttachment.data.imageUrl || "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=400&q=80"}
+            <div className="flex items-center rounded border bg-white p-2">
+              <img
+                loading="lazy"
+                src={productImage(selectedAttachment.data)}
                 alt={selectedAttachment.data.productName}
-                className="w-10 h-10 rounded-lg object-cover mr-3"
+                className="mr-3 h-10 w-10 rounded-lg object-cover"
               />
-              <div className="flex-1">
-                <div className="font-medium text-gray-900 truncate">
-                  {selectedAttachment.data.productName}
-                </div>
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-medium text-gray-900">{selectedAttachment.data.productName}</div>
                 <div className="text-sm text-gray-500">
-                  {formatPrice(selectedAttachment.data.price)} • Stok: {selectedAttachment.data.stock}
+                  {formatRupiah(selectedAttachment.data.price)} • Stok: {selectedAttachment.data.stock}
                 </div>
               </div>
             </div>
@@ -269,186 +182,151 @@ const ChatInput = memo(({ onSendMessage, disabled = false, currentConversation }
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="flex items-end space-x-3">
-        {/* Attachment Button */}
-        <div className="relative" ref={attachmentMenuRef}>
-          <button 
-            type="button"
-            onClick={handleAttachmentToggle}
-            className={`p-3 hover:bg-gray-100 rounded-xl transition-colors ${selectedAttachment ? 'bg-red-50 text-red-600' : ''}`}
-          >
-            <Paperclip className="w-5 h-5 text-gray-600" />
-          </button>
-          
-          {/* Attachment Menu */}
-          {showAttachmentMenu && (
-            <div className="absolute bottom-full left-0 mb-2 w-96 bg-white rounded-xl shadow-lg border border-gray-200 py-3 z-50 max-h-96 overflow-y-auto">
-              {loadingAttachment ? (
-                <div className="flex items-center justify-center p-4">
-                  <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-red-500"></div>
-                  <span className="ml-2 text-sm text-gray-600">Memuat data...</span>
-                </div>
-              ) : (
-                <>
-                  {/* Header */}
-                  <div className="px-4 pb-3 border-b border-gray-100">
-                    <h3 className="text-sm font-semibold text-gray-800">Lampirkan ke Pesan</h3>
-                    <p className="text-xs text-gray-500 mt-1">Pilih pesanan atau produk untuk dilampirkan</p>
+      <form onSubmit={handleSubmit} className="flex items-end gap-2">
+        {tokoId && (
+          <div className="relative" ref={attachmentMenuRef}>
+            <button
+              type="button"
+              onClick={toggleAttachmentMenu}
+              aria-label="Lampirkan pesanan atau produk"
+              aria-expanded={showAttachmentMenu}
+              className={`rounded-xl p-3 hover:bg-gray-100 ${selectedAttachment ? 'bg-red-50 text-red-600' : ''}`}
+            >
+              <Paperclip className="h-5 w-5 text-gray-600" />
+            </button>
+
+            {showAttachmentMenu && (
+              <div className="absolute bottom-full left-0 z-50 mb-2 max-h-96 w-[min(24rem,90vw)] overflow-y-auto rounded-xl border border-gray-200 bg-white py-3 shadow-lg">
+                {loadingAttachment ? (
+                  <div className="flex items-center justify-center p-4">
+                    <div className="h-6 w-6 animate-spin rounded-full border-b-2 border-red-500" />
+                    <span className="ml-2 text-sm text-gray-600">Memuat data...</span>
                   </div>
+                ) : (
+                  <>
+                    <div className="border-b border-gray-100 px-4 pb-3">
+                      <h3 className="text-sm font-semibold text-gray-800">Lampirkan ke Pesan</h3>
+                      <p className="mt-1 text-xs text-gray-500">Pilih pesanan atau produk untuk dilampirkan</p>
+                    </div>
 
-                  {/* Orders Section */}
-                  {attachmentData.orders.length > 0 && (
-                    <div className="px-4 py-3">
-                      <h4 className="text-xs font-semibold text-gray-600 uppercase tracking-wide mb-3 flex items-center">
-                        <div className="w-5 h-5 bg-blue-100 rounded-lg flex items-center justify-center mr-2">
-                          <Receipt className="w-3 h-3 text-blue-600" />
-                        </div>
-                        Pesanan Anda ({attachmentData.orders.length})
-                      </h4>
-                      <div className="space-y-2">
-                        {attachmentData.orders.map((order) => (
-                          <button
-                            key={order.id}
-                            type="button"
-                            onClick={() => handleOrderSelect(order)}
-                            className="w-full p-3 text-left text-sm hover:bg-blue-50 rounded-lg transition-colors border border-gray-100 hover:border-blue-200"
-                          >
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center flex-1">
-                                <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center mr-3">
-                                  <ShoppingCart className="w-5 h-5 text-blue-600" />
-                                </div>
-                                <div className="flex-1">
-                                  <div className="font-medium text-gray-900">Pesanan #{order.id}</div>
-                                  <div className="text-xs text-gray-500">
-                                    {order.items?.length || 0} item • {formatPrice(order.totalAmount || 0)}
-                                  </div>
-                                </div>
-                              </div>
-                              <span className={`px-2 py-1 rounded-full text-xs font-medium ${getOrderStatusColor(order.orderStatus)}`}>
-                                {order.orderStatus || 'Pending'}
+                    {orders.length > 0 && (
+                      <div className="px-4 py-3">
+                        <h4 className="mb-3 flex items-center text-xs font-semibold uppercase tracking-wide text-gray-600">
+                          <Receipt className="mr-2 h-4 w-4 text-blue-600" aria-hidden="true" />
+                          Pesanan Anda ({orders.length})
+                        </h4>
+                        <div className="space-y-2">
+                          {orders.map((order) => (
+                            <button
+                              key={order.id}
+                              type="button"
+                              onClick={() => selectOrder(order)}
+                              className="flex w-full items-center justify-between gap-2 rounded-lg border border-gray-100 p-3 text-left text-sm hover:border-blue-200 hover:bg-blue-50"
+                            >
+                              <span className="min-w-0">
+                                <span className="block font-medium text-gray-900">Pesanan #{order.id}</span>
+                                <span className="block text-xs text-gray-500">
+                                  {order.items?.length || 0} item • {formatRupiah(order.total)}
+                                </span>
                               </span>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Products Section */}
-                  {attachmentData.products.length > 0 && (
-                    <div className="px-4 py-3 border-t border-gray-100">
-                      <h4 className="text-xs font-semibold text-gray-600 uppercase tracking-wide mb-3 flex items-center">
-                        <div className="w-5 h-5 bg-green-100 rounded-lg flex items-center justify-center mr-2">
-                          <Tag className="w-3 h-3 text-green-600" />
+                              <span className={`rounded-full px-2 py-1 text-xs font-medium ${statusColor(order.orderStatus)}`}>
+                                {order.orderStatus}
+                              </span>
+                            </button>
+                          ))}
                         </div>
-                        Produk Toko ({attachmentData.products.length})
-                      </h4>
-                                                <div className="space-y-2">
-                            {attachmentData.products.map((product) => (
-                              <button
-                                key={product.productId}
-                                type="button"
-                                onClick={() => handleProductSelect(product)}
-                                className="w-full p-3 text-left text-sm hover:bg-green-50 rounded-lg transition-colors border border-gray-100 hover:border-green-200"
-                              >
-                                <div className="flex items-center">
-                                  <div className="relative w-12 h-12 mr-3">
-                                    {product.imageUrl ? (
-                                      <img loading="lazy"
-                                        src={product.imageUrl}
-                                        alt={product.productName}
-                                        className="w-12 h-12 rounded-lg object-cover border border-gray-200"
-                                        onError={(e) => {
-                                          console.log('Image failed to load:', product.imageUrl);
-                                          e.target.style.display = 'none';
-                                          e.target.nextSibling.style.display = 'flex';
-                                        }}
-                                        onLoad={() => {
-                                          console.log('Image loaded successfully:', product.imageUrl);
-                                        }}
-                                      />
-                                    ) : null}
-                                    <div 
-                                      className="w-12 h-12 bg-gray-100 rounded-lg flex items-center justify-center border border-gray-200 absolute top-0 left-0"
-                                      style={{ display: product.imageUrl ? 'none' : 'flex' }}
-                                    >
-                                      <Package className="w-6 h-6 text-gray-400" />
-                                    </div>
-                                  </div>
-                                  <div className="flex-1">
-                                    <div className="font-medium text-gray-900 truncate">{product.productName}</div>
-                                    <div className="text-xs text-gray-500 mt-1">
-                                      {formatPrice(product.price)} • Stok: {product.stock}
-                                    </div>
-                                  </div>
-                                </div>
-                              </button>
-                            ))}
-                          </div>
-                    </div>
-                  )}
-
-                  {/* Empty State */}
-                  {!loadingAttachment && attachmentData.orders.length === 0 && attachmentData.products.length === 0 && (
-                    <div className="px-4 py-8 text-center text-gray-500">
-                      <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-3">
-                        <Package className="w-8 h-8 text-gray-300" />
                       </div>
-                      <p className="text-sm font-medium text-gray-600">Tidak ada data ditemukan</p>
-                      <p className="text-xs text-gray-500 mt-1">Belum ada pesanan atau produk dari toko ini</p>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-        </div>
-        
-        <div className="flex-1 relative">
-          <textarea
-            value={message}
-            onChange={handleChange}
-            onKeyDown={handleKeyDown}
-            placeholder={selectedAttachment ? "Tambahkan pesan (opsional)..." : "Ketik pesan..."}
-            className="w-full px-4 py-3 border border-gray-300 rounded-2xl focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-transparent resize-none max-h-32 min-h-[48px] shadow-sm"
-            rows="1"
-            autoComplete="off"
-            spellCheck="false"
-            disabled={disabled}
-          />
-        </div>
-        
-        {/* Emoji Button */}
+                    )}
+
+                    {products.length > 0 && (
+                      <div className="border-t border-gray-100 px-4 py-3">
+                        <h4 className="mb-3 flex items-center text-xs font-semibold uppercase tracking-wide text-gray-600">
+                          <Tag className="mr-2 h-4 w-4 text-green-600" aria-hidden="true" />
+                          Produk Toko ({products.length})
+                        </h4>
+                        <div className="space-y-2">
+                          {products.map((product) => (
+                            <button
+                              key={product.productId}
+                              type="button"
+                              onClick={() => selectProduct(product)}
+                              className="flex w-full items-center gap-3 rounded-lg border border-gray-100 p-3 text-left text-sm hover:border-green-200 hover:bg-green-50"
+                            >
+                              <img
+                                loading="lazy"
+                                src={productImage(product)}
+                                alt=""
+                                className="h-12 w-12 rounded-lg border border-gray-200 object-cover"
+                              />
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate font-medium text-gray-900">{product.productName}</span>
+                                <span className="block text-xs text-gray-500">
+                                  {formatRupiah(product.price)} • Stok: {product.stock}
+                                </span>
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {orders.length === 0 && products.length === 0 && (
+                      <div className="px-4 py-8 text-center text-gray-500">
+                        <Package className="mx-auto mb-3 h-8 w-8 text-gray-300" aria-hidden="true" />
+                        <p className="text-sm font-medium text-gray-600">Tidak ada data ditemukan</p>
+                        <p className="mt-1 text-xs text-gray-500">Belum ada pesanan atau produk dari toko ini</p>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        <textarea
+          value={message}
+          onChange={(e) => setMessage(e.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder={selectedAttachment ? 'Tambahkan pesan (opsional)...' : 'Ketik pesan...'}
+          aria-label="Pesan"
+          maxLength={MAX_LENGTH}
+          className="max-h-32 min-h-[48px] min-w-0 flex-1 resize-none rounded-2xl border border-gray-300 px-4 py-3 shadow-sm focus:border-transparent focus:outline-none focus:ring-2 focus:ring-red-500"
+          rows={1}
+          autoComplete="off"
+          spellCheck="false"
+          disabled={disabled}
+        />
+
         <div className="relative" ref={emojiPickerRef}>
-          <button 
+          <button
             type="button"
-            className="p-3 hover:bg-gray-100 rounded-xl transition-colors"
-            onClick={() => setShowEmojiPicker(!showEmojiPicker)}
+            aria-label="Pilih emoji"
+            className="rounded-xl p-3 hover:bg-gray-100"
+            onClick={() => setShowEmojiPicker((v) => !v)}
           >
-            <Smile className="w-5 h-5 text-gray-600" />
+            <Smile className="h-5 w-5 text-gray-600" />
           </button>
-          
-          {/* Emoji Picker */}
           {showEmojiPicker && (
-            <div className="absolute bottom-full right-0 mb-2 w-80 bg-white rounded-xl shadow-lg border border-gray-200 p-4 z-50">
-              <div className="flex items-center justify-between mb-3">
+            <div className="absolute bottom-full right-0 z-50 mb-2 w-[min(20rem,90vw)] rounded-xl border border-gray-200 bg-white p-4 shadow-lg">
+              <div className="mb-3 flex items-center justify-between">
                 <h3 className="text-sm font-medium text-gray-700">Pilih Emoji</h3>
                 <button
                   type="button"
                   onClick={() => setShowEmojiPicker(false)}
-                  className="p-1 hover:bg-gray-100 rounded-lg transition-colors"
+                  aria-label="Tutup pemilih emoji"
+                  className="rounded-lg p-1 hover:bg-gray-100"
                 >
-                  <X className="w-4 h-4 text-gray-500" />
+                  <X className="h-4 w-4 text-gray-500" />
                 </button>
               </div>
-              <div className="grid grid-cols-8 gap-2 max-h-48 overflow-y-auto">
-                {commonEmojis.map((emoji, index) => (
+              <div className="grid max-h-48 grid-cols-8 gap-2 overflow-y-auto">
+                {commonEmojis.map((emoji) => (
                   <button
-                    key={index}
+                    key={emoji}
                     type="button"
-                    onClick={() => handleEmojiClick(emoji)}
-                    className="p-2 hover:bg-gray-100 rounded-lg transition-colors text-lg"
+                    onClick={() => setMessage((prev) => (prev + emoji).slice(0, MAX_LENGTH))}
+                    className="rounded-lg p-2 text-lg hover:bg-gray-100"
                   >
                     {emoji}
                   </button>
@@ -457,23 +335,18 @@ const ChatInput = memo(({ onSendMessage, disabled = false, currentConversation }
             </div>
           )}
         </div>
-        
+
         <button
           type="submit"
-          disabled={(!message.trim() && !selectedAttachment) || disabled}
-          className={`p-3 rounded-full transition-all duration-200 shadow-lg ${
-            (message.trim() || selectedAttachment) && !disabled
-              ? 'bg-gradient-to-r from-red-500 to-red-600 text-white hover:from-red-600 hover:to-red-700 transform hover:scale-105 shadow-red-200'
-              : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+          aria-label="Kirim pesan"
+          disabled={!canSend}
+          className={`rounded-full p-3 shadow-lg transition-colors ${
+            canSend ? 'bg-red-600 text-white hover:bg-red-700' : 'cursor-not-allowed bg-gray-200 text-gray-400'
           }`}
         >
-          <Send className="w-5 h-5" />
+          <Send className="h-5 w-5" />
         </button>
       </form>
     </div>
   );
-});
-
-ChatInput.displayName = 'ChatInput';
-
-export default ChatInput;
+}
