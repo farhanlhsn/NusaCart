@@ -96,7 +96,7 @@ Transisi yang sah (selain ini → 422):
 | Dari | Ke | Oleh | Efek samping |
 |---|---|---|---|
 | `PENDING_PAYMENT` | `PAID` | seller (`confirm-payment`) | `paymentStatus=PAID`, `paidAt` |
-| `PENDING_PAYMENT` | `CANCELLED` | pembeli, seller, job kedaluwarsa | stok & kuota promo dikembalikan; `paymentStatus=CANCELLED` |
+| `PENDING_PAYMENT` | `CANCELLED` | pembeli (hanya jika `paymentStatus=UNPAID`), seller, job kedaluwarsa | stok & kuota promo dikembalikan; `paymentStatus=CANCELLED`, atau `REFUND_REQUIRED` bila pembeli sudah menandai bayar (Ruling R10) |
 | `PAID` | `PROCESSING` | seller | — |
 | `PAID` | `CANCELLED` | pembeli, seller | stok & promo dikembalikan; `paymentStatus=REFUND_REQUIRED` |
 | `PROCESSING` | `SHIPPED` | seller (wajib `courier` + `trackingNumber`) | `shippedAt` |
