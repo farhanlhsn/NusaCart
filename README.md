@@ -105,7 +105,7 @@ openssl rand -base64 64  # hasilnya untuk JWT_SECRET
 
 ### Dengan Docker Compose
 ```bash
-cp .env.example .env   # isi DB_PASSWORD, JWT_SECRET, dan rekening transfer
+cp .env.example .env   # isi DB_PASSWORD, JWT_SECRET, dan rekening transfer (wajib; compose gagal bila kosong)
 docker compose up --build
 ```
 Aplikasi di `http://localhost:8080`. nginx menyajikan frontend dan meneruskan `/api` dan `/uploads` ke backend (same-origin), sehingga `VITE_API_BASE_URL` dikosongkan.
