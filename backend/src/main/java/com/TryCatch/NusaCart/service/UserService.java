@@ -11,17 +11,12 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.http.HttpEntity;     
-import org.springframework.http.HttpHeaders;    
-import org.springframework.http.HttpMethod;     
-import org.springframework.http.MediaType;      
 import org.springframework.http.ResponseEntity; 
-import org.springframework.web.client.RestTemplate; 
 import com.TryCatch.NusaCart.dto.ForgetPasswordDTO;
 import com.TryCatch.NusaCart.dto.UserUpdateDTO;
 import com.TryCatch.NusaCart.entity.UserEntity;
 import com.TryCatch.NusaCart.repository.UserRepository;
-import org.springframework.beans.factory.annotation.Value;
+import com.TryCatch.NusaCart.service.notification.WhatsAppClient;
 
 import jakarta.transaction.Transactional;
 import lombok.extern.slf4j.Slf4j;
@@ -39,14 +34,8 @@ public class UserService {
     @Autowired
     ImageUploadService imageUploadService;
 
-    @Value("${whatsapp.api.url}")
-    private String whatsappApiUrl;
-    
-    @Value("${whatsapp.api.username}")
-    private String whatsappApiUsername;
-
-    @Value("${whatsapp.api.password}")
-    private String whatsappApiPassword;
+    @Autowired
+    WhatsAppClient whatsAppClient;
     
     // Storage sementara untuk verification codes
     // ConcurrentHashMap digunakan karena:
@@ -234,11 +223,6 @@ public class UserService {
     }
 
     public ResponseEntity<String> sendWhatsappMessage(String phoneNumber, String message) {
-        log.info("Sending Whatsapp message to phone number: {}", phoneNumber);
-        log.debug("WhatsApp API URL: {}", whatsappApiUrl);
-        log.debug("WhatsApp API Username: {}", whatsappApiUsername);
-
-        // Validasi input
         if (phoneNumber == null || phoneNumber.trim().isEmpty()) {
             throw new RuntimeException("Phone number cannot be null or empty");
         }
@@ -246,48 +230,17 @@ public class UserService {
             throw new RuntimeException("Message cannot be null or empty");
         }
 
-        // Normalize dan format nomor telepon
         String normalizedPhone;
         try {
             normalizedPhone = normalizePhoneNumber(phoneNumber);
         } catch (IllegalArgumentException e) {
-            log.error("Phone number normalization failed for {}: {}", phoneNumber, e.getMessage());
             throw new RuntimeException("Format nomor telepon tidak valid: " + e.getMessage());
         }
-        
-        String formattedPhone = normalizedPhone + "@s.whatsapp.net";
-        
-        Map<String, String> requestBody = new HashMap<>();
-        requestBody.put("phone", formattedPhone);
-        requestBody.put("message", message);
-        
-        log.debug("Request body: {}", requestBody);
 
-        try {
-            RestTemplate restTemplate = new RestTemplate();
-            HttpHeaders headers = new HttpHeaders();
-            headers.setContentType(MediaType.APPLICATION_JSON);
-            headers.setBasicAuth(whatsappApiUsername, whatsappApiPassword);
-
-            HttpEntity<Object> requestEntity = new HttpEntity<>(requestBody, headers);
-
-            ResponseEntity<String> apiResponse = restTemplate.exchange(
-                whatsappApiUrl, HttpMethod.POST, requestEntity, String.class);
-
-            if (apiResponse.getStatusCode().is2xxSuccessful()) {
-                log.info("Whatsapp message sent successfully to {}", formattedPhone);
-                log.debug("WhatsApp API response: {}", apiResponse.getBody());
-            } else {
-                log.error("Failed to send Whatsapp message, status: {}, response: {}", 
-                    apiResponse.getStatusCode(), apiResponse.getBody());
-                throw new RuntimeException("Failed to send Whatsapp message: " + apiResponse.getStatusCode());
-            }
-            return apiResponse;
-            
-        } catch (Exception e) {
-            log.error("Error sending WhatsApp message to {}: {}", formattedPhone, e.getMessage(), e);
-            throw new RuntimeException("Error sending WhatsApp message: " + e.getMessage(), e);
+        if (whatsAppClient.send(normalizedPhone, message)) {
+            return ResponseEntity.ok("sent");
         }
+        return ResponseEntity.status(502).body("failed");
     }
 
     public Map<String, String> forgetPassword(ForgetPasswordDTO request) {

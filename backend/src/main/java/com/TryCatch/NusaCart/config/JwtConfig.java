@@ -1,6 +1,7 @@
 package com.TryCatch.NusaCart.config;
 
 import io.jsonwebtoken.SignatureAlgorithm;
+import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -12,18 +13,35 @@ import javax.crypto.spec.SecretKeySpec;
 
 @Configuration
 public class JwtConfig {
-    
-    @Value("${jwt.expiration:36000000}") 
+
+    private static final int MIN_SECRET_BYTES = 64;
+
+    @Value("${jwt.expiration:36000000}")
     private long jwtExpiration;
 
-    private String hardcodedJwtSecretString = "Sinergi Bangun Negeri Maju dalam ilmu pengetahuan Satukan tekad bersama padukan langkah Bawa bangsa menuju garis depan";
-    
+    private final String secret;
+
+    public JwtConfig(@Value("${jwt.secret:}") String secret) {
+        this.secret = secret;
+    }
+
+    @PostConstruct
+    public void validate() {
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalStateException("JWT_SECRET wajib diisi (minimal " + MIN_SECRET_BYTES + " byte)");
+        }
+        if (secret.getBytes(StandardCharsets.UTF_8).length < MIN_SECRET_BYTES) {
+            throw new IllegalStateException("JWT_SECRET terlalu pendek, minimal " + MIN_SECRET_BYTES + " byte");
+        }
+    }
+
     @Bean
     public SecretKey secretKey() {
-        byte[] keyBytes = hardcodedJwtSecretString.getBytes(StandardCharsets.UTF_8);
+        validate();
+        byte[] keyBytes = secret.getBytes(StandardCharsets.UTF_8);
         return new SecretKeySpec(keyBytes, SignatureAlgorithm.HS512.getJcaName());
     }
-    
+
     public long getJwtExpiration() {
         return jwtExpiration;
     }
