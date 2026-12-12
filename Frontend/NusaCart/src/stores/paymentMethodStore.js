@@ -1,106 +1,31 @@
 import { create } from 'zustand';
-import { paymentMethodAPI } from '../services/api';
+import { paymentMethodAPI, unwrap, getErrorMessage } from '../services/api';
 
-const usePaymentMethodStore = create((set, get) => ({
-  // State
-  paymentMethods: [],
+/** Hanya metode transfer bank yang aktif yang boleh ditawarkan ke pembeli (Ruling R12). */
+export const isOfferedMethod = (method) => method?.isActive !== false && method?.type === 'BANK_TRANSFER';
+
+const usePaymentMethodStore = create((set) => ({
   activePaymentMethods: [],
-  selectedPaymentMethod: null,
   loading: false,
   error: null,
 
-  // Actions
-  setLoading: (loading) => set({ loading }),
-  setError: (error) => set({ error }),
   clearError: () => set({ error: null }),
 
-  // Fetch all payment methods
-  fetchPaymentMethods: async () => {
-    set({ loading: true, error: null });
-    try {
-      const response = await paymentMethodAPI.getAll();
-      const data = response.data;
-      
-      set({
-        paymentMethods: data.data || data || [],
-        loading: false
-      });
-      return data.data || data;
-    } catch (error) {
-      set({ 
-        error: error.response?.data?.message || 'Failed to fetch payment methods',
-        loading: false 
-      });
-    }
-  },
-
-  // Fetch active payment methods
+  /** Muat metode pembayaran aktif bertipe BANK_TRANSFER; galat disimpan di `error`. */
   fetchActivePaymentMethods: async () => {
     set({ loading: true, error: null });
     try {
-      const response = await paymentMethodAPI.getActive();
-      const data = response.data;
-      
-      set({
-        activePaymentMethods: data.data || data || [],
-        loading: false
-      });
-      return data.data || data;
+      const body = unwrap(await paymentMethodAPI.getActive());
+      const methods = (Array.isArray(body) ? body : []).filter(isOfferedMethod);
+      set({ activePaymentMethods: methods, loading: false });
+      return methods;
     } catch (error) {
-      set({ 
-        error: error.response?.data?.message || 'Failed to fetch active payment methods',
-        loading: false 
-      });
-    }
-  },
-
-  // Fetch payment methods by type
-  fetchPaymentMethodsByType: async (type) => {
-    set({ loading: true, error: null });
-    try {
-      const response = await paymentMethodAPI.getByType(type);
-      const data = response.data;
-      
-      set({
-        loading: false
-      });
-      return data.data || data || [];
-    } catch (error) {
-      set({ 
-        error: error.response?.data?.message || 'Failed to fetch payment methods by type',
-        loading: false 
-      });
+      set({ error: getErrorMessage(error, 'Metode pembayaran belum bisa dimuat. Silakan coba lagi.'), loading: false });
       return [];
     }
   },
 
-  // Set selected payment method
-  setSelectedPaymentMethod: (paymentMethod) => set({ selectedPaymentMethod: paymentMethod }),
-
-  // Clear selected payment method
-  clearSelectedPaymentMethod: () => set({ selectedPaymentMethod: null }),
-
-  // Get payment method by ID
-  getPaymentMethodById: (id) => {
-    const { paymentMethods, activePaymentMethods } = get();
-    return paymentMethods.find(pm => pm.id === id) || 
-           activePaymentMethods.find(pm => pm.id === id);
-  },
-
-  // Get payment methods by type from current state
-  getPaymentMethodsByType: (type) => {
-    const { activePaymentMethods } = get();
-    return activePaymentMethods.filter(pm => pm.type === type);
-  },
-
-  // Reset store
-  resetStore: () => set({
-    paymentMethods: [],
-    activePaymentMethods: [],
-    selectedPaymentMethod: null,
-    loading: false,
-    error: null
-  })
+  resetStore: () => set({ activePaymentMethods: [], loading: false, error: null }),
 }));
 
-export default usePaymentMethodStore; 
+export default usePaymentMethodStore;

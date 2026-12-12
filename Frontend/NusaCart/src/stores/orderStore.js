@@ -1,110 +1,57 @@
 import { create } from 'zustand';
-import { orderAPI } from '../services/api';
+import { orderAPI, unwrap, getErrorMessage } from '../services/api';
+import { getSessionGeneration } from './sessionGeneration';
 
+/** Pesanan milik pembeli. Memuat daftar menyimpan pesan galat di `error`; aksi mengubah pesanan melempar error. */
 const useOrderStore = create((set, get) => ({
-  // State
   orders: [],
-  currentOrder: null,
   loading: false,
   error: null,
-  orderPlacing: false,
+  /** id pesanan yang sedang dibatalkan/diselesaikan. */
+  busyOrderId: null,
 
-  // Actions
-  setLoading: (loading) => set({ loading }),
-  setOrderPlacing: (orderPlacing) => set({ orderPlacing }),
-  setError: (error) => set({ error }),
   clearError: () => set({ error: null }),
 
-  // Fetch all orders for current user
   fetchOrders: async () => {
+    const generation = getSessionGeneration();
     set({ loading: true, error: null });
     try {
-      const response = await orderAPI.getAll();
-      set({
-        orders: response.data || [],
-        loading: false
-      });
-      return response.data;
+      const orders = unwrap(await orderAPI.getAll()) ?? [];
+      if (generation !== getSessionGeneration()) return [];
+      set({ orders, loading: false });
+      return orders;
     } catch (error) {
-      set({ 
-        error: error.response?.data?.message || 'Failed to fetch orders',
-        loading: false 
-      });
+      if (generation !== getSessionGeneration()) return [];
+      set({ error: getErrorMessage(error, 'Riwayat pesanan belum bisa dimuat. Silakan coba lagi.'), loading: false });
+      return [];
     }
   },
 
-  // Place new order
-  placeOrder: async (orderData) => {
-    set({ orderPlacing: true, error: null });
+  // Ganti pesanan di daftar dengan versi terbaru dari server.
+  _applyOrder: (updated) => {
+    if (!updated?.id) return;
+    set((state) => ({ orders: state.orders.map((o) => (o.id === updated.id ? updated : o)) }));
+  },
+
+  _mutate: async (orderId, request) => {
+    const generation = getSessionGeneration();
+    set({ busyOrderId: orderId });
     try {
-      const response = await orderAPI.place(orderData);
-      
-      // Refresh orders after placing new order
-      const ordersResponse = await orderAPI.getAll();
-      
-      set({
-        orders: ordersResponse.data || [],
-        orderPlacing: false
-      });
-      
-      return response.data;
-    } catch (error) {
-      set({ 
-        error: error.response?.data?.message || 'Failed to place order',
-        orderPlacing: false 
-      });
-      throw error;
+      const updated = unwrap(await request());
+      if (generation === getSessionGeneration()) get()._applyOrder(updated);
+      return updated;
+    } finally {
+      if (generation === getSessionGeneration()) set({ busyOrderId: null });
     }
   },
 
-  // Get order by ID from current orders
-  getOrderById: (orderId) => {
-    const { orders } = get();
-    return orders.find(order => order.id === orderId);
-  },
+  /** Batalkan pesanan (PENDING_PAYMENT belum ditandai bayar, atau PAID). Melempar error dengan pesan backend. */
+  cancelOrder: (orderId, reason) => get()._mutate(orderId, () => orderAPI.cancel(orderId, reason)),
 
-  // Set current order
-  setCurrentOrder: (order) => set({ currentOrder: order }),
+  /** Tandai pesanan diterima (SHIPPED/DELIVERED → COMPLETED). */
+  completeOrder: (orderId) => get()._mutate(orderId, () => orderAPI.complete(orderId)),
 
-  // Clear current order
-  clearCurrentOrder: () => set({ currentOrder: null }),
-
-  // Update order status locally (when getting updates from tracking/payment)
-  updateOrderStatus: (orderId, status) => {
-    set(state => ({
-      orders: state.orders.map(order => 
-        order.id === orderId 
-          ? { ...order, orderStatus: status }
-          : order
-      ),
-      currentOrder: state.currentOrder?.id === orderId 
-        ? { ...state.currentOrder, orderStatus: status }
-        : state.currentOrder
-    }));
-  },
-
-  // Update payment status locally
-  updatePaymentStatus: (orderId, paymentStatus) => {
-    set(state => ({
-      orders: state.orders.map(order => 
-        order.id === orderId 
-          ? { ...order, paymentStatus }
-          : order
-      ),
-      currentOrder: state.currentOrder?.id === orderId 
-        ? { ...state.currentOrder, paymentStatus }
-        : state.currentOrder
-    }));
-  },
-
-  // Reset store
-  resetStore: () => set({
-    orders: [],
-    currentOrder: null,
-    loading: false,
-    error: null,
-    orderPlacing: false
-  })
+  resetStore: () => set({ orders: [], loading: false, error: null, busyOrderId: null }),
 }));
 
-export default useOrderStore; 
+export default useOrderStore;

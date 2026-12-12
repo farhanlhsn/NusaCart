@@ -1,317 +1,209 @@
-import React, { useEffect, useState, useMemo } from "react";
-import { useNavigate } from "react-router-dom";
-import useCartStore from "../stores/cartStore";
-import { assetUrl } from '../config';
+import { useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
+import useCartStore from '../stores/cartStore';
+import { formatRupiah } from '../utils/format';
+import { notify } from '../lib/notify';
+import Button from '../components/ui/Button';
+import EmptyState from '../components/ui/EmptyState';
+import { PageSpinner } from '../components/ui/Spinner';
+
+const CHECKBOX = 'h-5 w-5 rounded border-gray-300 text-red-600 focus:ring-red-500';
 
 export default function CartPage() {
-    const navigate = useNavigate();
-    
-    // Zustand store
-    const {
-        products,
-        isLoading,
-        error,
-        getProductsByStore,
-        getSubtotal,
-        getCheckedItems,
-        toggleProductCheck,
-        toggleSelectAll,
-        toggleStoreSelection,
-        updateQuantity,
-        removeProduct,
-        proceedToCheckout,
-        fetchCartItems,
-        clearError
-    } = useCartStore();
+  const navigate = useNavigate();
+  const products = useCartStore((s) => s.products);
+  const isLoading = useCartStore((s) => s.isLoading);
+  const error = useCartStore((s) => s.error);
+  const {
+    toggleProductCheck,
+    toggleSelectAll,
+    toggleStoreSelection,
+    updateQuantity,
+    removeProduct,
+    proceedToCheckout,
+    fetchCartItems,
+    clearError,
+  } = useCartStore.getState();
 
-    const [storeSelections, setStoreSelections] = useState({});
+  useEffect(() => {
+    fetchCartItems();
+  }, [fetchCartItems]);
 
-    // Memoize computed values to prevent infinite loops
-    const productsByStore = useMemo(() => getProductsByStore(), [products]);
-    const subtotal = getSubtotal();
-    const allSelected = products.length > 0 && products.every(p => p.checked);
-
-    // Fetch cart items on mount
-    useEffect(() => {
-        fetchCartItems();
-    }, []); // Remove fetchCartItems from dependency array
-
-    useEffect(() => {
-        // Update store selections
-        const newStoreSelections = {};
-        Object.entries(productsByStore).forEach(([storeId, storeData]) => {
-            newStoreSelections[storeId] = storeData.products.every(p => p.checked);
-        });
-        setStoreSelections(newStoreSelections);
-    }, [productsByStore]); // Only depend on memoized productsByStore
-
-    const handleCheckout = () => {
-        const checkedItems = getCheckedItems();
-        if (checkedItems.length === 0) {
-            alert("Silakan pilih setidaknya satu produk untuk checkout");
-            return;
-        }
-        
-        // Set checkout items in store and navigate
-        proceedToCheckout();
-        navigate('/checkout');
-    };
-
-    const handleClearError = () => {
-        clearError();
-    };
-
-    // Loading state
-    if (isLoading) {
-        return (
-            <div className="min-h-screen bg-gray-50 p-4">
-                <div className="max-w-7xl mx-auto bg-white rounded-2xl shadow-xl overflow-hidden">
-                    <div className="p-6">
-                        <div className="flex items-center justify-center h-64">
-                            <div className="text-center">
-                                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-red-600 mx-auto mb-4"></div>
-                                <p className="text-gray-600">Memuat keranjang...</p>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        );
+  const productsByStore = useMemo(() => {
+    const groups = new Map();
+    for (const product of products) {
+      const storeId = product.store?.id;
+      if (!groups.has(storeId)) groups.set(storeId, { store: product.store, products: [] });
+      groups.get(storeId).products.push(product);
     }
+    return [...groups.entries()];
+  }, [products]);
 
-    return (
-        <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100">
-            <div className="container mx-auto px-4 py-8">
-                <div className="max-w-7xl mx-auto">
-                    {/* Header */}
-                    <div className="mb-8">
-                        <div className="flex items-center space-x-3 mb-4">
-                            <div className="w-8 h-8 bg-red-600 rounded-lg flex items-center justify-center">
-                                <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 3h2l.4 2M7 13h10l4-8H5.4m0 0L7 13m0 0l-1.5 6M7 13l-1.5-6m0 0L4 4m0 0H2" />
-                                </svg>
-                            </div>
-                            <h1 className="text-3xl font-bold text-gray-900">Keranjang Belanja</h1>
-                        </div>
-                        <div className="flex items-center space-x-2 text-sm text-gray-600">
-                            <button 
-                                onClick={() => {
-                                    window.location.href = '/';
-                                }}
-                                className="hover:text-red-600 cursor-pointer transition-colors"
-                            >
-                                Beranda
-                            </button>
-                            <span>•</span>
-                            <span className="text-red-600 font-medium">Keranjang</span>
-                        </div>
-                    </div> 
-                    
-                    {/* Error State */}
-                    {error && (
-                        <div className="bg-red-50 border-l-4 border-red-500 p-6 rounded-lg shadow-sm mb-6">
-                            <div className="flex items-center justify-between">
-                                <div className="flex items-center">
-                                    <svg className="w-6 h-6 text-red-500 mr-3" fill="currentColor" viewBox="0 0 20 20">
-                                        <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
-                                    </svg>
-                                    <div>
-                                        <h3 className="text-lg font-medium text-red-800">Terjadi Kesalahan</h3>
-                                        <p className="text-red-700">{error}</p>
-                                    </div>
-                                </div>
-                                <button onClick={handleClearError} className="text-red-600 hover:text-red-800 transition-colors">
-                                    <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
-                                        <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
-                                    </svg>
-                                </button>
-                            </div>
-                        </div>
-                    )}
+  const selectable = products.filter((p) => p.isActive !== false);
+  const checked = selectable.filter((p) => p.checked);
+  const subtotal = checked.reduce((sum, p) => sum + p.price * p.qty, 0);
+  const allSelected = selectable.length > 0 && checked.length === selectable.length;
 
-                    {/* Empty Cart State */}
-                    {products.length === 0 && !isLoading && (
-                        <div className="text-center py-20">
-                            <div className="w-32 h-32 mx-auto mb-6 bg-gradient-to-br from-gray-100 to-gray-200 rounded-full flex items-center justify-center shadow-lg">
-                                <svg className="w-16 h-16 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 3h2l.4 2M7 13h10l4-8H5.4m0 0L7 13m0 0l-1.5 6M7 13l-1.5-6m0 0L4 4m0 0H2" />
-                                </svg>
-                            </div>
-                            <h3 className="text-2xl font-bold text-gray-900 mb-3">Keranjang Masih Kosong</h3>
-                            <p className="text-gray-600 mb-8 max-w-md mx-auto">Belum ada produk di keranjang Anda. Yuk mulai berbelanja produk-produk terbaik dari berbagai toko di NusaCart!</p>
-                            <button 
-                                onClick={() => {
-                                    window.location.href = '/';
-                                }}
-                                className="bg-gradient-to-r from-red-600 to-red-700 text-white px-8 py-3 rounded-xl hover:from-red-700 hover:to-red-800 transition-all duration-300 shadow-lg hover:shadow-xl transform hover:-translate-y-1 font-semibold"
-                            >
-                                Mulai Belanja Sekarang
-                            </button>
-                        </div>
-                    )}
+  const handleCheckout = () => {
+    if (checked.length === 0) {
+      notify.error('Pilih setidaknya satu produk untuk checkout.', { id: 'cart-empty-selection' });
+      return;
+    }
+    proceedToCheckout();
+    navigate('/checkout');
+  };
 
-                    {/* Cart Content */}
-                    {products.length > 0 && (
-                        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                            {/* Product List */}
-                            <div className="lg:col-span-2 space-y-6">
-                                {/* Select All */}
-                                <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-                                    <div className="flex items-center">
-                                        <input 
-                                            type="checkbox" 
-                                            checked={allSelected} 
-                                            onChange={toggleSelectAll} 
-                                            className="w-5 h-5 text-red-600 border-gray-300 rounded focus:ring-red-500 mr-4" 
-                                        />
-                                        <span className="text-lg font-semibold text-gray-800">Pilih Semua Produk</span>
-                                        <span className="ml-2 text-sm text-gray-500">({products.length} item)</span>
-                                    </div>
-                                </div>
-                                
-                                {/* Products by Store */}
-                                <div className="space-y-6">
-                                    {Object.entries(productsByStore).map(([storeId, storeData]) => (
-                                        <div key={storeId} className="bg-white rounded-xl shadow-lg border border-gray-100 overflow-hidden hover:shadow-xl transition-shadow duration-300">
-                                            {/* Store Header */}
-                                            <div className="bg-gradient-to-r from-gray-50 to-gray-100 p-6 border-b border-gray-200">
-                                                <div className="flex items-center">
-                                                    <input 
-                                                        type="checkbox" 
-                                                        checked={storeSelections[storeId] || false}
-                                                        onChange={() => toggleStoreSelection(parseInt(storeId))}
-                                                        className="w-5 h-5 text-red-600 border-gray-300 rounded focus:ring-red-500 mr-4" 
-                                                    />
-                                                    <div className="flex items-center">
-                                                        <div className="w-12 h-12 mr-4 shadow-lg">
-                                                            {storeData.store.profilePictureToko ? (
-                                                                <img loading="lazy" 
-                                                                    src={assetUrl(storeData.store.profilePictureToko)} 
-                                                                    alt={storeData.store.name} 
-                                                                    className="w-12 h-12 rounded-xl object-cover" 
-                                                                />
-                                                            ) : (
-                                                                <div className="w-12 h-12 bg-gradient-to-br from-red-600 to-red-700 rounded-xl flex items-center justify-center">
-                                                                    <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-                                                                    </svg>
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                                                                <div>
-                                            <h3 className="text-xl font-bold text-gray-800">
-                                                <button 
-                                                    onClick={() => navigate(`/toko/${storeId}`)}
-                                                    className="hover:text-red-600 transition-colors cursor-pointer"
-                                                >
-                                                    {storeData.store.name}
-                                                </button>
-                                            </h3>
-                                            <p className="text-sm text-gray-600 flex items-center mt-1">
-                                                <svg className="w-4 h-4 mr-1" fill="currentColor" viewBox="0 0 20 20">
-                                                    <path fillRule="evenodd" d="M5.05 4.05a7 7 0 119.9 9.9L10 18.9l-4.95-4.95a7 7 0 010-9.9zM10 11a2 2 0 100-4 2 2 0 000 4z" clipRule="evenodd" />
-                                                </svg>
-                                                {storeData.store.location}
-                                            </p>
-                                        </div>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                            
-                                            {/* Store Products */}
-                                            <div className="p-6 space-y-4">
-                                                {storeData.products.map(product => (
-                                                    <div key={product.id} className="flex items-center bg-gray-50 rounded-xl p-5 hover:bg-gray-100 transition-colors duration-200 border border-gray-100">
-                                                        <input 
-                                                            type="checkbox" 
-                                                            checked={product.checked} 
-                                                            onChange={() => toggleProductCheck(product.id)} 
-                                                            className="w-5 h-5 text-red-600 border-gray-300 rounded focus:ring-red-500 mr-5" 
-                                                        />
-                                                        <img loading="lazy" 
-                                                            src={product.image} 
-                                                            alt={product.name} 
-                                                            className="w-20 h-20 rounded-xl object-cover mr-5 shadow-md" 
-                                                        />
-                                                        <div className="flex-1">
-                                                            <h4 className="text-lg font-semibold text-gray-800 mb-1">{product.name}</h4>
-                                                            <p className="text-xl font-bold text-red-600">Rp {product.price.toLocaleString('id-ID')}</p>
-                                                        </div>
-                                                        <div className="flex items-center space-x-4">
-                                                            <div className="flex items-center bg-white border-2 border-gray-200 rounded-lg overflow-hidden shadow-sm">
-                                                                <button 
-                                                                    onClick={() => updateQuantity(product.id, -1)}
-                                                                    className="px-4 py-2 text-lg font-semibold text-gray-600 hover:bg-gray-100 hover:text-red-600 transition-colors"
-                                                                >
-                                                                    −
-                                                                </button>
-                                                                <span className="px-4 py-2 font-semibold text-gray-800 bg-gray-50 min-w-[3rem] text-center">{product.qty}</span>
-                                                                <button 
-                                                                    onClick={() => updateQuantity(product.id, 1)}
-                                                                    className="px-4 py-2 text-lg font-semibold text-gray-600 hover:bg-gray-100 hover:text-red-600 transition-colors"
-                                                                >
-                                                                    +
-                                                                </button>
-                                                            </div>
-                                                            <button 
-                                                                onClick={() => removeProduct(product.id)} 
-                                                                className="text-gray-400 hover:text-red-500 p-2 rounded-lg hover:bg-red-50 transition-colors"
-                                                                title="Hapus dari keranjang"
-                                                            >
-                                                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-6 h-6">
-                                                                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                                                                </svg>
-                                                            </button>
-                                                        </div>
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                            
-                            {/* Order Summary */}
-                            <div className="lg:col-span-1">
-                                <div className="bg-gradient-to-br from-red-600 to-red-700 rounded-xl shadow-lg p-8 text-white sticky top-8">
-                                    <div className="flex items-center mb-6">
-                                        <svg className="w-6 h-6 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
-                                        </svg>
-                                        <h2 className="text-xl font-bold">Ringkasan Pesanan</h2>
-                                    </div>
-                                    
-                                    <div className="space-y-4 mb-6">
-                                        <div className="flex justify-between items-center py-2 border-b border-red-500">
-                                            <span className="text-red-100">Subtotal:</span>
-                                            <span className="font-semibold">Rp {subtotal.toLocaleString('id-ID')}</span>
-                                        </div>
-                                        <div className="flex justify-between items-center py-2 border-b border-red-500">
-                                            <span className="text-red-100">Pengiriman:</span>
-                                            <span className="font-semibold text-green-300">Gratis</span>
-                                        </div>
-                                        <div className="flex justify-between items-center pt-4">
-                                            <span className="text-xl font-bold">Total:</span>
-                                            <span className="text-2xl font-bold">Rp {subtotal.toLocaleString('id-ID')}</span>
-                                        </div>
-                                    </div>
-                                    
-                                    <button 
-                                        onClick={handleCheckout}
-                                        className="w-full bg-white text-red-600 rounded-xl py-4 font-bold text-lg hover:bg-gray-100 transition-colors duration-300 shadow-lg hover:shadow-xl transform hover:-translate-y-1"
-                                    >
-                                        Lanjut ke Pembayaran
-                                    </button>
-                                    
-                                    <div className="mt-4 text-center text-red-100 text-sm">
-                                        <p>Secure checkout dengan enkripsi SSL</p>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    )}
-                </div>
+  if (isLoading && products.length === 0) return <PageSpinner />;
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100">
+      <div className="container mx-auto px-4 py-6 sm:py-8">
+        <div className="mx-auto max-w-7xl">
+          <div className="mb-6">
+            <h1 className="mb-3 text-2xl font-bold text-gray-900 sm:text-3xl">Keranjang Belanja</h1>
+            <nav aria-label="Navigasi halaman" className="flex items-center space-x-2 text-sm text-gray-600">
+              <button onClick={() => navigate('/')} className="transition-colors hover:text-red-600">Beranda</button>
+              <span>•</span>
+              <span className="font-medium text-red-600">Keranjang</span>
+            </nav>
+          </div>
+
+          {error && (
+            <div role="alert" className="mb-6 flex items-start justify-between gap-3 rounded-lg border-l-4 border-red-500 bg-red-50 p-4">
+              <p className="text-red-700">{error}</p>
+              <button onClick={clearError} aria-label="Tutup pesan galat" className="text-red-600 hover:text-red-800">×</button>
             </div>
+          )}
+
+          {products.length === 0 ? (
+            <EmptyState
+              title="Keranjang Masih Kosong"
+              description="Belum ada produk di keranjang Anda. Yuk mulai berbelanja produk terbaik dari berbagai toko di NusaCart!"
+              action={<Button size="lg" onClick={() => navigate('/products')}>Mulai Belanja Sekarang</Button>}
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-3 lg:gap-8">
+              <div className="space-y-4 lg:col-span-2">
+                <label className="flex cursor-pointer items-center gap-4 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+                  <input type="checkbox" checked={allSelected} onChange={toggleSelectAll} className={CHECKBOX} />
+                  <span className="text-lg font-semibold text-gray-800">Pilih Semua Produk</span>
+                  <span className="text-sm text-gray-500">({products.length} item)</span>
+                </label>
+
+                {productsByStore.map(([storeId, { store, products: storeProducts }]) => {
+                  const storeSelectable = storeProducts.filter((p) => p.isActive !== false);
+                  const storeAllChecked = storeSelectable.length > 0 && storeSelectable.every((p) => p.checked);
+                  return (
+                    <section key={storeId} aria-label={`Toko ${store?.name}`} className="overflow-hidden rounded-xl border border-gray-100 bg-white shadow-md">
+                      <div className="flex items-center gap-4 border-b border-gray-200 bg-gray-50 p-4">
+                        <input
+                          type="checkbox"
+                          aria-label={`Pilih semua produk dari ${store?.name}`}
+                          checked={storeAllChecked}
+                          onChange={() => toggleStoreSelection(storeId)}
+                          className={CHECKBOX}
+                        />
+                        <div className="min-w-0">
+                          <h2 className="truncate text-lg font-bold text-gray-800">
+                            <button onClick={() => navigate(`/toko/${storeId}`)} className="transition-colors hover:text-red-600">{store?.name}</button>
+                          </h2>
+                          {store?.location && <p className="truncate text-sm text-gray-600">{store.location}</p>}
+                        </div>
+                      </div>
+
+                      <ul className="space-y-3 p-4">
+                        {storeProducts.map((product) => {
+                          const unavailable = product.isActive === false;
+                          const atMax = product.stock > 0 && product.qty >= product.stock;
+                          return (
+                            <li key={product.id} className="flex flex-col gap-3 rounded-xl border border-gray-100 bg-gray-50 p-3 sm:flex-row sm:items-center sm:gap-4 sm:p-4">
+                              <div className="flex items-center gap-3 sm:flex-1">
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Pilih ${product.name}`}
+                                  checked={product.checked && !unavailable}
+                                  disabled={unavailable}
+                                  onChange={() => toggleProductCheck(product.id)}
+                                  className={CHECKBOX}
+                                />
+                                <img loading="lazy" src={product.image} alt={product.name} className="h-16 w-16 rounded-xl object-cover shadow-md sm:h-20 sm:w-20" />
+                                <div className="min-w-0 flex-1">
+                                  <h3 className="truncate font-semibold text-gray-800">{product.name}</h3>
+                                  <p className="text-lg font-bold text-red-600">{formatRupiah(product.price)}</p>
+                                  {unavailable && <p className="text-sm text-red-600">Produk tidak tersedia</p>}
+                                  {!unavailable && product.stock > 0 && product.stock <= 5 && <p className="text-xs text-amber-700">Stok tersisa {product.stock}</p>}
+                                </div>
+                              </div>
+                              <div className="flex items-center justify-between gap-3 sm:justify-end">
+                                <div className="flex items-center overflow-hidden rounded-lg border-2 border-gray-200 bg-white">
+                                  <button
+                                    aria-label={`Kurangi jumlah ${product.name}`}
+                                    onClick={() => updateQuantity(product.id, -1)}
+                                    disabled={product.qty <= 1}
+                                    className="px-3 py-2 text-lg font-semibold text-gray-600 hover:bg-gray-100 disabled:text-gray-300"
+                                  >
+                                    −
+                                  </button>
+                                  <span aria-label={`Jumlah ${product.name}`} className="min-w-[2.5rem] bg-gray-50 px-3 py-2 text-center font-semibold text-gray-800">{product.qty}</span>
+                                  <button
+                                    aria-label={`Tambah jumlah ${product.name}`}
+                                    onClick={() => updateQuantity(product.id, 1)}
+                                    disabled={atMax || unavailable}
+                                    className="px-3 py-2 text-lg font-semibold text-gray-600 hover:bg-gray-100 disabled:text-gray-300"
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                                <button
+                                  aria-label={`Hapus ${product.name} dari keranjang`}
+                                  title="Hapus dari keranjang"
+                                  onClick={() => removeProduct(product.id)}
+                                  className="rounded-lg p-2 text-gray-400 hover:bg-red-50 hover:text-red-500"
+                                >
+                                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="h-6 w-6" aria-hidden="true">
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                                  </svg>
+                                </button>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </section>
+                  );
+                })}
+              </div>
+
+              <aside className="lg:col-span-1">
+                <div className="top-[calc(var(--navbar-h,4rem)+1rem)] rounded-xl bg-gradient-to-br from-red-600 to-red-700 p-6 text-white shadow-lg lg:sticky sm:p-8">
+                  <h2 className="mb-6 text-xl font-bold">Ringkasan Pesanan</h2>
+                  <dl className="mb-6 space-y-4">
+                    <div className="flex items-center justify-between border-b border-red-500 py-2">
+                      <dt className="text-red-100">Subtotal ({checked.length} produk)</dt>
+                      <dd className="font-semibold">{formatRupiah(subtotal)}</dd>
+                    </div>
+                    <div className="flex items-center justify-between border-b border-red-500 py-2">
+                      <dt className="text-red-100">Pengiriman</dt>
+                      <dd className="font-semibold text-green-300">Gratis</dd>
+                    </div>
+                    <div className="flex items-center justify-between pt-4">
+                      <dt className="text-xl font-bold">Total</dt>
+                      <dd className="text-2xl font-bold">{formatRupiah(subtotal)}</dd>
+                    </div>
+                  </dl>
+                  <button
+                    onClick={handleCheckout}
+                    disabled={checked.length === 0}
+                    className="w-full rounded-xl bg-white py-4 text-lg font-bold text-red-600 shadow-lg transition-colors hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    Lanjut ke Checkout
+                  </button>
+                </div>
+              </aside>
+            </div>
+          )}
         </div>
-    );
+      </div>
+    </div>
+  );
 }

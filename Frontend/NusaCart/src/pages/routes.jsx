@@ -68,7 +68,7 @@ export const routes = [
               { path: "wishlist", element: <WishlistPage /> },
               { path: "chat", element: <ChatPage /> },
               { path: "orders", element: <OrderHistoryPage /> },
-              { path: "payment/:orderId?", element: <PaymentPage /> },
+              { path: "payment/:checkoutId", element: <PaymentPage /> },
             ],
           },
           {

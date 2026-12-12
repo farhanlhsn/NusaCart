@@ -27,13 +27,8 @@ export default function useShopActions() {
 
   // Satu percobaan tambah ke keranjang; mengembalikan null bila berhasil, atau pesan galatnya.
   const tryAdd = useCallback(async (product, quantity) => {
-    try {
-      // addProductToCart tidak melempar error: kegagalannya dicatat di `error` store, jadi dibaca dari sana.
-      await useCartStore.getState().addProductToCart(product.productId, quantity);
-      return useCartStore.getState().error || null;
-    } catch (error) {
-      return getErrorMessage(error, 'Produk belum bisa ditambahkan ke keranjang. Silakan coba lagi.');
-    }
+    const { ok, message } = await useCartStore.getState().addProductToCart(product.productId, quantity);
+    return ok ? null : message;
   }, []);
 
   /** Mengembalikan true bila produk berhasil masuk keranjang. */
