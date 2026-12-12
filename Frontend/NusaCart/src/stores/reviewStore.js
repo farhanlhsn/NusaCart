@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { reviewAPI, unwrap, getErrorMessage } from '../services/api';
+import { getSessionGeneration } from './sessionGeneration';
 
 const key = (productId) => String(productId);
 
@@ -20,13 +21,17 @@ const useReviewStore = create((set, get) => ({
     if (!force && Object.prototype.hasOwnProperty.call(state.productReviews, id)) return state.productReviews[id];
     if (state.pendingRequests.has(id)) return state.productReviews[id] || [];
 
+    const generation = getSessionGeneration();
     set((s) => ({ pendingRequests: new Set(s.pendingRequests).add(id), loading: true, error: null }));
-    const settle = (patch) =>
+    // Ulasan membawa `isMine` milik pengguna yang meminta: respons yang tiba setelah logout/ganti akun dibuang.
+    const settle = (patch) => {
+      if (generation !== getSessionGeneration()) return;
       set((s) => {
         const pendingRequests = new Set(s.pendingRequests);
         pendingRequests.delete(id);
         return { ...patch(s), pendingRequests, loading: pendingRequests.size > 0 };
       });
+    };
     try {
       const body = unwrap(await reviewAPI.getByProduct(productId));
       const reviews = Array.isArray(body) ? body : [];
@@ -40,14 +45,16 @@ const useReviewStore = create((set, get) => ({
 
   // Simpan hasil tulis lalu muat ulang daftar dari backend (rating dan urutan mengikuti server).
   _write: async (productId, request, failure) => {
+    const generation = getSessionGeneration();
     set({ submitting: true, error: null });
     try {
       const result = unwrap(await request());
+      if (generation !== getSessionGeneration()) return result;
       await get().fetchReviewsByProduct(productId, { force: true });
       set({ submitting: false });
       return result;
     } catch (error) {
-      set({ error: getErrorMessage(error, failure), submitting: false });
+      if (generation === getSessionGeneration()) set({ error: getErrorMessage(error, failure), submitting: false });
       throw error;
     }
   },

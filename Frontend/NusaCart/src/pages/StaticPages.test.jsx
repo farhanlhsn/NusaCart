@@ -1,30 +1,39 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { MemoryRouter, createMemoryRouter, RouterProvider } from 'react-router-dom';
-import api from '../services/api';
+// Kontak diatur lewat env (VITE_CONTACT_*); tes mengganti isinya per kasus.
+const contact = vi.hoisted(() => ({ email: '', whatsapp: '', phoneDisplay: '', address: '', configured: false }));
+vi.mock('../config', async (importOriginal) => ({ ...(await importOriginal()), CONTACT: contact }));
+vi.mock('../services/api', async (importOriginal) => ({ ...(await importOriginal()), discountAPI: { list: vi.fn() } }));
+
+import { discountAPI } from '../services/api';
+import useAuthStore from '../stores/authStore';
 import PromoListPage from './PromoListPage';
 import ErrorPage from './ErrorPage';
 import Kontak from './kontak';
 import FAQ from './FAQ';
+import Privacy from './Privacy';
 import Footer from '../components/footer';
-import { CONTACT } from '../config';
 
-vi.mock('../services/api', () => ({ default: { get: vi.fn() } }));
+const setContact = (values) =>
+  Object.assign(contact, { email: '', whatsapp: '', phoneDisplay: '', address: '', configured: false }, values);
+const FULL_CONTACT = {
+  email: 'halo@toko.test', whatsapp: '6281200001111', phoneDisplay: '+62 812 0000 1111', address: 'Bandung', configured: true,
+};
 
 const day = 24 * 60 * 60 * 1000;
 const iso = (offset) => new Date(Date.now() + offset).toISOString();
 
 describe('PromoListPage', () => {
   beforeEach(() => {
-    api.get.mockResolvedValue({
-      data: {
-        data: [
-          { promoCode: 'JAUH', description: 'jauh', discountPercentage: 10, validUntil: iso(30 * day), valid: true },
-          { promoCode: 'LEWAT', description: 'lewat', discountPercentage: 5, validUntil: iso(-day), valid: true },
-          { promoCode: 'NONAKTIF', description: 'nonaktif', discountPercentage: 5, validUntil: iso(5 * day), valid: false },
-          { promoCode: 'DEKAT', description: 'dekat', discountPercentage: 20, validUntil: iso(2 * day), valid: true },
-        ],
-      },
+    // GET /api/discounts mengembalikan array biasa (tanpa amplop {status, data}).
+    discountAPI.list.mockResolvedValue({
+      data: [
+        { promoCode: 'JAUH', description: 'jauh', discountPercentage: 10, validUntil: iso(30 * day), valid: true },
+        { promoCode: 'LEWAT', description: 'lewat', discountPercentage: 5, validUntil: iso(-day), valid: true },
+        { promoCode: 'NONAKTIF', description: 'nonaktif', discountPercentage: 5, validUntil: iso(5 * day), valid: false },
+        { promoCode: 'DEKAT', description: 'dekat', discountPercentage: 20, validUntil: iso(2 * day), valid: true },
+      ],
     });
   });
 
@@ -41,6 +50,12 @@ describe('PromoListPage', () => {
     render(<MemoryRouter><PromoListPage /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: 'Salin kode DEKAT' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('DEKAT'));
+  });
+
+  it('gagal memuat: pesan galat dari server', async () => {
+    discountAPI.list.mockRejectedValueOnce(Object.assign(new Error('x'), { response: { status: 500, data: { message: 'Server sibuk' } } }));
+    render(<MemoryRouter><PromoListPage /></MemoryRouter>);
+    expect(await screen.findByText(/Server sibuk/)).toBeInTheDocument();
   });
 });
 
@@ -64,19 +79,57 @@ describe('ErrorPage', () => {
 });
 
 describe('Kontak dan footer', () => {
-  it('Kontak memakai tautan mailto dan WhatsApp, tanpa formulir pura-pura kirim', () => {
+  beforeEach(() => {
+    setContact(FULL_CONTACT);
+    useAuthStore.setState({ isAuthenticated: false, user: null });
+  });
+
+  it('Kontak memakai tautan mailto dan WhatsApp dari env, tanpa formulir pura-pura kirim', () => {
     render(<MemoryRouter><Kontak /></MemoryRouter>);
-    expect(screen.getByRole('link', { name: /kirim email/i }).getAttribute('href')).toMatch(new RegExp(`^mailto:${CONTACT.email}`));
-    expect(screen.getByRole('link', { name: /whatsapp/i }).getAttribute('href')).toMatch(new RegExp(`^https://wa.me/${CONTACT.phoneDigits}`));
+    expect(screen.getByRole('link', { name: /kirim email/i }).getAttribute('href')).toMatch(/^mailto:halo@toko\.test/);
+    expect(screen.getByRole('link', { name: /whatsapp/i }).getAttribute('href')).toMatch(/^https:\/\/wa\.me\/6281200001111/);
+    expect(screen.getByText('+62 812 0000 1111')).toBeInTheDocument();
+    expect(screen.getByText('Bandung')).toBeInTheDocument();
     expect(document.querySelector('form')).toBeNull();
+  });
+
+  it('saluran yang tidak diatur tidak ditampilkan', () => {
+    setContact({ email: 'halo@toko.test', configured: true });
+    render(<MemoryRouter><Kontak /></MemoryRouter>);
+    expect(screen.getByRole('link', { name: /kirim email/i })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /whatsapp/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Telepon/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Lokasi')).not.toBeInTheDocument();
+  });
+
+  it('tanpa kontak sama sekali: catatan belum dikonfigurasi, tanpa tautan mailto/wa.me/tel', () => {
+    setContact({});
+    render(<MemoryRouter><Kontak /></MemoryRouter>);
+    expect(screen.getByText(/Kontak belum dikonfigurasi/)).toBeInTheDocument();
+    expect(document.querySelector('a[href^="mailto:"], a[href*="wa.me"], a[href^="tel:"]')).toBeNull();
   });
 
   it('footer menautkan Toko ke /products dan memakai kontak yang sama', () => {
     render(<MemoryRouter><Footer /></MemoryRouter>);
     expect(screen.getByRole('link', { name: 'Toko' })).toHaveAttribute('href', '/products');
-    expect(screen.getByText(CONTACT.phoneDisplay)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: CONTACT.email })).toBeInTheDocument();
+    expect(screen.getByText('+62 812 0000 1111')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'halo@toko.test' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Instagram NusaCart' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Masuk / Daftar' })).toHaveAttribute('href', '/login');
+  });
+
+  it('footer tanpa kontak tidak menampilkan email/telepon, dan tanpa "Masuk / Daftar" bila sudah login', () => {
+    setContact({});
+    useAuthStore.setState({ isAuthenticated: true, user: { userId: 1, name: 'Budi', roles: ['USER'] } });
+    render(<MemoryRouter><Footer /></MemoryRouter>);
+    expect(document.querySelector('a[href^="mailto:"], a[href^="tel:"]')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Masuk / Daftar' })).not.toBeInTheDocument();
+  });
+
+  it('Kebijakan Privasi memakai email kontak yang sama, bukan alamat yang ditanam', () => {
+    render(<MemoryRouter><Privacy /></MemoryRouter>);
+    expect(screen.getByRole('link', { name: 'halo@toko.test' })).toHaveAttribute('href', 'mailto:halo@toko.test');
+    expect(document.body.textContent).not.toMatch(/privacy@nusacart/);
   });
 });
 

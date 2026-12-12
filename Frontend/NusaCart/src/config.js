@@ -12,10 +12,27 @@ export function assetUrl(path) {
   return `${API_BASE_URL}${path.startsWith('/') ? '' : '/'}${path}`;
 }
 
-/** Kontak resmi NusaCart: dipakai bersama oleh footer dan halaman Kontak agar selalu sama. */
-export const CONTACT = {
-  email: 'halo@nusacart.id',
-  phoneDisplay: '+62 812 3456 7890',
-  phoneDigits: '6281234567890',
-  address: 'Bandung, Indonesia',
-};
+const clean = (value) => (typeof value === 'string' ? value.trim() : '');
+
+/**
+ * Kontak resmi dari env build (`VITE_CONTACT_EMAIL`, `VITE_CONTACT_WHATSAPP` berupa digit mis. 628xxx,
+ * `VITE_CONTACT_PHONE_DISPLAY`, `VITE_CONTACT_ADDRESS`). Saluran yang kosong tidak ditampilkan di mana pun;
+ * `configured` false bila tidak ada satu pun.
+ */
+export function buildContact(env = {}) {
+  const email = clean(env.VITE_CONTACT_EMAIL);
+  const whatsapp = clean(env.VITE_CONTACT_WHATSAPP).replace(/\D/g, '');
+  const phoneDisplay = clean(env.VITE_CONTACT_PHONE_DISPLAY) || (whatsapp ? `+${whatsapp}` : '');
+  const address = clean(env.VITE_CONTACT_ADDRESS);
+  return { email, whatsapp, phoneDisplay, address, configured: Boolean(email || whatsapp || phoneDisplay || address) };
+}
+
+/** Kontak resmi NusaCart: dipakai bersama oleh footer, halaman Kontak, Tentang, dan Kebijakan Privasi. */
+export const CONTACT = buildContact(import.meta.env);
+
+/** Tautan `tel:` dari nomor WhatsApp, atau dari tampilan telepon bila hanya itu yang diisi; kosong bila tidak ada. */
+export function phoneHref(contact) {
+  if (contact.whatsapp) return `tel:+${contact.whatsapp}`;
+  const dialable = (contact.phoneDisplay ?? '').replace(/[^\d+]/g, '');
+  return dialable ? `tel:${dialable}` : '';
+}

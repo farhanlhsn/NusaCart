@@ -10,6 +10,11 @@ const QUANTITY_DEBOUNCE_MS = 400;
 // Pembaruan jumlah per item (state sementara, tidak dipersist): timer debounce dan nomor permintaan terakhir.
 const quantityTimers = new Map();
 const quantitySeq = new Map();
+// Item yang permintaan ubah-jumlahnya sedang berjalan (id → jumlah permintaan).
+const quantityInFlight = new Map();
+
+/** Jumlah lokal belum tersimpan di server: debounce masih menunggu atau permintaannya belum selesai. */
+const hasPendingQuantity = (id) => quantityTimers.has(id) || quantityInFlight.has(id);
 let fetchSeq = 0;
 let placingOrder = null;
 
@@ -17,6 +22,7 @@ const clearQuantityTimers = () => {
   quantityTimers.forEach((timer) => clearTimeout(timer));
   quantityTimers.clear();
   quantitySeq.clear();
+  quantityInFlight.clear();
 };
 
 const storeIdOf = (product) => product.store?.id ?? product.store?.idToko;
@@ -55,7 +61,10 @@ const useCartStore = create(
 
       clearError: () => set({ error: null }),
 
-      /** Muat keranjang. Respons yang kalah cepat dari permintaan lebih baru diabaikan; centang item dipertahankan. */
+      /**
+       * Muat keranjang. Respons yang kalah cepat dari permintaan lebih baru diabaikan; centang item dipertahankan,
+       * begitu pula jumlah lokal yang perubahannya belum tersimpan di server (debounce/permintaan berjalan).
+       */
       fetchCartItems: async () => {
         const generation = getSessionGeneration();
         const seq = ++fetchSeq;
@@ -63,16 +72,18 @@ const useCartStore = create(
         try {
           const response = await cartAPI.get();
           if (generation !== getSessionGeneration() || seq !== fetchSeq) return;
-          const rows = unwrap(response) ?? [];
+          const body = unwrap(response);
+          const rows = Array.isArray(body) ? body : [];
           const previous = new Map(get().products.map((p) => [p.id, p]));
           const cartItems = rows.map((item) => {
             const id = item.cartItemId ?? item.id;
+            const local = previous.get(id);
             return {
               id,
               productId: item.productId,
               name: item.productName,
               price: item.price,
-              qty: item.quantity,
+              qty: local && hasPendingQuantity(id) ? local.qty : item.quantity,
               stock: item.stock ?? null,
               isActive: item.isActive !== false,
               checked: previous.get(id)?.checked ?? true,
@@ -114,6 +125,7 @@ const useCartStore = create(
         clearTimeout(quantityTimers.get(cartItemId));
         quantityTimers.delete(cartItemId);
         quantitySeq.delete(cartItemId);
+        quantityInFlight.delete(cartItemId);
         set((state) => ({ products: state.products.filter((p) => p.id !== cartItemId) }));
         const generation = getSessionGeneration();
         try {
@@ -144,9 +156,17 @@ const useCartStore = create(
             quantitySeq.set(cartItemId, seq);
             const latest = get().products.find((p) => p.id === cartItemId);
             if (!latest) return;
+            quantityInFlight.set(cartItemId, (quantityInFlight.get(cartItemId) ?? 0) + 1);
+            const settled = () => {
+              const left = (quantityInFlight.get(cartItemId) ?? 1) - 1;
+              if (left > 0) quantityInFlight.set(cartItemId, left);
+              else quantityInFlight.delete(cartItemId);
+            };
             try {
               await cartAPI.updateQuantity(cartItemId, latest.qty);
+              settled();
             } catch (error) {
+              settled();
               // Respons basi (sudah ada perubahan yang lebih baru) atau sesi berganti: abaikan.
               if (seq !== quantitySeq.get(cartItemId) || generation !== getSessionGeneration()) return;
               get().fetchCartItems(); // kembalikan ke jumlah di server

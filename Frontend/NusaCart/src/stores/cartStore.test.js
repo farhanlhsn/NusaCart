@@ -131,6 +131,18 @@ describe('cartStore.updateCartItemQuantity', () => {
     expect(cartAPI.updateQuantity).toHaveBeenCalledWith(1, 4);
   });
 
+  it('memuat ulang keranjang saat perubahan jumlah masih menunggu tidak menimpa jumlah lokal', async () => {
+    useCartStore.getState().updateQuantity(1, 2);
+    expect(useCartStore.getState().products[0].qty).toBe(4);
+
+    // Mis. badge/halaman lain memuat ulang keranjang sebelum debounce terkirim: server masih 2.
+    await useCartStore.getState().fetchCartItems();
+    expect(useCartStore.getState().products[0].qty).toBe(4);
+
+    await vi.advanceTimersByTimeAsync(400);
+    expect(cartAPI.updateQuantity).toHaveBeenCalledWith(1, 4);
+  });
+
   it('dibatasi 1..stok', async () => {
     const { updateCartItemQuantity } = useCartStore.getState();
     updateCartItemQuantity(1, 50);

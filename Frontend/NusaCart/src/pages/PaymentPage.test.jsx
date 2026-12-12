@@ -8,6 +8,7 @@ vi.mock('../services/api', async (importOriginal) => {
 });
 
 import { orderAPI } from '../services/api';
+import ConfirmProvider from '../components/ui/ConfirmProvider';
 import PaymentPage from './PaymentPage';
 
 const future = () => new Date(Date.now() + 3 * 3600 * 1000).toISOString();
@@ -20,19 +21,23 @@ const checkoutOf = (paymentStatus, orderStatus = 'PENDING_PAYMENT', deadline = f
   paymentMethod: { id: 1, name: 'Transfer BCA' },
   paymentInstructions: { bankName: 'BCA', accountNumber: '1234567890', accountName: 'PT NusaCart', amount: 90000 },
   orders: [
-    { id: 1, storeName: 'Toko A', orderStatus, paymentStatus, total: 40000, discountAmount: 0, items: [{ productId: 1, productName: 'Kopi', quantity: 2, unitPrice: 20000, subtotal: 40000 }] },
-    { id: 2, storeName: 'Toko B', orderStatus, paymentStatus, total: 50000, discountAmount: 0, items: [{ productId: 2, productName: 'Teh', quantity: 1, unitPrice: 50000, subtotal: 50000 }] },
+    { id: 1, storeId: 7, storeName: 'Toko A', orderStatus, paymentStatus, total: 40000, discountAmount: 0, items: [{ productId: 1, productName: 'Kopi', quantity: 2, unitPrice: 20000, subtotal: 40000 }] },
+    { id: 2, storeId: 8, storeName: 'Toko B', orderStatus, paymentStatus, total: 50000, discountAmount: 0, items: [{ productId: 2, productName: 'Teh', quantity: 1, unitPrice: 50000, subtotal: 50000 }] },
   ],
 });
 
 const renderPage = () =>
   render(
-    <MemoryRouter initialEntries={['/payment/chk-9']}>
-      <Routes>
-        <Route path="/payment/:checkoutId" element={<PaymentPage />} />
-      </Routes>
-    </MemoryRouter>,
+    <ConfirmProvider>
+      <MemoryRouter initialEntries={['/payment/chk-9']}>
+        <Routes>
+          <Route path="/payment/:checkoutId" element={<PaymentPage />} />
+        </Routes>
+      </MemoryRouter>
+    </ConfirmProvider>,
   );
+
+const CONFIRM_TEXT = 'Pastikan Anda sudah mentransfer Rp90.000 ke BCA; setelah ditandai, pembatalan hanya lewat penjual.';
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -51,16 +56,61 @@ describe('PaymentPage', () => {
     expect(screen.queryByPlaceholderText(/kartu|cvv/i)).toBeNull();
   });
 
-  it('"Saya Sudah Bayar" memanggil markCheckoutPaid(checkoutId) lalu menampilkan menunggu konfirmasi', async () => {
+  it('"Saya Sudah Bayar" meminta konfirmasi, memanggil markCheckoutPaid(checkoutId), lalu menampilkan menunggu konfirmasi', async () => {
     orderAPI.getCheckout.mockResolvedValue({ data: checkoutOf('UNPAID') });
     orderAPI.markCheckoutPaid.mockResolvedValue({ data: checkoutOf('WAITING_CONFIRMATION') });
     renderPage();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Saya Sudah Bayar' }));
+    expect(await screen.findByText(CONFIRM_TEXT)).toBeInTheDocument();
+    expect(orderAPI.markCheckoutPaid).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Ya, Sudah Transfer' }));
 
     await waitFor(() => expect(orderAPI.markCheckoutPaid).toHaveBeenCalledWith('chk-9'));
     expect(await screen.findByText('Menunggu konfirmasi seller')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Saya Sudah Bayar' })).not.toBeInTheDocument();
+  });
+
+  it('konfirmasi dibatalkan: tidak ada yang ditandai', async () => {
+    orderAPI.getCheckout.mockResolvedValue({ data: checkoutOf('UNPAID') });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Saya Sudah Bayar' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Belum' }));
+    await waitFor(() => expect(screen.queryByText(CONFIRM_TEXT)).not.toBeInTheDocument());
+    expect(orderAPI.markCheckoutPaid).not.toHaveBeenCalled();
+  });
+
+  it('gagal menandai: status dimuat ulang dari server', async () => {
+    orderAPI.getCheckout.mockResolvedValueOnce({ data: checkoutOf('UNPAID') });
+    orderAPI.getCheckout.mockResolvedValueOnce({ data: checkoutOf('CANCELLED', 'CANCELLED') });
+    orderAPI.markCheckoutPaid.mockRejectedValue(
+      Object.assign(new Error('x'), { response: { status: 422, data: { message: 'Batas waktu pembayaran sudah lewat' } } }),
+    );
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Saya Sudah Bayar' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Ya, Sudah Transfer' }));
+
+    await waitFor(() => expect(orderAPI.getCheckout).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('Pesanan dibatalkan')).toBeInTheDocument();
+  });
+
+  it('menunggu konfirmasi: instruksi transfer tetap terlihat (hanya baca), tanpa tombol bayar', async () => {
+    orderAPI.getCheckout.mockResolvedValue({ data: checkoutOf('WAITING_CONFIRMATION') });
+    renderPage();
+    expect(await screen.findByText('Menunggu konfirmasi seller')).toBeInTheDocument();
+    expect(screen.getByText('1234567890')).toBeInTheDocument();
+    expect(screen.getByText('PT NusaCart')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Saya Sudah Bayar' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Sisa waktu pembayaran')).not.toBeInTheDocument();
+  });
+
+  it('dibatalkan dengan pengembalian dana: panduan refund dan tautan Hubungi Penjual', async () => {
+    orderAPI.getCheckout.mockResolvedValue({ data: checkoutOf('REFUND_REQUIRED', 'CANCELLED') });
+    renderPage();
+    expect(await screen.findByText('Pesanan dibatalkan')).toBeInTheDocument();
+    expect(screen.getByText(/Dana Anda akan dikembalikan oleh penjual; hubungi penjual lewat chat\./)).toBeInTheDocument();
+    const links = screen.getAllByRole('link', { name: /Hubungi Penjual/ });
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/chat?toko=7', '/chat?toko=8']);
   });
 
   it('pesanan dibatalkan: tampil status dibatalkan dengan CTA Belanja Lagi', async () => {

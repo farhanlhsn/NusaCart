@@ -11,7 +11,7 @@ export default function AuthBanner({ error, info, onDismiss }) {
       >
         <span>{message}</span>
         {onDismiss && (
-          <button type="button" onClick={onDismiss} aria-label="Tutup pesan" className="text-xl leading-none text-white/80 hover:text-white">
+          <button type="button" onClick={onDismiss} aria-label="Tutup pesan" className="text-xl leading-none text-white hover:text-white">
             &times;
           </button>
         )}

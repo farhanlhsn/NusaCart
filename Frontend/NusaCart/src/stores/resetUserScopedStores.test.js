@@ -9,8 +9,7 @@ import useAddressStore from './addressStore';
 import useReviewStore from './reviewStore';
 import useTrackingStore from './trackingStore';
 import useProductStore from './productStore';
-import useCategoryStore from './categoryStore';
-import useTokoStore from './tokoStore';
+import useSearchStore from './searchStore';
 import api from '../services/api';
 
 describe('resetUserScopedStores', () => {
@@ -53,20 +52,16 @@ describe('resetUserScopedStores', () => {
   it('membuang data pengguna di store katalog tanpa menghapus katalog publik', () => {
     useProductStore.setState({
       products: [{ productId: 1, isWishlisted: true }, { productId: 2, isWishlisted: false }],
-      activeProducts: [{ productId: 3, isWishlisted: true }],
-      myProducts: [{ productId: 9 }],
+      currentProduct: { productId: 1, isWishlisted: true },
     });
-    useCategoryStore.setState({ myCategories: [{ idCategory: 1 }] });
-    useTokoStore.setState({ myStores: [{ idToko: 4 }] });
+    useSearchStore.setState({ results: [{ productId: 3, isWishlisted: true }], stores: [{ idToko: 4 }] });
 
     resetUserScopedStores();
 
-    expect(useProductStore.getState().myProducts).toEqual([]);
     expect(useProductStore.getState().products.map((p) => p.isWishlisted)).toEqual([false, false]);
     expect(useProductStore.getState().products).toHaveLength(2);
-    expect(useProductStore.getState().activeProducts[0].isWishlisted).toBe(false);
-    expect(useCategoryStore.getState().myCategories).toEqual([]);
-    expect(useTokoStore.getState().myStores).toEqual([]);
+    expect(useProductStore.getState().currentProduct.isWishlisted).toBe(false);
+    expect(useSearchStore.getState().results).toEqual([]);
   });
 });
 
@@ -98,5 +93,35 @@ describe('request yang masih berjalan saat sesi dibersihkan', () => {
 
     expect(useCartStore.getState().products).toEqual([]);
     expect(useWishlistStore.getState().wishlistItems).toEqual([]);
+  });
+
+  it('respons katalog/ulasan/pencarian yang terlambat tidak membawa data pengguna sebelumnya', async () => {
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    api.defaults.adapter = async (config) => {
+      await gate;
+      let data;
+      if (config.url.startsWith('/api/reviews')) data = [{ reviewId: 1, rating: 5, isMine: true }];
+      else if (config.url.startsWith('/api/toko')) data = { content: [] };
+      else if (config.url === '/api/products/5') data = { productId: 5, isWishlisted: true };
+      else data = { content: [{ productId: 5, isWishlisted: true }], page: 0, size: 12, totalElements: 1, totalPages: 1 };
+      return { data, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    useProductStore.setState({ products: [], currentProduct: null });
+
+    const listFetch = useProductStore.getState().fetchProducts(0, 12);
+    const detailFetch = useProductStore.getState().fetchProductById(5).catch(() => {});
+    const reviewFetch = useReviewStore.getState().fetchReviewsByProduct(5);
+    const searchFetch = useSearchStore.getState().fetchSearchResults('batik');
+    resetUserScopedStores();
+    release();
+    await Promise.all([listFetch, detailFetch, reviewFetch, searchFetch]);
+
+    expect(useProductStore.getState().products).toEqual([{ productId: 5, isWishlisted: false }]);
+    expect(useProductStore.getState().currentProduct).toEqual({ productId: 5, isWishlisted: false });
+    expect(useReviewStore.getState().productReviews).toEqual({});
+    expect(useSearchStore.getState().results).toEqual([]);
   });
 });

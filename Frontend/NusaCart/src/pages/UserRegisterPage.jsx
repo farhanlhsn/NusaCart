@@ -51,7 +51,7 @@ export default function UserRegisterPage() {
           <img src={asset} alt="" className="mb-6 w-[280px] sm:w-[400px] md:mb-10 md:w-[500px]" />
         </div>
 
-        <div className="relative flex min-h-[400px] w-full max-w-[500px] flex-col items-center justify-center rounded-3xl bg-brand-500 px-6 py-8 shadow-xl sm:px-8 md:py-10">
+        <div className="relative flex min-h-[400px] w-full max-w-[500px] flex-col items-center justify-center rounded-3xl bg-brand-600 px-6 py-8 shadow-xl sm:px-8 md:py-10">
           <button
             type="button"
             onClick={() => navigate(-1)}
@@ -61,7 +61,7 @@ export default function UserRegisterPage() {
             <ArrowLeft size={24} />
           </button>
           <h1 className="mb-3 text-center text-xl font-bold text-white md:mb-4 md:text-2xl lg:text-3xl">Daftar Sekarang</h1>
-          <p className="mb-4 text-center text-sm text-white/80 md:mb-6 md:text-base">Lengkapi data diri Anda untuk membuat akun</p>
+          <p className="mb-4 text-center text-sm text-white md:mb-6 md:text-base">Lengkapi data diri Anda untuk membuat akun</p>
 
           <form className="w-full max-w-md space-y-3 md:space-y-4" onSubmit={handleSubmit}>
             <div>
@@ -83,7 +83,7 @@ export default function UserRegisterPage() {
               <label htmlFor="register-phone" className={LABEL_CLASS}>Nomor Telepon</label>
               <input id="register-phone" type="tel" name="phoneNumber" autoComplete="tel" value={formData.phoneNumber} onChange={handleChange}
                 className={INPUT_CLASS} placeholder="08123456789 atau 6281234567890" required disabled={isLoading} />
-              <p className="mt-1 text-left text-xs text-white/70">Format: 08xxxxxxxxx atau 62xxxxxxxxx. Kode verifikasi dikirim lewat WhatsApp.</p>
+              <p className="mt-1 text-left text-xs text-white">Format: 08xxxxxxxxx atau 62xxxxxxxxx. Kode verifikasi dikirim lewat WhatsApp.</p>
             </div>
             <button
               type="submit"
@@ -92,7 +92,7 @@ export default function UserRegisterPage() {
             >
               {isLoading ? "Mendaftar..." : "Daftar"}
             </button>
-            <div className="text-center text-xs text-white/70 md:text-sm">
+            <div className="text-center text-xs text-white md:text-sm">
               Sudah punya akun? <Link to="/login" className="font-bold text-[#FFCE86]">Masuk</Link>
             </div>
           </form>

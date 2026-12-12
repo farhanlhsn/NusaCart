@@ -7,8 +7,7 @@ import useAddressStore from './addressStore';
 import useReviewStore from './reviewStore';
 import useTrackingStore from './trackingStore';
 import useProductStore from './productStore';
-import useCategoryStore from './categoryStore';
-import useTokoStore from './tokoStore';
+import useSearchStore from './searchStore';
 import { bumpSessionGeneration } from './sessionGeneration';
 
 /**
@@ -40,17 +39,17 @@ export default function resetUserScopedStores() {
 const unflag = (list) =>
   Array.isArray(list) ? list.map((p) => (p && p.isWishlisted ? { ...p, isWishlisted: false } : p)) : list;
 
-/** Store katalog dipakai bersama (tidak direset penuh); hanya bagian milik pengguna yang dibuang. */
+/**
+ * Store katalog dipakai bersama (tidak direset penuh); hanya bagian milik pengguna yang dibuang. Hasil pencarian
+ * dikosongkan (juga membatalkan pencarian yang masih berjalan) karena membawa `isWishlisted` pengguna sebelumnya.
+ */
 function resetUserFieldsInSharedStores() {
   const product = useProductStore.getState();
   useProductStore.setState({
-    myProducts: [],
     products: unflag(product.products),
-    activeProducts: unflag(product.activeProducts),
     currentProduct: product.currentProduct?.isWishlisted
       ? { ...product.currentProduct, isWishlisted: false }
       : product.currentProduct,
   });
-  useCategoryStore.setState({ myCategories: [] });
-  useTokoStore.setState({ myStores: [] });
+  useSearchStore.getState().reset();
 }

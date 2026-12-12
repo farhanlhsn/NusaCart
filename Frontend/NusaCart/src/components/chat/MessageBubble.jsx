@@ -20,7 +20,7 @@ export default function MessageBubble({ message }) {
           </div>
         )}
         {hasAttachment && (
-          <AttachmentCard type={message.orderId ? 'order' : 'product'} orderId={message.orderId} productId={message.productId} />
+          <AttachmentCard type={message.orderId ? 'order' : 'product'} orderId={message.orderId} productId={message.productId} mine={mine} />
         )}
         <span className="mt-1 text-xs text-gray-500">{messageTime(message)}</span>
       </div>

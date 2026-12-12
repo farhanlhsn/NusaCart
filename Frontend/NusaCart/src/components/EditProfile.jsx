@@ -226,7 +226,7 @@ const EditProfile = () => {
     fieldErrors[name] ? <p className="mt-1 text-sm text-yellow-100">{fieldErrors[name]}</p> : null;
 
   return (
-    <div className="mx-auto max-w-3xl rounded-3xl bg-brand-500 p-4 shadow-xl sm:p-6">
+    <div className="mx-auto max-w-3xl rounded-3xl bg-brand-600 p-4 shadow-xl sm:p-6">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-2xl font-bold text-white">Edit Profil</h2>
         <ImageUpload
@@ -262,7 +262,7 @@ const EditProfile = () => {
           <input id="profile-phone" type="tel" name="phoneNumber" autoComplete="tel" value={formData.phoneNumber} onChange={handleChange}
             className={INPUT_CLASS} placeholder="08123456789" disabled={isLoading} />
           {fieldError('newPhoneNumber')}
-          <p className="mt-1 text-xs text-white/80">Mengubah email, nomor telepon, atau password memerlukan password saat ini dan kode verifikasi WhatsApp.</p>
+          <p className="mt-1 text-xs text-white">Mengubah email, nomor telepon, atau password memerlukan password saat ini dan kode verifikasi WhatsApp.</p>
         </div>
 
         <fieldset className="mb-4">

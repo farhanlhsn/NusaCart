@@ -5,7 +5,7 @@ vi.mock('../../services/api', async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
-    productAPI: { create: vi.fn(), update: vi.fn() },
+    productAPI: { create: vi.fn(), update: vi.fn(), getById: vi.fn() },
     categoryAPI: { create: vi.fn() },
     generalCategoryAPI: { getAll: vi.fn() },
   };
@@ -115,8 +115,36 @@ describe('ProductFormModal', () => {
       price: 15000,
       generalCategory: 'MAKANAN_MINUMAN',
       existingImageUrls: ['/uploads/products/b.jpg'],
+      originalStock: 0,
     });
     expect(formData.getAll('images')).toHaveLength(0);
+  });
+
+  it('stok berubah sejak form dibuka (409): pesan server, muat ulang stok terbaru, lalu simpan dengan stok awal baru', async () => {
+    const conflict = Object.assign(new Error('x'), {
+      response: { status: 409, data: { status: 'error', code: 'CONFLICT', message: 'Stok berubah sejak formulir dibuka. Muat ulang lalu coba lagi.' } },
+    });
+    productAPI.update.mockRejectedValueOnce(conflict).mockResolvedValueOnce({ data: { productId: 5 } });
+    productAPI.getById.mockResolvedValue({ data: { productId: 5, stock: 7 } });
+    const product = {
+      productId: 5, productName: 'Teh Hijau', description: '', price: 15000, stock: 10, idCategory: null,
+      generalCategory: 'LAINNYA', isActive: true, imageUrls: ['/uploads/products/a.jpg'],
+    };
+    const props = baseProps({ product });
+    render(<ProductFormModal {...props} />);
+
+    fireEvent.change(screen.getByLabelText(/Stok/), { target: { value: '20' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan Produk' }));
+    expect(await screen.findByText('Stok berubah sejak formulir dibuka. Muat ulang lalu coba lagi.')).toBeInTheDocument();
+    expect(sentProduct(productAPI.update.mock.calls[0][1])).toMatchObject({ stock: 20, originalStock: 10 });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Muat ulang stok' }));
+    await waitFor(() => expect(screen.getByLabelText(/Stok/)).toHaveValue(7));
+    expect(productAPI.getById).toHaveBeenCalledWith(5);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan Produk' }));
+    await waitFor(() => expect(props.onSaved).toHaveBeenCalled());
+    expect(sentProduct(productAPI.update.mock.calls[1][1])).toMatchObject({ stock: 7, originalStock: 7 });
   });
 
   it('mengetik di input nama tidak me-remount input (fokus tetap) walau induk dirender ulang', () => {

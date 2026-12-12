@@ -179,7 +179,7 @@ const Terms = () => {
                 {/* Terms Content */}
                 <div className="space-y-8">
                     {sections.map((section) => (
-                        <div key={section.id} id={section.id} className="scroll-mt-24 bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
+                        <div key={section.id} id={section.id} className="scroll-mt-[calc(var(--navbar-h)+1rem)] bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
                             <div className="bg-brand-50 px-6 py-4 border-b border-gray-200">
                                 <div className="flex items-center gap-3">
                                     <div className="w-10 h-10 bg-brand-100 rounded-full flex items-center justify-center">

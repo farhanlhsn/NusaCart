@@ -90,6 +90,31 @@ describe('OrderHistoryPage', () => {
     expect(within(c).getByText('Pembayaran sedang diverifikasi penjual. Hubungi penjual untuk membatalkan pesanan.')).toBeInTheDocument();
   });
 
+  it('Hubungi Penjual menuju chat toko untuk pesanan menunggu konfirmasi, perlu refund, atau dibatalkan', async () => {
+    orderAPI.getAll.mockResolvedValue({
+      data: [
+        order(1, { paymentStatus: 'WAITING_CONFIRMATION' }),
+        order(2, { orderStatus: 'CANCELLED', paymentStatus: 'REFUND_REQUIRED' }),
+        order(3, { orderStatus: 'CANCELLED', paymentStatus: 'CANCELLED' }),
+      ],
+    });
+    renderPage();
+    await screen.findByRole('article', { name: 'Pesanan #1' });
+    for (const id of [1, 2, 3]) {
+      expect(within(card(id)).getByRole('link', { name: 'Hubungi Penjual' })).toHaveAttribute('href', '/chat?toko=7');
+    }
+    expect(within(card(2)).getByText('Dana Anda akan dikembalikan oleh penjual; hubungi penjual lewat chat.')).toBeInTheDocument();
+    expect(within(card(1)).queryByText(/Dana Anda akan dikembalikan/)).not.toBeInTheDocument();
+  });
+
+  it('WAITING_CONFIRMATION: tautan Lihat Pembayaran menuju halaman pembayaran checkout', async () => {
+    orderAPI.getAll.mockResolvedValue({ data: [order(1, { paymentStatus: 'WAITING_CONFIRMATION' }), order(2)] });
+    renderPage();
+    const c = await screen.findByRole('article', { name: 'Pesanan #1' });
+    expect(within(c).getByRole('link', { name: 'Lihat Pembayaran' })).toHaveAttribute('href', '/payment/chk-1');
+    expect(within(card(2)).queryByRole('link', { name: 'Lihat Pembayaran' })).not.toBeInTheDocument();
+  });
+
   it('Batalkan meminta konfirmasi lalu memanggil cancel dan memperbarui status', async () => {
     orderAPI.getAll.mockResolvedValue({ data: [order(1)] });
     orderAPI.cancel.mockResolvedValue({ data: order(1, { orderStatus: 'CANCELLED', paymentStatus: 'CANCELLED' }) });

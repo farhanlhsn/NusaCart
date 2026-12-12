@@ -23,3 +23,7 @@ export function computeCheckoutTotals(items, promo) {
   }
   return { subtotal, discount, total: Math.max(subtotal - discount, 0), belowMinimum, minPurchase };
 }
+
+/** Platform tidak menghitung ongkos kirim (lihat FAQ dan Syarat): biaya dan kurir disepakati dengan penjual. */
+export const SHIPPING_LABEL = 'Ongkos kirim';
+export const SHIPPING_NOTE = 'Belum termasuk, sepakati dengan penjual';

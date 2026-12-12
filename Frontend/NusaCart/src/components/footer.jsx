@@ -4,7 +4,8 @@ import { FaInstagram, FaTwitter, FaFacebook, FaYoutube, FaEnvelope, FaPhone, FaM
 import { LuShoppingBag, LuHeart, LuUser } from "react-icons/lu";
 import NusaCartLogo from "../assets/NusaCartLogo.svg";
 import NusaCartTitle from "../assets/NusaCartTitle.svg";
-import { CONTACT } from "../config";
+import { CONTACT, phoneHref } from "../config";
+import useAuthStore from "../stores/authStore";
 
 const LINK_CLASS = "flex w-full items-center gap-3 text-left text-white/90 transition-all duration-200 hover:translate-x-1 hover:text-white";
 const SOCIAL_CLASS = "flex h-10 w-10 items-center justify-center rounded-full bg-white/20 backdrop-blur-sm transition-all duration-200 hover:scale-110 hover:bg-white/30";
@@ -17,6 +18,8 @@ const SOCIALS = [
 ];
 
 export default function Footer() {
+    const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+    const telHref = phoneHref(CONTACT);
     return (
         <footer className="relative overflow-hidden bg-gradient-to-br from-brand-600 via-brand-700 to-brand-800 text-white">
             <div className="absolute inset-0 opacity-10" aria-hidden="true">
@@ -34,10 +37,12 @@ export default function Footer() {
                             <p className="mb-4 text-sm text-white/90">
                                 Pembayaran lewat transfer bank dan dikonfirmasi langsung oleh penjual. Ada pertanyaan sebelum membeli? Chat penjual atau hubungi kami.
                             </p>
-                            <a href={`mailto:${CONTACT.email}`} className="inline-flex items-center gap-2 rounded-xl bg-white/20 px-4 py-2 text-sm font-medium hover:bg-white/30">
-                                <FaEnvelope className="h-4 w-4" aria-hidden="true" />
-                                {CONTACT.email}
-                            </a>
+                            {CONTACT.email && (
+                                <a href={`mailto:${CONTACT.email}`} className="inline-flex items-center gap-2 rounded-xl bg-white/20 px-4 py-2 text-sm font-medium hover:bg-white/30">
+                                    <FaEnvelope className="h-4 w-4" aria-hidden="true" />
+                                    {CONTACT.email}
+                                </a>
+                            )}
                         </div>
                     </div>
 
@@ -52,7 +57,9 @@ export default function Footer() {
                             <li><Link to="/wishlist" className={LINK_CLASS}><LuHeart className="h-4 w-4" aria-hidden="true" /><span>Wishlist</span></Link></li>
                             <li><Link to="/profile" className={LINK_CLASS}><LuUser className="h-4 w-4" aria-hidden="true" /><span>Akun Saya</span></Link></li>
                             <li><Link to="/cart" className={LINK_CLASS}><span>Keranjang</span></Link></li>
-                            <li><Link to="/login" className={LINK_CLASS}><span>Masuk / Daftar</span></Link></li>
+                            {!isAuthenticated && (
+                                <li><Link to="/login" className={LINK_CLASS}><span>Masuk / Daftar</span></Link></li>
+                            )}
                         </ul>
                     </nav>
 
@@ -71,16 +78,27 @@ export default function Footer() {
                             </ul>
                         </nav>
 
-                        <div className="mt-8 space-y-2 text-sm text-white/90">
-                            <a href={`tel:+${CONTACT.phoneDigits}`} className="flex items-center gap-3 hover:text-white">
-                                <FaPhone className="h-4 w-4" aria-hidden="true" />
-                                <span>{CONTACT.phoneDisplay}</span>
-                            </a>
-                            <div className="flex items-center gap-3">
-                                <FaMapMarkerAlt className="h-4 w-4" aria-hidden="true" />
-                                <span>{CONTACT.address}</span>
+                        {(CONTACT.phoneDisplay || CONTACT.address) && (
+                            <div className="mt-8 space-y-2 text-sm text-white/90">
+                                {CONTACT.phoneDisplay && (telHref ? (
+                                    <a href={telHref} className="flex items-center gap-3 hover:text-white">
+                                        <FaPhone className="h-4 w-4" aria-hidden="true" />
+                                        <span>{CONTACT.phoneDisplay}</span>
+                                    </a>
+                                ) : (
+                                    <div className="flex items-center gap-3">
+                                        <FaPhone className="h-4 w-4" aria-hidden="true" />
+                                        <span>{CONTACT.phoneDisplay}</span>
+                                    </div>
+                                ))}
+                                {CONTACT.address && (
+                                    <div className="flex items-center gap-3">
+                                        <FaMapMarkerAlt className="h-4 w-4" aria-hidden="true" />
+                                        <span>{CONTACT.address}</span>
+                                    </div>
+                                )}
                             </div>
-                        </div>
+                        )}
                     </div>
                 </div>
 

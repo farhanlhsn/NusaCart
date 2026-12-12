@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useCartStore from '../stores/cartStore';
 import { formatRupiah } from '../utils/format';
+import { SHIPPING_LABEL, SHIPPING_NOTE } from '../utils/checkout';
 import { notify } from '../lib/notify';
 import Button from '../components/ui/Button';
 import EmptyState from '../components/ui/EmptyState';
@@ -182,9 +183,9 @@ export default function CartPage() {
                       <dt className="text-brand-100">Subtotal ({checked.length} produk)</dt>
                       <dd className="font-semibold">{formatRupiah(subtotal)}</dd>
                     </div>
-                    <div className="flex items-center justify-between border-b border-brand-600 py-2">
-                      <dt className="text-brand-100">Pengiriman</dt>
-                      <dd className="font-semibold text-green-300">Gratis</dd>
+                    <div className="flex items-start justify-between gap-4 border-b border-brand-600 py-2">
+                      <dt className="text-brand-100">{SHIPPING_LABEL}</dt>
+                      <dd className="text-right text-sm font-medium">{SHIPPING_NOTE}</dd>
                     </div>
                     <div className="flex items-center justify-between pt-4">
                       <dt className="text-xl font-bold">Total</dt>

@@ -80,7 +80,7 @@ export default function LoginPage() {
         <div className="mb-8 flex flex-col items-center justify-center bg-white md:mb-0">
           <img src={asset} alt="" className="mb-6 w-[280px] sm:w-[400px] md:mb-10 md:w-[500px]" />
         </div>
-        <div className="flex h-auto w-full max-w-[500px] flex-col items-center justify-center rounded-3xl bg-brand-500 px-4 py-6 shadow-xl sm:px-6 md:h-[500px] md:py-8">
+        <div className="flex h-auto w-full max-w-[500px] flex-col items-center justify-center rounded-3xl bg-brand-600 px-4 py-6 shadow-xl sm:px-6 md:h-[500px] md:py-8">
           <h1 className="mb-5 text-2xl font-bold text-white md:mb-7 md:text-3xl">Masuk</h1>
           {error && (
             <div className="mb-4 w-full rounded-lg border border-brand-400 bg-brand-100 px-4 py-3 font-medium text-brand-700" role="alert">

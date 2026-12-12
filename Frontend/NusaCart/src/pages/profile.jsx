@@ -91,7 +91,7 @@ export default function Profile() {
               {TABS.map((tab) => (
                 <li key={tab.id}>
                   <button type="button" onClick={() => setActiveMenu(tab.id)} aria-current={activeMenu === tab.id ? "page" : undefined}
-                    className={`w-full px-8 text-left ${activeMenu === tab.id ? "font-semibold text-brand-600" : "text-gray-400 hover:text-gray-800"}`}>
+                    className={`w-full px-8 text-left ${activeMenu === tab.id ? "font-semibold text-brand-600" : "text-gray-600 hover:text-gray-900"}`}>
                     {tab.label}
                   </button>
                 </li>
@@ -101,7 +101,7 @@ export default function Profile() {
             <ul className="mb-3 space-y-3">
               {LINKS.map((link) => (
                 <li key={link.to}>
-                  <Link to={link.to} className="block w-full px-8 text-left text-gray-400 hover:text-gray-800">{link.label}</Link>
+                  <Link to={link.to} className="block w-full px-8 text-left text-gray-600 hover:text-gray-900">{link.label}</Link>
                 </li>
               ))}
             </ul>

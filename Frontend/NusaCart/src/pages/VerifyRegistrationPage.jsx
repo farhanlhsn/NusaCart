@@ -181,7 +181,7 @@ export default function VerifyRegistrationPage() {
             <input id="verify-new-email" type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)}
               className="w-full rounded-lg bg-white px-3 py-2 text-sm text-black focus:outline-none" placeholder="email@contoh.com"
               required disabled={busy === "email"} />
-            {maskedPhone && <p className="text-xs text-white/70">Nomor telepon tetap sama: {maskedPhone}</p>}
+            {maskedPhone && <p className="text-xs text-white">Nomor telepon tetap sama: {maskedPhone}</p>}
             <div className="flex gap-2">
               <button type="submit" disabled={busy === "email"} className={PRIMARY_BUTTON}>{busy === "email" ? "Memperbarui..." : "Perbarui Email"}</button>
               <button type="button" onClick={() => setEditing("")} className={SECONDARY_BUTTON}>Batal</button>
@@ -198,7 +198,7 @@ export default function VerifyRegistrationPage() {
       return (
         <div className="w-full max-w-md space-y-4 text-center text-white">
           <p>Sesi verifikasi untuk {email} tidak ditemukan di perangkat ini.</p>
-          <p className="text-sm text-white/80">Masuk dengan akun Anda untuk melanjutkan verifikasi, atau daftar ulang.</p>
+          <p className="text-sm text-white">Masuk dengan akun Anda untuk melanjutkan verifikasi, atau daftar ulang.</p>
           <div className="flex justify-center gap-4 font-bold text-[#FFCE86]">
             <Link to="/login">Masuk</Link>
             <Link to="/register">Daftar Ulang</Link>
@@ -208,7 +208,7 @@ export default function VerifyRegistrationPage() {
     }
     return (
       <div className="w-full max-w-md space-y-4 md:space-y-6">
-        <p className="mb-4 text-center text-sm text-white/80">Email: <span className="font-medium">{email}</span></p>
+        <p className="mb-4 text-center text-sm text-white">Email: <span className="font-medium">{email}</span></p>
         <form onSubmit={handleVerify} className="space-y-6">
           <div>
             <label htmlFor="verify-code" className="mb-2 block text-left text-sm text-white">Kode Verifikasi</label>
@@ -238,7 +238,7 @@ export default function VerifyRegistrationPage() {
         {renderEditForm()}
 
         <div className="mt-6 space-y-3 text-center">
-          <p className="text-sm text-white/70">Tidak menerima kode?</p>
+          <p className="text-sm text-white">Tidak menerima kode?</p>
           <button type="button" onClick={handleResend} disabled={busy === "resend" || countdown > 0} className={LINK_BUTTON}>
             <RefreshCw className={`mr-1 h-4 w-4 ${busy === "resend" ? "animate-spin" : ""}`} />
             {countdown > 0 ? `Kirim ulang dalam ${countdown} detik` : busy === "resend" ? "Mengirim..." : "Kirim ulang kode"}
@@ -250,7 +250,7 @@ export default function VerifyRegistrationPage() {
             <Edit3 className="mr-1 h-4 w-4" />{editing === "email" ? "Tutup" : "Ganti Email"}
           </button>
         </div>
-        <p className="mt-4 text-center text-xs text-white/70 md:text-sm">
+        <p className="mt-4 text-center text-xs text-white md:text-sm">
           Ingin daftar ulang? <Link to="/register" className="font-bold text-[#FFCE86]">Daftar Ulang</Link>
         </p>
       </div>
@@ -270,14 +270,14 @@ export default function VerifyRegistrationPage() {
             <img src={asset} alt="" className="mb-6 w-[280px] sm:w-[400px] md:mb-10 md:w-[500px]" />
           </div>
         )}
-        <div className="relative flex min-h-[400px] w-full max-w-[500px] flex-col items-center justify-center rounded-3xl bg-brand-500 px-6 py-8 shadow-xl sm:px-8 md:py-10">
+        <div className="relative flex min-h-[400px] w-full max-w-[500px] flex-col items-center justify-center rounded-3xl bg-brand-600 px-6 py-8 shadow-xl sm:px-8 md:py-10">
           {step === 1 ? (
             <>
               <button type="button" onClick={goBack} aria-label="Kembali" className="absolute left-4 top-6 text-white hover:text-white/80">
                 <ArrowLeft size={24} />
               </button>
               <h1 className="mb-3 text-center text-xl font-bold text-white md:mb-4 md:text-2xl lg:text-3xl">Verifikasi Akun</h1>
-              <p className="mb-4 text-center text-sm text-white/80 md:mb-6 md:text-base">
+              <p className="mb-4 text-center text-sm text-white md:mb-6 md:text-base">
                 Masukkan kode verifikasi yang dikirim ke WhatsApp Anda{maskedPhone ? `: ${maskedPhone}` : ""}
               </p>
               {renderVerification()}
@@ -288,7 +288,7 @@ export default function VerifyRegistrationPage() {
                 <img src={successIconSvg} alt="Berhasil" className="h-20 w-20 md:h-24 md:w-24" />
               </div>
               <h1 className="mb-3 text-xl font-bold text-white md:mb-4 md:text-2xl lg:text-3xl">Selamat! Akun Anda Berhasil Diverifikasi</h1>
-              <p className="mb-6 text-sm text-white/80 md:text-base">Silakan masuk untuk mengakses NusaCart</p>
+              <p className="mb-6 text-sm text-white md:text-base">Silakan masuk untuk mengakses NusaCart</p>
               <button
                 type="button"
                 onClick={() => navigate("/login")}

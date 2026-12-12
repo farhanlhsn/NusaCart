@@ -102,12 +102,21 @@ export default function Tentang() {
                             Jangan ragu untuk menghubungi tim kami.
                         </p>
                         <div className="flex flex-wrap justify-center gap-4">
-                            <a href={`mailto:${CONTACT.email}`} className="bg-white text-brand-600 px-6 py-3 rounded-lg font-semibold hover:bg-brand-50 transition-colors">
-                                Email Kami
-                            </a>
-                            <a href={`https://wa.me/${CONTACT.phoneDigits}`} target="_blank" rel="noopener noreferrer" className="border-2 border-white text-white px-6 py-3 rounded-lg font-semibold hover:bg-white hover:text-brand-600 transition-colors">
-                                WhatsApp
-                            </a>
+                            {CONTACT.email && (
+                                <a href={`mailto:${CONTACT.email}`} className="bg-white text-brand-600 px-6 py-3 rounded-lg font-semibold hover:bg-brand-50 transition-colors">
+                                    Email Kami
+                                </a>
+                            )}
+                            {CONTACT.whatsapp && (
+                                <a href={`https://wa.me/${CONTACT.whatsapp}`} target="_blank" rel="noopener noreferrer" className="border-2 border-white text-white px-6 py-3 rounded-lg font-semibold hover:bg-white hover:text-brand-600 transition-colors">
+                                    WhatsApp
+                                </a>
+                            )}
+                            {!CONTACT.email && !CONTACT.whatsapp && (
+                                <Link to="/kontak" className="bg-white text-brand-600 px-6 py-3 rounded-lg font-semibold hover:bg-brand-50 transition-colors">
+                                    Halaman Kontak
+                                </Link>
+                            )}
                         </div>
                     </div>
                 </div>

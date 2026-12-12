@@ -20,7 +20,10 @@ function toLocalInput(value) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-/** Bentuk `DiscountDTO` untuk POST/PUT; `validUntil` dikirim sebagai ISO-8601. */
+/**
+ * Bentuk `DiscountDTO` untuk POST/PUT; `validUntil` dikirim sebagai ISO-8601. Untuk PUT, `originalUsageLimit` (kuota
+ * saat data dimuat) diteruskan lewat `overrides` agar server tidak menimpa kuota yang sementara itu dipakai checkout.
+ */
 const toPayload = (promo, overrides = {}) => ({
   promoCode: promo.promoCode,
   description: promo.description ?? '',
@@ -88,6 +91,10 @@ function PromoFormModal({ promo, onClose, onSaved }) {
   const [errors, setErrors] = useState({});
   const [submitError, setSubmitError] = useState('');
   const [saving, setSaving] = useState(false);
+  // Kuota saat form dibuka; server menolak (409) bila checkout sudah memakai kuota sejak itu.
+  const [originalUsageLimit, setOriginalUsageLimit] = useState(() => promo?.usageLimit ?? null);
+  const [staleQuota, setStaleQuota] = useState(false);
+  const [reloadingQuota, setReloadingQuota] = useState(false);
 
   const handleChange = (event) => {
     const { name, value, type, checked } = event.target;
@@ -110,15 +117,34 @@ function PromoFormModal({ promo, onClose, onSaved }) {
       minPurchase: form.minPurchase === '' ? null : Number(form.minPurchase),
       perUserLimit: form.perUserLimit === '' ? null : Number(form.perUserLimit),
       active: form.active,
-    });
+    }, isEdit ? { originalUsageLimit } : {});
     setSaving(true);
     try {
       const saved = unwrap(isEdit ? await discountAPI.update(promo.promoCode, payload) : await discountAPI.create(payload));
       onSaved(saved ?? payload, isEdit ? 'Promo berhasil diperbarui.' : 'Promo berhasil dibuat.');
     } catch (err) {
       setErrors(getFieldErrors(err));
-      setSubmitError(getErrorMessage(err, 'Promo belum bisa disimpan. Silakan coba lagi.'));
+      const message = getErrorMessage(err, 'Promo belum bisa disimpan. Silakan coba lagi.');
+      setSubmitError(message);
+      setStaleQuota(isEdit && err?.response?.status === 409 && /kuota promo berubah/i.test(message));
       setSaving(false);
+    }
+  };
+
+  // Ambil kuota terbaru tanpa membuang isian lain, lalu jadikan nilai awal yang baru.
+  const reloadQuota = async () => {
+    setReloadingQuota(true);
+    try {
+      const fresh = unwrap(await discountAPI.getByCode(promo.promoCode));
+      const usage = fresh?.usageLimit ?? 0;
+      setOriginalUsageLimit(usage);
+      setForm((prev) => ({ ...prev, usageLimit: String(usage) }));
+      setStaleQuota(false);
+      setSubmitError('');
+    } catch (err) {
+      setSubmitError(getErrorMessage(err, 'Kuota terbaru belum bisa dimuat. Silakan coba lagi.'));
+    } finally {
+      setReloadingQuota(false);
     }
   };
 
@@ -145,7 +171,16 @@ function PromoFormModal({ promo, onClose, onSaved }) {
       }
     >
       <form id="promo-form" onSubmit={handleSubmit} noValidate className="space-y-4">
-        {submitError && <p role="alert" className="rounded-lg border border-brand-200 bg-brand-50 p-3 text-sm text-brand-800">{submitError}</p>}
+        {submitError && (
+          <div role="alert" className="rounded-lg border border-brand-200 bg-brand-50 p-3 text-sm text-brand-800">
+            <p>{submitError}</p>
+            {staleQuota && (
+              <Button size="sm" variant="secondary" className="mt-2" onClick={reloadQuota} loading={reloadingQuota}>
+                Muat ulang kuota
+              </Button>
+            )}
+          </div>
+        )}
         {field('promoCode', 'Kode promo', { disabled: isEdit, maxLength: 50, autoCapitalize: 'characters' })}
         {field('description', 'Deskripsi', { maxLength: 255 })}
         <div className="grid gap-4 sm:grid-cols-2">
@@ -236,7 +271,8 @@ export default function PromoAdminPage() {
     });
     if (!ok) return;
     await runRowAction(promo, async () => {
-      upsert(unwrap(await discountAPI.update(promo.promoCode, toPayload(promo, { active: false }))));
+      upsert(unwrap(await discountAPI.update(promo.promoCode,
+        toPayload(promo, { active: false, originalUsageLimit: promo.usageLimit }))));
       notify.success('Promo dinonaktifkan.');
     });
   };

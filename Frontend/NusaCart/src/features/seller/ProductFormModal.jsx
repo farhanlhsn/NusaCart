@@ -84,6 +84,10 @@ export default function ProductFormModal({ product, storeId, categories, onClose
   const [newCategory, setNewCategory] = useState(null); // null = isian kategori baru tersembunyi
   const [categoryError, setCategoryError] = useState('');
   const [addingCategory, setAddingCategory] = useState(false);
+  // Stok saat form dibuka; server menolak (409) bila stok sudah berubah (checkout) sejak itu.
+  const [originalStock, setOriginalStock] = useState(() => product?.stock ?? null);
+  const [staleStock, setStaleStock] = useState(false);
+  const [reloadingStock, setReloadingStock] = useState(false);
   const nextImageId = useRef(0);
 
   const generalCategories = useCategoryStore((s) => s.generalCategories);
@@ -155,7 +159,7 @@ export default function ProductFormModal({ product, storeId, categories, onClose
       idCategory: form.idCategory ? Number(form.idCategory) : null,
       generalCategory: form.generalCategory,
       isActive: form.isActive,
-      ...(isEdit ? { existingImageUrls: keptImages } : { idToko: storeId }),
+      ...(isEdit ? { existingImageUrls: keptImages, originalStock } : { idToko: storeId }),
     };
     const formData = new FormData();
     formData.append('productData', JSON.stringify(data));
@@ -168,8 +172,27 @@ export default function ProductFormModal({ product, storeId, categories, onClose
     } catch (err) {
       const { imageUrls, existingImageUrls, ...fields } = getFieldErrors(err);
       setErrors({ ...fields, images: imageUrls || existingImageUrls });
-      setSubmitError(getErrorMessage(err, 'Produk belum bisa disimpan. Silakan coba lagi.'));
+      const message = getErrorMessage(err, 'Produk belum bisa disimpan. Silakan coba lagi.');
+      setSubmitError(message);
+      setStaleStock(isEdit && err?.response?.status === 409 && /stok berubah/i.test(message));
       setSaving(false);
+    }
+  };
+
+  // Ambil stok terbaru tanpa membuang isian lain, lalu jadikan nilai awal yang baru.
+  const reloadStock = async () => {
+    setReloadingStock(true);
+    try {
+      const fresh = unwrap(await productAPI.getById(product.productId));
+      const stock = fresh?.stock ?? 0;
+      setOriginalStock(stock);
+      setForm((prev) => ({ ...prev, stock: String(stock) }));
+      setStaleStock(false);
+      setSubmitError('');
+    } catch (err) {
+      setSubmitError(getErrorMessage(err, 'Stok terbaru belum bisa dimuat. Silakan coba lagi.'));
+    } finally {
+      setReloadingStock(false);
     }
   };
 
@@ -190,7 +213,14 @@ export default function ProductFormModal({ product, storeId, categories, onClose
     >
       <form id="product-form" onSubmit={handleSubmit} noValidate className="space-y-5">
         {submitError && (
-          <p role="alert" className="rounded-lg border border-brand-200 bg-brand-50 p-3 text-sm text-brand-800">{submitError}</p>
+          <div role="alert" className="rounded-lg border border-brand-200 bg-brand-50 p-3 text-sm text-brand-800">
+            <p>{submitError}</p>
+            {staleStock && (
+              <Button size="sm" variant="secondary" className="mt-2" onClick={reloadStock} loading={reloadingStock}>
+                Muat ulang stok
+              </Button>
+            )}
+          </div>
         )}
 
         <div>

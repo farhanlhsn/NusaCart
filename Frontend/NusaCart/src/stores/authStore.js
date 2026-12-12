@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware';
 import { authAPI, configureAuthHandlers, markSessionFresh, refreshSession, userAPI } from '../services/api';
 import { notify } from '../lib/notify';
 import resetUserScopedStores from './resetUserScopedStores';
+import useCartStore from './cartStore';
 import { getSessionGeneration } from './sessionGeneration';
 
 /** Peran dari backend (`role` berupa Set → array) dinormalkan menjadi array string. */
@@ -210,15 +211,22 @@ function refreshIfStale() {
 
 /**
  * Mulai pemeliharaan sesi (dipanggil layout saat pengguna login): validasi sesi + muat profil lengkap sekali,
- * lalu refresh token proaktif. Aman dipanggil berulang.
+ * lalu keranjang (agar badge navbar terisi tanpa membuka /cart), lalu refresh token proaktif. Aman dipanggil berulang.
  */
 export function startSessionTimers() {
   if (sessionTimer) return;
   sessionTimer = setInterval(refreshIfStale, TICK_MS);
   document.addEventListener('visibilitychange', refreshIfStale);
+  const generation = getSessionGeneration();
   useAuthStore
     .getState()
     .refreshProfile({ skipAuthRedirect: true })
+    .then(() => {
+      // Hanya untuk sesi yang sama dan masih sah; fetchCartItems menangkap galatnya sendiri.
+      if (generation === getSessionGeneration() && useAuthStore.getState().isAuthenticated) {
+        useCartStore.getState().fetchCartItems();
+      }
+    })
     .catch((error) => {
       if (error.response?.status === 401) useAuthStore.getState().expireSession({ silent: true });
     });

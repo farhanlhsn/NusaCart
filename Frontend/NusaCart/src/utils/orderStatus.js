@@ -40,3 +40,9 @@ const NEUTRAL = 'bg-gray-100 text-gray-700';
 export function statusBadgeClass(status) {
   return `${BADGE_BASE} ${BADGE_COLOR[status] ?? NEUTRAL}`;
 }
+
+/** Panduan untuk pesanan yang dibatalkan setelah (mungkin) dibayar: pengembalian dana dilakukan penjual. */
+export const REFUND_NOTE = 'Dana Anda akan dikembalikan oleh penjual; hubungi penjual lewat chat.';
+
+/** Tautan chat ke toko penjual pesanan; null bila pesanan tidak membawa id toko. */
+export const sellerChatPath = (order) => (order?.storeId != null ? `/chat?toko=${encodeURIComponent(order.storeId)}` : null);

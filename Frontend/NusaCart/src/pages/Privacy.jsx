@@ -1,6 +1,7 @@
 import React from 'react';
 import { LuShield, LuUser, LuSendHorizontal, LuShoppingBag, LuHeart } from 'react-icons/lu';
 import { useNavigate } from 'react-router-dom';
+import { CONTACT } from '../config';
 
 const Privacy = () => {
     const navigate = useNavigate();
@@ -212,7 +213,7 @@ const Privacy = () => {
                 {/* Privacy Content */}
                 <div className="space-y-8">
                     {sections.map((section) => (
-                        <div key={section.id} id={section.id} className="scroll-mt-24 bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
+                        <div key={section.id} id={section.id} className="scroll-mt-[calc(var(--navbar-h)+1rem)] bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
                             <div className="bg-blue-50 px-6 py-4 border-b border-gray-200">
                                 <div className="flex items-center gap-3">
                                     <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center">
@@ -277,13 +278,23 @@ const Privacy = () => {
                         terkait perlindungan data dan privasi.
                     </p>
                     <div className="flex flex-col sm:flex-row gap-4 justify-center">
-                        <button 
-                            onClick={() => navigate('/kontak')}
-                            className="bg-white text-blue-600 px-6 py-3 rounded-xl font-semibold hover:bg-gray-100 transition-colors flex items-center justify-center gap-2"
-                        >
-                            <LuSendHorizontal className="w-5 h-5" />
-                            privacy@nusacart.com
-                        </button>
+                        {CONTACT.email ? (
+                            <a
+                                href={`mailto:${CONTACT.email}`}
+                                className="bg-white text-blue-600 px-6 py-3 rounded-xl font-semibold hover:bg-gray-100 transition-colors flex items-center justify-center gap-2"
+                            >
+                                <LuSendHorizontal className="w-5 h-5" aria-hidden="true" />
+                                {CONTACT.email}
+                            </a>
+                        ) : (
+                            <button
+                                onClick={() => navigate('/kontak')}
+                                className="bg-white text-blue-600 px-6 py-3 rounded-xl font-semibold hover:bg-gray-100 transition-colors flex items-center justify-center gap-2"
+                            >
+                                <LuSendHorizontal className="w-5 h-5" aria-hidden="true" />
+                                Hubungi Kami
+                            </button>
+                        )}
                         <button 
                             onClick={() => navigate('/')}
                             className="border border-white/30 text-white px-6 py-3 rounded-xl font-semibold hover:bg-white/10 transition-colors flex items-center justify-center gap-2"

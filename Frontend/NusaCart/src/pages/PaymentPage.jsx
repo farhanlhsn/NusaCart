@@ -3,7 +3,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { orderAPI, unwrap, getErrorMessage } from '../services/api';
 import { notify } from '../lib/notify';
 import { formatRupiah, formatDate } from '../utils/format';
-import { ORDER_STATUS_LABEL, PAYMENT_STATUS_LABEL, statusBadgeClass } from '../utils/orderStatus';
+import { ORDER_STATUS_LABEL, PAYMENT_STATUS_LABEL, REFUND_NOTE, sellerChatPath, statusBadgeClass } from '../utils/orderStatus';
+import useConfirm from '../hooks/useConfirm';
 import Button from '../components/ui/Button';
 import ErrorState from '../components/ui/ErrorState';
 import { PageSpinner } from '../components/ui/Spinner';
@@ -29,6 +30,7 @@ const deadlineMs = (value) => {
 export default function PaymentPage() {
   const { checkoutId } = useParams();
   const navigate = useNavigate();
+  const confirm = useConfirm();
   const [checkout, setCheckout] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -75,12 +77,23 @@ export default function PaymentPage() {
 
   const handleMarkPaid = async () => {
     if (marking) return;
+    const instructions = checkout?.paymentInstructions;
+    const ok = await confirm({
+      title: 'Sudah mentransfer?',
+      message: `Pastikan Anda sudah mentransfer ${formatRupiah(instructions?.amount ?? checkout?.grandTotal)} ke ${
+        instructions?.bankName ?? 'rekening tujuan'}; setelah ditandai, pembatalan hanya lewat penjual.`,
+      confirmText: 'Ya, Sudah Transfer',
+      cancelText: 'Belum',
+    });
+    if (!ok) return;
     setMarking(true);
     try {
       setCheckout(unwrap(await orderAPI.markCheckoutPaid(checkoutId)));
       notify.success('Terima kasih. Pembayaran Anda menunggu konfirmasi seller.');
     } catch (err) {
       notify.error(getErrorMessage(err, 'Pembayaran belum bisa ditandai. Silakan coba lagi.'));
+      // Status di server mungkin sudah berubah (mis. tenggat lewat atau dibatalkan): tampilkan yang terbaru.
+      load();
     } finally {
       setMarking(false);
     }
@@ -99,13 +112,19 @@ export default function PaymentPage() {
   const instructions = checkout.paymentInstructions;
   const allCancelled = orders.length > 0 && activeOrders.length === 0;
   const canMarkPaid = awaitingPayment.length > 0 && !expired;
+  // Setelah ditandai, rekening dan jumlah tetap terlihat (hanya baca) sampai penjual mengonfirmasi.
+  const showInstructions = Boolean(instructions) && (canMarkPaid || awaitingConfirmation.length > 0);
+  const refundOrders = orders.filter((o) => o.paymentStatus === 'REFUND_REQUIRED');
 
   let banner;
   if (allCancelled || expired) {
     banner = {
       tone: 'bg-gray-100 text-gray-800',
       title: allCancelled ? 'Pesanan dibatalkan' : 'Batas waktu pembayaran telah habis',
-      text: 'Pesanan ini tidak dapat dibayar lagi. Anda bisa berbelanja kembali kapan saja.',
+      text: refundOrders.length > 0
+        ? REFUND_NOTE
+        : 'Pesanan ini tidak dapat dibayar lagi. Anda bisa berbelanja kembali kapan saja.',
+      contacts: refundOrders.filter((o) => sellerChatPath(o)),
     };
   } else if (awaitingPayment.length === 0 && awaitingConfirmation.length > 0) {
     banner = {
@@ -126,12 +145,27 @@ export default function PaymentPage() {
           <div role="status" className={`rounded-xl p-4 ${banner.tone}`}>
             <p className="font-semibold">{banner.title}</p>
             <p className="text-sm">{banner.text}</p>
+            {banner.contacts?.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {banner.contacts.map((order) => (
+                  <Link key={order.id} to={sellerChatPath(order)}
+                    className="inline-flex items-center rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-800 hover:bg-gray-50">
+                    Hubungi Penjual{banner.contacts.length > 1 && order.storeName ? ` ${order.storeName}` : ''}
+                  </Link>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
-        {canMarkPaid && instructions && (
+        {showInstructions && (
           <section className={CARD} aria-labelledby="pay-instructions">
             <h2 id="pay-instructions" className="mb-4 text-xl font-bold text-gray-800">Instruksi Transfer</h2>
+            {!canMarkPaid && (
+              <p className="mb-4 rounded-lg bg-orange-50 p-3 text-sm text-orange-800">
+                Pembayaran sudah ditandai. Simpan bukti transfer; penjual akan mencocokkannya dengan data di bawah ini.
+              </p>
+            )}
             <dl className="space-y-3">
               <div className="flex justify-between gap-4"><dt className="text-gray-600">Metode</dt><dd className="font-medium">{checkout.paymentMethod?.name ?? 'Transfer Bank'}</dd></div>
               <div className="flex justify-between gap-4"><dt className="text-gray-600">Bank</dt><dd className="font-medium">{instructions.bankName}</dd></div>
@@ -139,15 +173,17 @@ export default function PaymentPage() {
               <div className="flex justify-between gap-4"><dt className="text-gray-600">Atas Nama</dt><dd className="font-medium">{instructions.accountName}</dd></div>
               <div className="flex justify-between gap-4 border-t pt-3"><dt className="text-gray-600">Jumlah Transfer</dt><dd className="text-xl font-bold text-brand-600">{formatRupiah(instructions.amount)}</dd></div>
             </dl>
-            {remaining !== null && (
+            {canMarkPaid && remaining !== null && (
               <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
                 Selesaikan pembayaran dalam <strong aria-label="Sisa waktu pembayaran">{formatCountdown(remaining)}</strong>
                 {' '}(sebelum {formatDate(checkout.paymentDeadline, { withTime: true })}). Pesanan dibatalkan otomatis jika melewati batas waktu.
               </p>
             )}
-            <Button className="mt-6 w-full" size="lg" onClick={handleMarkPaid} loading={marking}>
-              Saya Sudah Bayar
-            </Button>
+            {canMarkPaid && (
+              <Button className="mt-6 w-full" size="lg" onClick={handleMarkPaid} loading={marking}>
+                Saya Sudah Bayar
+              </Button>
+            )}
           </section>
         )}
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import api from "../services/api";
+import { discountAPI, getErrorMessage, unwrap } from "../services/api";
 import { Link } from "react-router-dom";
 import notify from "../lib/notify";
 
@@ -90,11 +90,11 @@ export default function PromoListPage() {
       setLoading(true);
       setError(null);
       try {
-        const res = await api.get("/api/discounts");
-        const sortedPromos = activePromosByExpiry(res.data.data || []);
-        setPromos(sortedPromos);
+        // GET /api/discounts mengembalikan array biasa (bukan amplop {status, data}); unwrap menangani keduanya.
+        const list = unwrap(await discountAPI.list());
+        setPromos(activePromosByExpiry(Array.isArray(list) ? list : []));
       } catch (err) {
-        setError(err.response?.data?.message || "Gagal memuat daftar promo.");
+        setError(getErrorMessage(err, "Gagal memuat daftar promo."));
       } finally {
         setLoading(false);
       }

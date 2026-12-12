@@ -207,7 +207,7 @@ export default function ForgetPasswordPage() {
           <CheckIcon className="h-20 w-20 md:h-24 md:w-24" />
         </div>
         <h2 className="mb-3 text-xl font-bold text-white md:mb-4 md:text-2xl lg:text-3xl">{STEP_TITLES[4]}</h2>
-        <p className="mb-6 text-sm text-white/80 md:text-base">{STEP_SUBTITLES[4]}</p>
+        <p className="mb-6 text-sm text-white md:text-base">{STEP_SUBTITLES[4]}</p>
         <button onClick={() => navigate("/login")} className={SUBMIT_CLASS}>Masuk</button>
       </div>
     );
@@ -219,7 +219,7 @@ export default function ForgetPasswordPage() {
 
       <img src={logo} alt="NusaCart Logo" className="mb-[62px] w-40 md:w-80" />
       <div className="flex w-full max-w-[1200px] flex-col items-center justify-center rounded-3xl bg-white md:flex-row md:gap-[87px]">
-        <div className="relative flex min-h-[400px] w-full max-w-[500px] flex-col items-center justify-center rounded-3xl bg-brand-500 px-6 py-8 shadow-xl sm:px-8 md:py-10">
+        <div className="relative flex min-h-[400px] w-full max-w-[500px] flex-col items-center justify-center rounded-3xl bg-brand-600 px-6 py-8 shadow-xl sm:px-8 md:py-10">
           {step !== 4 && (
             <>
               <button
@@ -245,7 +245,7 @@ export default function ForgetPasswordPage() {
                 ))}
               </div>
               <h1 className="mb-3 text-center text-xl font-bold text-white md:mb-4 md:text-2xl lg:text-3xl">{STEP_TITLES[step]}</h1>
-              <p className="mb-4 text-center text-sm text-white/80 md:mb-6 md:text-base">{STEP_SUBTITLES[step]}</p>
+              <p className="mb-4 text-center text-sm text-white md:mb-6 md:text-base">{STEP_SUBTITLES[step]}</p>
             </>
           )}
           {renderStep()}

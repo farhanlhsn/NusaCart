@@ -30,6 +30,7 @@ const METHODS = [
   { id: 2, name: 'Transfer Mandiri', type: 'BANK_TRANSFER', isActive: true },
   { id: 3, name: 'GoPay', type: 'E_WALLET', isActive: true },
   { id: 4, name: 'Transfer Lama', type: 'BANK_TRANSFER', isActive: false },
+  { id: 5, name: 'Transfer BRI (data lama)', type: 'bank_transfer', isActive: true },
 ];
 
 function renderCheckout() {
@@ -69,7 +70,12 @@ describe('CheckoutPage', () => {
     expect(screen.getByRole('radio', { name: /Transfer Mandiri/ })).toBeInTheDocument();
     expect(screen.queryByText('GoPay')).not.toBeInTheDocument();
     expect(screen.queryByText('Transfer Lama')).not.toBeInTheDocument();
+    // Tipe lama huruf kecil tetap dianggap transfer bank (backend juga membandingkan tanpa peka huruf).
+    expect(screen.getByRole('radio', { name: /Transfer BRI \(data lama\)/ })).toBeInTheDocument();
     expect(await screen.findByText('Sari')).toBeInTheDocument();
+    expect(screen.getByText('Ongkos kirim')).toBeInTheDocument();
+    expect(screen.getByText('Belum termasuk, sepakati dengan penjual')).toBeInTheDocument();
+    expect(screen.queryByText('Gratis')).not.toBeInTheDocument();
   });
 
   it('klik ganda tombol pesan memanggil orderAPI.place sekali, dengan metode pilihan, lalu ke /payment/:checkoutId', async () => {

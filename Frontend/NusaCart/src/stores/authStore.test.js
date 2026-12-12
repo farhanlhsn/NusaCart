@@ -121,8 +121,8 @@ describe('authStore', () => {
 
     startSessionTimers();
     await vi.advanceTimersByTimeAsync(0);
-    // Saat mulai, profil lengkap dimuat sekali untuk memvalidasi sesi
-    expect(calls).toEqual(['GET /api/user/profile']);
+    // Saat mulai, profil lengkap dimuat sekali untuk memvalidasi sesi, lalu keranjang (badge navbar)
+    expect(calls).toEqual(['GET /api/user/profile', 'GET /api/cart']);
     expect(useAuthStore.getState().user.email).toBe(profile.email);
 
     // Belum ada catatan refresh: tick pertama me-refresh
@@ -140,6 +140,33 @@ describe('authStore', () => {
     stopSessionTimers();
     await vi.advanceTimersByTimeAsync(30 * 60_000);
     expect(calls.filter((c) => c === 'POST /api/auth/refresh')).toHaveLength(2);
+  });
+});
+
+describe('keranjang saat sesi dimulai', () => {
+  it('setelah sesi tervalidasi, keranjang dimuat sehingga badge terisi tanpa membuka /cart', async () => {
+    fakeServer((config) => (config.url === '/api/cart'
+      ? [200, [{ cartItemId: 1, productId: 5, productName: 'Batik', price: 1000, quantity: 2, storeId: 1 }]]
+      : [200, profile]));
+    useCartStore.setState(useCartStore.getInitialState(), true);
+    useAuthStore.setState({ isAuthenticated: true, user: { userId: 7, name: 'Sari', roles: ['USER'] } });
+
+    startSessionTimers();
+
+    await vi.waitFor(() => expect(useCartStore.getState().products).toHaveLength(1));
+    expect(useCartStore.getState().products[0]).toMatchObject({ name: 'Batik', qty: 2 });
+  });
+
+  it('sesi tidak sah (401 saat validasi): keranjang tidak dimuat', async () => {
+    const calls = fakeServer((config) => (config.url === '/api/user/profile'
+      ? [401, { status: 'error', message: 'Sesi tidak valid', code: 'UNAUTHORIZED' }]
+      : [200, []]));
+    useAuthStore.setState({ isAuthenticated: true, user: { userId: 7, name: 'Sari', roles: ['USER'] } });
+
+    startSessionTimers();
+
+    await vi.waitFor(() => expect(useAuthStore.getState().isAuthenticated).toBe(false));
+    expect(calls).not.toContain('GET /api/cart');
   });
 });
 

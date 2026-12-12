@@ -6,8 +6,12 @@ import placeholder from '../assets/product-placeholder.svg';
 
 const LINK_CLASS = 'mt-2 inline-flex items-center border-t border-gray-100 pt-2 text-xs text-blue-600 hover:text-blue-800';
 
-/** Kartu lampiran pada pesan: pesanan atau produk, dengan tautan ke halaman detailnya. `data` opsional. */
-export default function AttachmentCard({ type, data, orderId, productId }) {
+/**
+ * Kartu lampiran pada pesan: pesanan atau produk, dengan tautan ke halaman detailnya. `data` opsional.
+ * Lampiran pesanan dikirim pembeli: pengirimnya (`mine`) membuka riwayat pesanannya, penerimanya (penjual) membuka
+ * daftar pesanan seller.
+ */
+export default function AttachmentCard({ type, data, orderId, productId, mine = true }) {
   if (type === 'order' || orderId) {
     const id = orderId ?? data?.id;
     return (
@@ -26,7 +30,7 @@ export default function AttachmentCard({ type, data, orderId, productId }) {
             {data.items?.length || 0} item • {formatRupiah(data.total)}
           </div>
         )}
-        <Link to={`/orders?highlight=${id}`} className={LINK_CLASS}>
+        <Link to={mine ? `/orders?highlight=${id}` : '/seller/orders'} className={LINK_CLASS}>
           <ExternalLink className="mr-1 h-3 w-3" aria-hidden="true" /> Lihat Detail
         </Link>
       </div>

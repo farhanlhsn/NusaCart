@@ -3,6 +3,7 @@ import { Send, Paperclip, Smile, Package, ShoppingCart, X, Tag, Receipt } from '
 import { orderAPI, productAPI, unwrap, getErrorMessage } from '../services/api';
 import { assetUrl } from '../config';
 import { formatRupiah } from '../utils/format';
+import { ORDER_STATUS_LABEL, statusBadgeClass } from '../utils/orderStatus';
 import { notify } from '../lib/notify';
 import placeholder from '../assets/product-placeholder.svg';
 
@@ -28,16 +29,6 @@ const commonEmojis = [
   '👇', '☝️', '👍', '👎', '👊', '✊', '🤛', '🤜',
   '👏', '🙌', '👐', '🤲', '🤝', '🙏', '✍️', '💅'
 ];
-
-const STATUS_COLORS = {
-  PENDING_PAYMENT: 'text-yellow-700 bg-yellow-50',
-  PROCESSING: 'text-blue-700 bg-blue-50',
-  SHIPPED: 'text-purple-700 bg-purple-50',
-  DELIVERED: 'text-green-700 bg-green-50',
-  COMPLETED: 'text-green-700 bg-green-50',
-  CANCELLED: 'text-brand-700 bg-brand-50',
-};
-const statusColor = (status) => STATUS_COLORS[String(status ?? '').toUpperCase()] ?? 'text-gray-600 bg-gray-50';
 
 const productImage = (product) => {
   const first = product.imageUrls?.[0] ?? product.imageUrl ?? product.images?.[0];
@@ -229,8 +220,8 @@ export default function ChatInput({ onSendMessage, disabled = false, currentConv
                                   {order.items?.length || 0} item • {formatRupiah(order.total)}
                                 </span>
                               </span>
-                              <span className={`rounded-full px-2 py-1 text-xs font-medium ${statusColor(order.orderStatus)}`}>
-                                {order.orderStatus}
+                              <span className={statusBadgeClass(order.orderStatus)}>
+                                {ORDER_STATUS_LABEL[order.orderStatus] ?? order.orderStatus}
                               </span>
                             </button>
                           ))}

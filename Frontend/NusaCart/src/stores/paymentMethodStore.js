@@ -1,8 +1,12 @@
 import { create } from 'zustand';
 import { paymentMethodAPI, unwrap, getErrorMessage } from '../services/api';
 
-/** Hanya metode transfer bank yang aktif yang boleh ditawarkan ke pembeli (Ruling R12). */
-export const isOfferedMethod = (method) => method?.isActive !== false && method?.type === 'BANK_TRANSFER';
+/**
+ * Hanya metode transfer bank yang aktif yang boleh ditawarkan ke pembeli (Ruling R12). Tipe dibandingkan tanpa peka
+ * huruf besar/kecil, sama seperti backend: baris lama di `payment_methods.type` bisa bernilai `bank_transfer`.
+ */
+export const isOfferedMethod = (method) =>
+  method?.isActive !== false && String(method?.type ?? '').trim().toUpperCase() === 'BANK_TRANSFER';
 
 const usePaymentMethodStore = create((set) => ({
   activePaymentMethods: [],

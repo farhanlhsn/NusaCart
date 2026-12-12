@@ -27,6 +27,11 @@ describe('kebersihan kode sumber', () => {
     ['format Rupiah manual ("Rp.")', /Rp\./],
     ['warna merek ad hoc (#E53935)', /#E53935/i],
     ['warna Tailwind red-* (pakai token brand-*)', /\b(?:bg|text|border|ring|from|to|via|fill|stroke|divide|outline|placeholder|accent|shadow)-red-\d{2,3}/],
+    ['kontak resmi yang ditanam (pakai VITE_CONTACT_* lewat CONTACT)', /@nusacart\.|wa\.me\/\d|tel:\+?\d/i],
+    ['pesan galat bahasa Inggris ("Failed to")', /Failed to /],
+    ['teks putih transparan berkontras rendah (text-white/70, /80)', /(?<!hover:)text-white\/[78]0\b/],
+    ['scroll-mt-24 (lebih pendek dari navbar desktop; pakai --navbar-h)', /scroll-mt-24\b/],
+    ['"Gratis" untuk ongkos kirim (platform tidak menghitung ongkir)', />\s*Gratis\s*</],
   ])('tidak ada %s', (_label, pattern) => {
     expect(offenders(pattern)).toEqual([]);
   });

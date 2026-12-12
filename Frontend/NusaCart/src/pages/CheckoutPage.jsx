@@ -8,7 +8,7 @@ import Button from '../components/ui/Button';
 import { discountAPI, unwrap, getErrorMessage } from '../services/api';
 import { notify } from '../lib/notify';
 import { formatRupiah } from '../utils/format';
-import { computeCheckoutTotals } from '../utils/checkout';
+import { computeCheckoutTotals, SHIPPING_LABEL, SHIPPING_NOTE } from '../utils/checkout';
 
 const CARD = 'rounded-2xl border border-gray-100 bg-white p-4 shadow-md sm:p-6';
 
@@ -268,7 +268,7 @@ export default function CheckoutPage() {
               <h2 id="checkout-summary" className="sr-only">Ringkasan pembayaran</h2>
               <dl className="space-y-3">
                 <div className="flex justify-between"><dt>Subtotal</dt><dd>{formatRupiah(totals.subtotal)}</dd></div>
-                <div className="flex justify-between"><dt>Biaya Pengiriman</dt><dd>Gratis</dd></div>
+                <div className="flex justify-between gap-4"><dt>{SHIPPING_LABEL}</dt><dd className="text-right text-sm text-gray-600">{SHIPPING_NOTE}</dd></div>
                 {totals.discount > 0 && (
                   <div className="flex justify-between text-green-700"><dt>Diskon Promo (perkiraan)</dt><dd>-{formatRupiah(totals.discount)}</dd></div>
                 )}

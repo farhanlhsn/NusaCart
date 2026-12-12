@@ -111,9 +111,39 @@ describe('PromoAdminPage', () => {
     await waitFor(() => expect(discountAPI.update).toHaveBeenCalledTimes(1));
     const [code, body] = discountAPI.update.mock.calls[0];
     expect(code).toBe('HEMAT10');
-    expect(body).toMatchObject({ promoCode: 'HEMAT10', active: false, usageLimit: 50, discountPercentage: 10 });
+    // Kuota tidak diubah: originalUsageLimit = usageLimit sehingga server tidak menimpa kuota yang terpakai checkout.
+    expect(body).toMatchObject({ promoCode: 'HEMAT10', active: false, usageLimit: 50, originalUsageLimit: 50, discountPercentage: 10 });
     expect(body).not.toHaveProperty('valid');
     expect(await within(row('HEMAT10')).findByText('Nonaktif')).toBeInTheDocument();
+  });
+
+  it('ubah kuota mengirim originalUsageLimit; kuota berubah (409) bisa dimuat ulang lalu disimpan', async () => {
+    discountAPI.list.mockResolvedValue({ data: [promo()] });
+    discountAPI.update
+      .mockRejectedValueOnce({
+        response: { status: 409, data: { status: 'error', code: 'CONFLICT', message: 'Kuota promo berubah sejak formulir dibuka. Muat ulang lalu coba lagi.' } },
+      })
+      .mockResolvedValueOnce({ data: promo({ usageLimit: 60 }) });
+    discountAPI.getByCode.mockResolvedValue({ data: promo({ usageLimit: 45 }) });
+    renderPage();
+    await screen.findByText('HEMAT10', { selector: 'p' });
+
+    fireEvent.click(within(row('HEMAT10')).getByRole('button', { name: 'Ubah' }));
+    const dialog = screen.getByRole('dialog', { name: 'Ubah Promo HEMAT10' });
+    fireEvent.change(within(dialog).getByLabelText('Sisa kuota pemakaian'), { target: { value: '60' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Simpan' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Kuota promo berubah sejak formulir dibuka');
+    expect(discountAPI.update.mock.calls[0][1]).toMatchObject({ usageLimit: 60, originalUsageLimit: 50 });
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Muat ulang kuota' }));
+    await waitFor(() => expect(within(dialog).getByLabelText('Sisa kuota pemakaian')).toHaveValue(45));
+    expect(discountAPI.getByCode).toHaveBeenCalledWith('HEMAT10');
+
+    fireEvent.change(within(dialog).getByLabelText('Sisa kuota pemakaian'), { target: { value: '60' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Simpan' }));
+    await waitFor(() => expect(discountAPI.update).toHaveBeenCalledTimes(2));
+    expect(discountAPI.update.mock.calls[1][1]).toMatchObject({ usageLimit: 60, originalUsageLimit: 45 });
   });
 
   it('Hapus menampilkan pesan dari server (promo terpakai dinonaktifkan) lalu memuat ulang daftar', async () => {

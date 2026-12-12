@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import useOrderStore from '../stores/orderStore';
 import useTrackingStore from '../stores/trackingStore';
 import useAuthStore from '../stores/authStore';
@@ -9,7 +9,7 @@ import { assetUrl } from '../config';
 import { getErrorMessage } from '../services/api';
 import { notify } from '../lib/notify';
 import { formatRupiah, formatDate } from '../utils/format';
-import { ORDER_STATUS_LABEL, PAYMENT_STATUS_LABEL, statusBadgeClass } from '../utils/orderStatus';
+import { ORDER_STATUS_LABEL, PAYMENT_STATUS_LABEL, REFUND_NOTE, sellerChatPath, statusBadgeClass } from '../utils/orderStatus';
 import placeholderImage from '../assets/product-placeholder.svg';
 import Modal from '../components/ui/Modal';
 import Button from '../components/ui/Button';
@@ -27,6 +27,12 @@ const canCancel = (order) =>
   (order.orderStatus === 'PENDING_PAYMENT' && order.paymentStatus === 'UNPAID') || order.orderStatus === 'PAID';
 const isVerifying = (order) => order.orderStatus === 'PENDING_PAYMENT' && order.paymentStatus === 'WAITING_CONFIRMATION';
 const canComplete = (order) => order.orderStatus === 'SHIPPED' || order.orderStatus === 'DELIVERED';
+const needsRefund = (order) => order.paymentStatus === 'REFUND_REQUIRED';
+// Saat pembeli perlu bicara dengan penjual: pembayaran diverifikasi, dana perlu dikembalikan, atau pesanan batal.
+const showsSellerContact = (order) =>
+  Boolean(sellerChatPath(order)) && (isVerifying(order) || needsRefund(order) || order.orderStatus === 'CANCELLED');
+
+const LINK_BUTTON = 'inline-flex items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-800 transition-colors hover:bg-gray-50';
 
 function ProductThumb({ item, size = 'h-16 w-16' }) {
   return (
@@ -247,6 +253,7 @@ export default function OrderHistoryPage() {
                           <p><span className="font-semibold text-slate-700">Alasan pembatalan:</span> {order.cancelReason}</p>
                         )}
                         {isVerifying(order) && <p className="text-orange-700">{VERIFYING_NOTE}</p>}
+                        {needsRefund(order) && <p className="font-medium text-brand-700">{REFUND_NOTE}</p>}
                       </div>
                       <div className="md:text-right">
                         {order.discountAmount > 0 && <p className="text-sm text-emerald-700">Diskon -{formatRupiah(order.discountAmount)}</p>}
@@ -257,6 +264,10 @@ export default function OrderHistoryPage() {
 
                     <div className="mt-6 flex flex-col gap-3 border-t border-slate-200 pt-6 sm:flex-row sm:flex-wrap sm:justify-end">
                       {canPay(order) && <Button onClick={() => navigate(`/payment/${encodeURIComponent(order.checkoutId)}`)}>Bayar</Button>}
+                      {isVerifying(order) && order.checkoutId && (
+                        <Link to={`/payment/${encodeURIComponent(order.checkoutId)}`} className={LINK_BUTTON}>Lihat Pembayaran</Link>
+                      )}
+                      {showsSellerContact(order) && <Link to={sellerChatPath(order)} className={LINK_BUTTON}>Hubungi Penjual</Link>}
                       {canComplete(order) && <Button variant="primary" loading={busy} onClick={() => handleComplete(order)}>Pesanan Diterima</Button>}
                       {pendingReviews.length > 0 && <Button variant="secondary" onClick={() => handleReview(order)}>Beri Ulasan ({pendingReviews.length})</Button>}
                       {canCancel(order) && <Button variant="danger" loading={busy} onClick={() => handleCancel(order)}>Batalkan</Button>}

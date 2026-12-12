@@ -28,6 +28,10 @@ describe('CartPage', () => {
     expect(screen.getAllByText('Rp50.000').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: 'Tambah jumlah Kopi' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Kurangi jumlah Kopi' })).toBeEnabled();
+    // Platform tidak menghitung ongkir: tidak boleh tampil "Gratis".
+    expect(screen.getByText('Ongkos kirim')).toBeInTheDocument();
+    expect(screen.getByText('Belum termasuk, sepakati dengan penjual')).toBeInTheDocument();
+    expect(screen.queryByText('Gratis')).not.toBeInTheDocument();
   });
 
   it('keranjang kosong menampilkan ajakan belanja', async () => {
