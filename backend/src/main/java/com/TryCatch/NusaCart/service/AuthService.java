@@ -32,6 +32,7 @@ import jakarta.persistence.EntityNotFoundException;
 import jakarta.transaction.Transactional;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
+import org.springframework.security.authentication.BadCredentialsException;
 
 @Service
 @Slf4j
@@ -79,9 +80,9 @@ public class AuthService {
         
         Optional<UserEntity> userOpt = userRepository.findByEmail(request.getEmail());
         
-        // Check if user exists and password matches
+        // Pesan sama untuk email tak dikenal maupun password salah
         if (!userOpt.isPresent() || !passwordEncoder.matches(request.getPassword(), userOpt.get().getPassword())) {
-            throw new IllegalArgumentException("Email/Password salah");
+            throw new BadCredentialsException("Email atau password salah");
         }
         
         UserEntity user = userOpt.get();
@@ -99,6 +100,8 @@ public class AuthService {
                 new UserBasicDTO(user), 
                 "Login berhasil, namun akun belum diverifikasi"
             );
+            // Token registrasi untuk halaman verifikasi, hanya setelah password terbukti benar
+            response.setRegistrationToken(userService.startExistingUserVerification(user));
             
             return response;
         }
@@ -165,103 +168,35 @@ public class AuthService {
         return responseMap;
     }
 
-    /**
-     * Normalisasi nomor telepon Indonesia ke format internasional
-     * Menggunakan logic yang sama dengan UserService
-     */
-    private String normalizePhoneNumber(String phoneNumber) {
-        if (phoneNumber == null || phoneNumber.trim().isEmpty()) {
-            throw new IllegalArgumentException("Nomor telepon tidak boleh kosong");
-        }
-        
-        // Remove all non-digit characters except +
-        String cleaned = phoneNumber.replaceAll("[^+\\d]", "");
-        
-        // Remove leading + if exists
-        if (cleaned.startsWith("+")) {
-            cleaned = cleaned.substring(1);
-        }
-        
-        // Handle different Indonesian phone number formats
-        if (cleaned.startsWith("08")) {
-            // 08xxxxxxxxx -> 628xxxxxxxxx
-            cleaned = "62" + cleaned.substring(1);
-        } else if (cleaned.startsWith("8") && cleaned.length() >= 9) {
-            // 8xxxxxxxxx -> 628xxxxxxxxx (missing leading 0)
-            cleaned = "62" + cleaned;
-        } else if (cleaned.startsWith("62")) {
-            // Already in international format, keep as is
-            // 62xxxxxxxxxx -> 62xxxxxxxxxx
-        } else {
-            throw new IllegalArgumentException("Format nomor telepon tidak valid. Gunakan format: 08xxxxxxxxx atau 62xxxxxxxxx");
-        }
-        
-        // Validate length (Indonesian mobile numbers should be 12-13 digits with country code)
-        if (cleaned.length() < 11 || cleaned.length() > 14) {
-            throw new IllegalArgumentException("Panjang nomor telepon tidak valid. Nomor telepon Indonesia harus 10-13 digit (tanpa kode negara)");
-        }
-        
-        // Validate Indonesian mobile prefixes
-        if (!cleaned.matches("^62(8[1-9]|9[0-9])\\d{7,10}$")) {
-            throw new IllegalArgumentException("Nomor telepon bukan nomor mobile Indonesia yang valid");
-        }
-        
-        log.debug("Phone number normalized from {} to {}", phoneNumber, cleaned);
-        return cleaned;
-    }
-
     @Transactional
     public Map<String, String> register(UserRegisterDTO request) {
-        if (userRepository.findByEmail(request.getEmail()).isPresent()) {
-            throw new IllegalArgumentException("Email " + request.getEmail() + " sudah terdaftar");
-        }
+        String phoneNumber = userService.normalizePhoneNumber(request.getPhoneNumber());
+        // 409 generik: tidak menyebut apakah email atau nomor yang sudah dipakai
+        userService.ensureEmailAndPhoneAvailable(request.getEmail(), phoneNumber, null);
 
-        // Normalize phone number before creating user
-        String normalizedPhoneNumber;
-        try {
-            normalizedPhoneNumber = normalizePhoneNumber(request.getPhoneNumber());
-        } catch (IllegalArgumentException e) {
-            log.error("Phone number normalization failed during registration: {}", e.getMessage());
-            throw new IllegalArgumentException("Format nomor telepon tidak valid: " + e.getMessage());
-        }
-        
-        // Check if phone number already exists
-        if (userRepository.existsByPhoneNumber(normalizedPhoneNumber)) {
-            throw new IllegalArgumentException("Nomor telepon " + request.getPhoneNumber() + " sudah terdaftar");
-        }
-
-        UserEntity user = new UserEntity();
-        user.setEmail(request.getEmail());
-        user.setName(request.getName());
-        user.setPassword(passwordEncoder.encode(request.getPassword()));
-        user.addRole(UserRole.USER);
-        user.setRegisteredDate(LocalDateTime.now());
-        user.setProfilePicture("");
-        user.setPhoneNumber(normalizedPhoneNumber); // Use normalized phone number
-        user.setVerified(false);
-        
-        // Tidak langsung save ke database, tapi kirim OTP dulu
-        return userService.sendRegistrationOTP(user);
+        // Akun belum disimpan; dibuat setelah OTP diverifikasi
+        return userService.startRegistration(
+                request.getName(), request.getEmail(), passwordEncoder.encode(request.getPassword()), phoneNumber);
     }
     
-    public Map<String, String> verifyRegistration(String email, Integer verificationCode) {
+    public Map<String, String> verifyRegistration(String email, String verificationCode) {
         return userService.verifyRegistrationOTP(email, verificationCode);
     }
     
-    public Map<String, String> resendRegistrationOTP(String email) {
-        return userService.resendRegistrationOTP(email);
+    public Map<String, String> resendRegistrationOTP(String email, String registrationToken) {
+        return userService.resendRegistrationOTP(email, registrationToken);
     }
     
-    public Map<String, String> updatePhoneRegistration(String email, String phoneNumber) {
-        return userService.updatePhoneRegistration(email, phoneNumber);
+    public Map<String, String> updatePhoneRegistration(String email, String registrationToken, String newPhoneNumber) {
+        return userService.updatePhoneRegistration(email, registrationToken, newPhoneNumber);
     }
     
-    public Map<String, String> updateEmailRegistration(String oldEmail, String newEmail, String phoneNumber) {
-        return userService.updateEmailRegistration(oldEmail, newEmail, phoneNumber);
+    public Map<String, String> updateEmailRegistration(String oldEmail, String newEmail, String registrationToken) {
+        return userService.updateEmailRegistration(oldEmail, newEmail, registrationToken);
     }
     
-    public Map<String, String> getRegistrationInfo(String email) {
-        return userService.getRegistrationInfo(email);
+    public Map<String, String> getRegistrationInfo(String email, String registrationToken) {
+        return userService.getRegistrationInfo(email, registrationToken);
     }
 
     @Transactional

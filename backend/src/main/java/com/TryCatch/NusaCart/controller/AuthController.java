@@ -8,8 +8,10 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.TryCatch.NusaCart.dto.AuthResponseDTO;
 import com.TryCatch.NusaCart.dto.ForgetPasswordDTO;
+import com.TryCatch.NusaCart.dto.ResetPasswordDTO;
 import com.TryCatch.NusaCart.dto.UserLoginDTO;
 import com.TryCatch.NusaCart.dto.UserRegisterDTO;
+import com.TryCatch.NusaCart.dto.VerifyResetOtpDTO;
 import com.TryCatch.NusaCart.service.AuthService;
 import com.TryCatch.NusaCart.service.UserService;
 
@@ -85,20 +87,13 @@ public class AuthController {
         consumes = MediaType.APPLICATION_JSON_VALUE,
         produces = MediaType.APPLICATION_JSON_VALUE
     )
-    public ResponseEntity<Map<String, String>> verifyRegistration(@RequestBody Map<String, Object> request) {
+    public ResponseEntity<Map<String, String>> verifyRegistration(@RequestBody Map<String, String> request) {
         log.info("Registration verification attempt for email: {}", request.get("email"));
-        
-        String email = (String) request.get("email");
-        Integer verificationCode = (Integer) request.get("verificationCode");
-        
-        if (email == null || verificationCode == null) {
-            throw new RuntimeException("Email and verification code are required");
-        }
-        
-        Map<String, String> response = authService.verifyRegistration(email, verificationCode);
-        return new ResponseEntity<>(response, HttpStatus.OK);
+        return ResponseEntity.ok(authService.verifyRegistration(
+                required(request, "email"), required(request, "verificationCode")));
     }
     
+    // Endpoint registrasi di bawah ini butuh registrationToken; token kosong/salah ditolak 403 oleh service.
     @PostMapping(
         path = "/resend-registration-otp",
         consumes = MediaType.APPLICATION_JSON_VALUE,
@@ -106,14 +101,8 @@ public class AuthController {
     )
     public ResponseEntity<Map<String, String>> resendRegistrationOTP(@RequestBody Map<String, String> request) {
         log.info("Resend registration OTP for email: {}", request.get("email"));
-        
-        String email = request.get("email");
-        if (email == null) {
-            throw new RuntimeException("Email is required");
-        }
-        
-        Map<String, String> response = authService.resendRegistrationOTP(email);
-        return new ResponseEntity<>(response, HttpStatus.OK);
+        return ResponseEntity.ok(authService.resendRegistrationOTP(
+                required(request, "email"), request.get("registrationToken")));
     }
     
     @PostMapping(
@@ -123,16 +112,8 @@ public class AuthController {
     )
     public ResponseEntity<Map<String, String>> updatePhoneRegistration(@RequestBody Map<String, String> request) {
         log.info("Update phone number for registration email: {}", request.get("email"));
-        
-        String email = request.get("email");
-        String phoneNumber = request.get("phoneNumber");
-        
-        if (email == null || phoneNumber == null) {
-            throw new RuntimeException("Email and phone number are required");
-        }
-        
-        Map<String, String> response = authService.updatePhoneRegistration(email, phoneNumber);
-        return new ResponseEntity<>(response, HttpStatus.OK);
+        return ResponseEntity.ok(authService.updatePhoneRegistration(
+                required(request, "email"), request.get("registrationToken"), required(request, "newPhoneNumber")));
     }
     
     @PostMapping(
@@ -142,17 +123,8 @@ public class AuthController {
     )
     public ResponseEntity<Map<String, String>> updateEmailRegistration(@RequestBody Map<String, String> request) {
         log.info("Update email for registration from: {} to: {}", request.get("oldEmail"), request.get("newEmail"));
-        
-        String oldEmail = request.get("oldEmail");
-        String newEmail = request.get("newEmail");
-        String phoneNumber = request.get("phoneNumber");
-        
-        if (oldEmail == null || newEmail == null || phoneNumber == null) {
-            throw new RuntimeException("Old email, new email, and phone number are required");
-        }
-        
-        Map<String, String> response = authService.updateEmailRegistration(oldEmail, newEmail, phoneNumber);
-        return new ResponseEntity<>(response, HttpStatus.OK);
+        return ResponseEntity.ok(authService.updateEmailRegistration(
+                required(request, "oldEmail"), required(request, "newEmail"), request.get("registrationToken")));
     }
     
     @PostMapping(
@@ -162,14 +134,16 @@ public class AuthController {
     )
     public ResponseEntity<Map<String, String>> getRegistrationInfo(@RequestBody Map<String, String> request) {
         log.info("Get registration info for email: {}", request.get("email"));
-        
-        String email = request.get("email");
-        if (email == null) {
-            throw new RuntimeException("Email is required");
+        return ResponseEntity.ok(authService.getRegistrationInfo(
+                required(request, "email"), request.get("registrationToken")));
+    }
+
+    private static String required(Map<String, String> request, String field) {
+        String value = request.get(field);
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(field + " wajib diisi");
         }
-        
-        Map<String, String> response = authService.getRegistrationInfo(email);
-        return new ResponseEntity<>(response, HttpStatus.OK);
+        return value;
     }
     
     @PostMapping(
@@ -280,38 +254,22 @@ public class AuthController {
         return null;
     }
 
+    // Lupa password 3 langkah: kirim OTP -> tukar OTP dengan resetToken -> setel password baru.
     @PostMapping("/forget_password")
     public ResponseEntity<Map<String, String>> forgetPassword(@Valid @RequestBody ForgetPasswordDTO request) {
         log.info("Step 1: Initiating forget password process");
-        try {
-            Map<String, String> response = userService.forgetPassword(request);
-            return new ResponseEntity<>(response, HttpStatus.OK);
-        } catch (Exception e) {
-            log.error("Failed to initiate forget password: {}", e.getMessage());
-            return new ResponseEntity<>(
-                Map.of("status", "error", "message", e.getMessage()), 
-                HttpStatus.BAD_REQUEST
-            );
-        }
+        return ResponseEntity.ok(userService.forgetPassword(request));
     }
 
-    @PostMapping("/confirm_forget_password")
-    public ResponseEntity<Map<String, String>> confirmForgetPassword(@RequestBody Map<String, Integer> request) {
-        log.info("Step 2: Confirming forget password with verification code");
-        try {
-            Integer verificationCode = request.get("verificationCode");
-            if (verificationCode == null) {
-                throw new RuntimeException("Verification code is required");
-            }
-            
-            Map<String, String> response = userService.confirmForgetPassword(verificationCode);
-            return new ResponseEntity<>(response, HttpStatus.OK);
-        } catch (Exception e) {
-            log.error("Failed to confirm forget password: {}", e.getMessage());
-            return new ResponseEntity<>(
-                Map.of("status", "error", "message", e.getMessage()), 
-                HttpStatus.BAD_REQUEST
-            );
-        }
+    @PostMapping("/verify_reset_otp")
+    public ResponseEntity<Map<String, String>> verifyResetOtp(@Valid @RequestBody VerifyResetOtpDTO request) {
+        log.info("Step 2: Verifying password reset code");
+        return ResponseEntity.ok(userService.verifyResetOtp(request));
+    }
+
+    @PostMapping("/reset_password")
+    public ResponseEntity<Map<String, String>> resetPassword(@Valid @RequestBody ResetPasswordDTO request) {
+        log.info("Step 3: Resetting password with reset token");
+        return ResponseEntity.ok(userService.resetPassword(request));
     }
 }
