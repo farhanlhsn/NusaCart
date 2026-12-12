@@ -3,6 +3,7 @@ package com.TryCatch.NusaCart.security;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -62,6 +63,7 @@ class SecurityMatrixTest {
             "GET,/api/seller/orders,USER,403",
             "POST,/api/seller/register,SELLER,403",
             "GET,/api/orders,ANON,401",
+            "POST,/api/auth/logout,ANON,200",
     })
     void authorizationMatrix(String method, String path, String role, int expected) throws Exception {
         MockHttpServletRequestBuilder req = request(HttpMethod.valueOf(method), path)
@@ -82,6 +84,19 @@ class SecurityMatrixTest {
     void anonymousGetIsPublic(String path) throws Exception {
         int status = mockMvc.perform(get(path)).andReturn().getResponse().getStatus();
         assertThat(status).isNotIn(401, 403);
+    }
+
+    @ParameterizedTest(name = "anonymous HEAD {0} is public")
+    @CsvSource({"/api/products", "/api/products/1", "/api/toko", "/api/categories", "/api/discounts"})
+    void anonymousHeadIsPublic(String path) throws Exception {
+        int status = mockMvc.perform(head(path)).andReturn().getResponse().getStatus();
+        assertThat(status).isNotIn(401, 403);
+    }
+
+    @Test
+    void sellerOnlyGetStaysProtectedForHead() throws Exception {
+        mockMvc.perform(head("/api/products/my")).andExpect(status().isUnauthorized());
+        mockMvc.perform(head("/api/products/my").with(user("u").roles("USER"))).andExpect(status().isForbidden());
     }
 
     @Test
@@ -124,5 +139,10 @@ class SecurityMatrixTest {
         int adminStatus = mockMvc.perform(get("/api/admin/anything").with(user("a").roles("ADMIN")))
                 .andReturn().getResponse().getStatus();
         assertThat(adminStatus).isNotIn(401, 403);
+
+        mockMvc.perform(request(HttpMethod.POST, "/api/products").with(user("a").roles("ADMIN"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
     }
 }

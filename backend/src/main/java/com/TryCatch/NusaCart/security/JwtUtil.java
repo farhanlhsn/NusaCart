@@ -1,210 +1,128 @@
 package com.TryCatch.NusaCart.security;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Date;
+import java.util.HexFormat;
+import java.util.UUID;
+
 import javax.crypto.SecretKey;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import com.TryCatch.NusaCart.config.JwtConfig;
-import com.TryCatch.NusaCart.entity.RefreshTokenEntity;
 import com.TryCatch.NusaCart.entity.UserEntity;
-import com.TryCatch.NusaCart.repository.RefreshTokenRepository;
 
-import io.jsonwebtoken.ExpiredJwtException;
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.MalformedJwtException;
 import io.jsonwebtoken.SignatureAlgorithm;
-import jakarta.servlet.http.HttpServletRequest;
-import lombok.extern.slf4j.Slf4j;
 
-import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
-
-import java.time.LocalDateTime;
-import java.time.ZoneId;
-import java.util.Date;
-import java.util.Optional;
-
-import org.springframework.util.StringUtils;
-
+/**
+ * Membuat dan memeriksa JWT sesi. Access token dan refresh token ditandatangani dengan kunci yang sama,
+ * jadi jenisnya (claim {@code tokenType}) selalu diperiksa. Keduanya membawa claim {@code tv}
+ * (tokenVersion user saat token terbit); pemanggil menolak token yang versinya sudah lama.
+ */
 @Component
-@Slf4j
 public class JwtUtil {
+
+    public static final String USER_ID_CLAIM = "userId";
+    public static final String TOKEN_TYPE_CLAIM = "tokenType";
+    public static final String TOKEN_VERSION_CLAIM = "tv";
+    private static final String ACCESS = "access";
+    private static final String REFRESH = "refresh";
+
     private final SecretKey key;
-    private final long expirationTime;
-    
-    @Autowired
-    private RefreshTokenRepository refreshTokenRepository;
-    
-    @Autowired
-    public JwtUtil(JwtConfig jwtConfig, 
-    SecretKey secretKey, 
-    RefreshTokenRepository refreshTokenRepository) 
-    {
+    private final Duration accessTokenTtl;
+    private final Duration refreshTokenTtl;
+
+    public JwtUtil(SecretKey secretKey, JwtConfig jwtConfig) {
         this.key = secretKey;
-        this.expirationTime = jwtConfig.getJwtExpiration();
-        this.refreshTokenRepository = refreshTokenRepository;
+        this.accessTokenTtl = jwtConfig.getAccessTokenTtl();
+        this.refreshTokenTtl = jwtConfig.getRefreshTokenTtl();
     }
 
-    public String generateToken(UserEntity user) {
-        String email = user.getEmail();
-        Integer userId = user.getUserId();
-        Date currDate = new Date();
-        Date expDate = new Date(System.currentTimeMillis() + expirationTime);
-
-        String token = Jwts.builder()
-                        .setSubject(email)
-                        .claim("userId", userId)
-                        .setIssuedAt(currDate)
-                        .setExpiration(expDate)
-                        .signWith(key, SignatureAlgorithm.HS512)
-                        .compact();
-
-        return token;
+    public String generateAccessToken(UserEntity user) {
+        return build(user, ACCESS, accessTokenTtl, null);
     }
 
-    private static final int REFRESH_TOKEN_EXPIRY_DAYS = 7;
+    /** Refresh token membawa jti acak agar dua token yang terbit pada detik yang sama tetap berbeda. */
     public String generateRefreshToken(UserEntity user) {
-        // Waktu sekarang dan expired
-        Date issuedAt = new Date();
-        Date expiryDate = new Date(System.currentTimeMillis() + REFRESH_TOKEN_EXPIRY_DAYS * 24 * 60 * 60 * 1000L);
+        return build(user, REFRESH, refreshTokenTtl, UUID.randomUUID().toString());
+    }
 
-        // Generate JWT refresh token
-        String token = Jwts.builder()
-                .setSubject(user.getEmail())
-                .claim("userId", user.getUserId())
-                .setIssuedAt(issuedAt)
-                .setExpiration(expiryDate)
-                .claim("tokenType", "refresh")  // Menandai token sebagai refresh token
+    /**
+     * Memeriksa tanda tangan, masa berlaku, dan jenis token. Melempar {@link JwtException} (atau
+     * {@link IllegalArgumentException} untuk token kosong) jika token kedaluwarsa, rusak, atau refresh token.
+     */
+    public Claims parseAccessToken(String token) {
+        return parse(token, ACCESS);
+    }
+
+    /** Seperti {@link #parseAccessToken}, tetapi hanya menerima refresh token. */
+    public Claims parseRefreshToken(String token) {
+        return parse(token, REFRESH);
+    }
+
+    /** Melempar {@link JwtException} jika claim tidak ada atau tipenya salah. */
+    public static int userIdOf(Claims claims) {
+        return requiredInt(claims, USER_ID_CLAIM);
+    }
+
+    /** Melempar {@link JwtException} jika claim tidak ada atau tipenya salah. */
+    public static int tokenVersionOf(Claims claims) {
+        return requiredInt(claims, TOKEN_VERSION_CLAIM);
+    }
+
+    public Duration getAccessTokenTtl() {
+        return accessTokenTtl;
+    }
+
+    public Duration getRefreshTokenTtl() {
+        return refreshTokenTtl;
+    }
+
+    /** Hash SHA-256 (hex) dari token; hanya hash refresh token yang disimpan di DB. */
+    public static String hash(String token) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 tidak tersedia", e);
+        }
+    }
+
+    private String build(UserEntity user, String type, Duration ttl, String id) {
+        Instant now = Instant.now();
+        return Jwts.builder()
+                .setSubject(String.valueOf(user.getUserId()))
+                .setId(id)
+                .claim(USER_ID_CLAIM, user.getUserId())
+                .claim(TOKEN_TYPE_CLAIM, type)
+                .claim(TOKEN_VERSION_CLAIM, user.tokenVersionOrZero())
+                .setIssuedAt(Date.from(now))
+                .setExpiration(Date.from(now.plus(ttl)))
                 .signWith(key, SignatureAlgorithm.HS512)
                 .compact();
-
-        // Konversi Date ke LocalDateTime
-        LocalDateTime expiredAt = LocalDateTime.ofInstant(
-                expiryDate.toInstant(), ZoneId.systemDefault());
-        
-        LocalDateTime createdAt = LocalDateTime.ofInstant(
-                issuedAt.toInstant(), ZoneId.systemDefault());
-
-        // Simpan refresh token ke database
-        RefreshTokenEntity refreshTokenEntity = new RefreshTokenEntity();
-        refreshTokenEntity.setToken(token);
-        refreshTokenEntity.setUser(user);
-        refreshTokenEntity.setCreatedAt(createdAt);
-        refreshTokenEntity.setExpiredAt(expiredAt);
-
-        refreshTokenRepository.save(refreshTokenEntity);
-
-        log.info("Refresh token (JWT) generated for user: {}", user.getEmail());
-
-        return token;
     }
 
-
-    public boolean validateToken(String token) {
-        try {
-            Jwts.parserBuilder().setSigningKey(key).build().parseClaimsJws(token);
-            return true;
-        } catch (ExpiredJwtException e) {
-            throw new AuthenticationCredentialsNotFoundException("JWT expired", e.fillInStackTrace());
-        } catch (MalformedJwtException e) {
-            throw new AuthenticationCredentialsNotFoundException("Invalid JWT", e.fillInStackTrace());
-        } catch (Exception e) {
-            throw new AuthenticationCredentialsNotFoundException("JWT error", e.fillInStackTrace());
-        }
-    }
-
-    public String getTokenFromRequest(HttpServletRequest request) {
-        String bearerToken = request.getHeader("Authorization");
-
-        if (StringUtils.hasText(bearerToken) && (bearerToken.startsWith("Bearer "))) {
-            return bearerToken.substring(7, bearerToken.length());
-        }
-
-        return null;
-    }
-
-    public String getEmailFromToken(String token) {
+    private Claims parse(String token, String type) {
         return Jwts.parserBuilder()
                 .setSigningKey(key)
+                .require(TOKEN_TYPE_CLAIM, type)
                 .build()
                 .parseClaimsJws(token)
-                .getBody()
-                .getSubject();
+                .getBody();
     }
 
-    public Integer getUserIdFromToken(String token) {
-        return Jwts.parserBuilder()
-                .setSigningKey(key)
-                .build()
-                .parseClaimsJws(token)
-                .getBody()
-                .get("userId", Integer.class);
-    }
-
-    public LocalDateTime getExpireDate(String token) {
-        Date expiration = Jwts.parserBuilder()
-                .setSigningKey(key)
-                .build()
-                .parseClaimsJws(token)
-                .getBody()
-                .getExpiration();
-        return LocalDateTime.ofInstant(expiration.toInstant(), ZoneId.systemDefault());
-    }
-    
-    public long getExpirationTime() {
-        return expirationTime;
-    }
-    
-    public boolean validateRefreshToken(String refreshToken) {
-        try {
-            // Validasi token format dan signature
-            Jwts.parserBuilder().setSigningKey(key).build().parseClaimsJws(refreshToken);
-            
-            // Periksa apakah token ada di database
-            Optional<RefreshTokenEntity> tokenEntity = refreshTokenRepository.findByToken(refreshToken);
-            if (!tokenEntity.isPresent()) {
-                log.warn("Refresh token tidak ditemukan di database");
-                return false;
-            }
-            
-            // Periksa apakah token sudah expired
-            RefreshTokenEntity storedToken = tokenEntity.get();
-            if (storedToken.getExpiredAt().isBefore(LocalDateTime.now())) {
-                log.warn("Refresh token sudah kadaluarsa");
-                refreshTokenRepository.delete(storedToken);
-                return false;
-            }
-            
-            return true;
-        } catch (ExpiredJwtException e) {
-            log.warn("Refresh token expired: {}", e.getMessage());
-            return false;
-        } catch (Exception e) {
-            log.error("Error validasi refresh token: {}", e.getMessage());
-            return false;
+    private static int requiredInt(Claims claims, String name) {
+        Integer value = claims.get(name, Integer.class);
+        if (value == null) {
+            throw new JwtException("Claim " + name + " tidak ada");
         }
-    }
-    
-    public String generateNewAccessTokenFromRefreshToken(String refreshToken) {
-        if (!validateRefreshToken(refreshToken)) {
-            throw new RuntimeException("Invalid refresh token");
-        }
-        
-        try {
-            // Cari user
-            Optional<UserEntity> userOpt = refreshTokenRepository.findByToken(refreshToken)
-                .map(RefreshTokenEntity::getUser);
-            
-            if (!userOpt.isPresent()) {
-                throw new RuntimeException("User tidak ditemukan");
-            }
-            
-            // Generate token baru
-            return generateToken(userOpt.get());
-            
-        } catch (Exception e) {
-            log.error("Error saat generate access token baru: {}", e.getMessage());
-            throw new RuntimeException("Tidak dapat generate access token baru", e);
-        }
+        return value;
     }
 }

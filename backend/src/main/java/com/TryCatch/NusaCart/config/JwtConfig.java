@@ -7,6 +7,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -16,8 +17,11 @@ public class JwtConfig {
 
     private static final int MIN_SECRET_BYTES = 64;
 
-    @Value("${jwt.expiration:36000000}")
-    private long jwtExpiration;
+    @Value("${jwt.access-token-ttl:15m}")
+    private Duration accessTokenTtl;
+
+    @Value("${jwt.refresh-token-ttl:7d}")
+    private Duration refreshTokenTtl;
 
     private final String secret;
 
@@ -42,11 +46,13 @@ public class JwtConfig {
         return new SecretKeySpec(keyBytes, SignatureAlgorithm.HS512.getJcaName());
     }
 
-    public long getJwtExpiration() {
-        return jwtExpiration;
+    /** Masa berlaku access token (dan cookie access_token). */
+    public Duration getAccessTokenTtl() {
+        return accessTokenTtl;
     }
 
-    public void setJwtExpiration(long jwtExpiration) {
-        this.jwtExpiration = jwtExpiration;
+    /** Masa berlaku refresh token (dan cookie refresh_token). */
+    public Duration getRefreshTokenTtl() {
+        return refreshTokenTtl;
     }
 }

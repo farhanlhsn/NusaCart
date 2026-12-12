@@ -37,14 +37,20 @@ public interface OtpRepository extends JpaRepository<OtpEntity, Long> {
     @Query("update OtpEntity o set o.failures = o.failures + 1 where o.id = :id")
     void incrementFailures(@Param("id") Long id);
 
-    /** Menandai sudah dipakai; 0 berarti sudah dipakai sebelumnya. */
+    /**
+     * Menandai sudah dipakai; 0 berarti sudah dipakai sebelumnya. Payload (data pribadi) ikut dihapus:
+     * penghitung batas hanya butuh purpose, subject, created_at, dan failures.
+     */
     @Modifying(flushAutomatically = true)
-    @Query("update OtpEntity o set o.consumedAt = :now where o.id = :id and o.consumedAt is null")
+    @Query("update OtpEntity o set o.consumedAt = :now, o.payload = null where o.id = :id and o.consumedAt is null")
     int markConsumed(@Param("id") Long id, @Param("now") LocalDateTime now);
 
-    /** Menonaktifkan semua kode aktif untuk subjek ini; barisnya tetap ada untuk penghitung batas. */
+    /**
+     * Menonaktifkan semua kode aktif untuk subjek ini; barisnya tetap ada untuk penghitung batas, tetapi
+     * payload-nya dihapus.
+     */
     @Modifying(flushAutomatically = true)
-    @Query("update OtpEntity o set o.consumedAt = :now "
+    @Query("update OtpEntity o set o.consumedAt = :now, o.payload = null "
             + "where o.purpose = :purpose and o.subject = :subject and o.consumedAt is null")
     void markAllConsumed(@Param("purpose") OtpPurpose purpose, @Param("subject") String subject,
                          @Param("now") LocalDateTime now);

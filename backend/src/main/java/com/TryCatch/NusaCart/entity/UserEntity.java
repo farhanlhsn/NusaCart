@@ -3,6 +3,7 @@ package com.TryCatch.NusaCart.entity;
 import java.time.LocalDateTime;
 
 import com.TryCatch.NusaCart.enums.UserRole;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -65,6 +66,16 @@ public class UserEntity {
     @Builder.Default
     private boolean isVerified = false;
 
+    /**
+     * Versi sesi. Disematkan sebagai claim {@code tv} di setiap token; token dengan versi lama ditolak.
+     * Dinaikkan saat login, logout, ganti password/email/nomor, reset password, dan saat refresh token
+     * dipakai ulang. Kolom nullable untuk baris lama: null dianggap 0.
+     */
+    @JsonIgnore
+    @Column(name = "token_version")
+    @Builder.Default
+    private Integer tokenVersion = 0;
+
     // --- JPA Callback Method ---
     @PrePersist
     protected void onCreate() {
@@ -79,6 +90,15 @@ public class UserEntity {
 
     public void removeRole(UserRole role) {
         roles.remove(role);
+    }
+
+    public int tokenVersionOrZero() {
+        return tokenVersion == null ? 0 : tokenVersion;
+    }
+
+    /** Membuat semua token yang sudah terbit untuk user ini tidak berlaku lagi. */
+    public void incrementTokenVersion() {
+        tokenVersion = tokenVersionOrZero() + 1;
     }
 
 }

@@ -1,5 +1,6 @@
 package com.TryCatch.NusaCart.controller;
 
+import java.util.Map;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -9,13 +10,16 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.TryCatch.NusaCart.dto.UserBasicDTO;
-import com.TryCatch.NusaCart.dto.UserUpdateDTO;
 import com.TryCatch.NusaCart.dto.ProfileOTPRequestDTO;
 import com.TryCatch.NusaCart.dto.ProfileOTPVerifyDTO;
+import com.TryCatch.NusaCart.dto.UserBasicDTO;
+import com.TryCatch.NusaCart.dto.UserUpdateDTO;
 import com.TryCatch.NusaCart.entity.UserEntity;
+import com.TryCatch.NusaCart.security.AuthCookies;
+import com.TryCatch.NusaCart.service.AuthService;
 import com.TryCatch.NusaCart.service.UserService;
 
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
 
@@ -24,9 +28,13 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 public class UserController {
     private final UserService userService;
+    private final AuthService authService;
+    private final AuthCookies authCookies;
 
-    public UserController(UserService userService) {
+    public UserController(UserService userService, AuthService authService, AuthCookies authCookies) {
         this.userService = userService;
+        this.authService = authService;
+        this.authCookies = authCookies;
     }
 
     @GetMapping("/profile")
@@ -37,41 +45,29 @@ public class UserController {
         return ResponseEntity.ok(userDetail);
     }
 
+    /** Hanya mengubah nama. */
     @PutMapping("/update_profile")
     public ResponseEntity<UserBasicDTO> updateUserProfile(@Valid @RequestBody UserUpdateDTO request) {
-        log.info("Updating user profile");
-        try {
-            UserEntity updatedUser = userService.updateUserProfile(request);
-            UserBasicDTO userDetail = new UserBasicDTO(updatedUser);
-            return ResponseEntity.ok(userDetail);
-        } catch (IllegalArgumentException e) {
-            log.error("Profile update failed: {}", e.getMessage());
-            throw e;
-        }
+        return ResponseEntity.ok(new UserBasicDTO(userService.updateUserProfile(request)));
     }
 
     @PostMapping("/request-profile-otp")
-    public ResponseEntity<String> requestProfileOTP(@Valid @RequestBody ProfileOTPRequestDTO request) {
+    public ResponseEntity<Map<String, String>> requestProfileOTP(@Valid @RequestBody ProfileOTPRequestDTO request) {
         log.info("Requesting profile OTP for change type: {}", request.getChangeType());
-        try {
-            userService.requestProfileOTP(request);
-            return ResponseEntity.ok("OTP sent successfully");
-        } catch (Exception e) {
-            log.error("Failed to send profile OTP: {}", e.getMessage());
-            throw e;
-        }
+        return ResponseEntity.ok(userService.requestProfileOTP(request));
     }
 
+    /**
+     * Menerapkan perubahan setelah kode cocok. Semua sesi lain dicabut; perangkat ini langsung
+     * mendapat cookie sesi baru sehingga tidak ikut ter-logout.
+     */
     @PostMapping("/verify-profile-otp")
-    public ResponseEntity<UserBasicDTO> verifyProfileOTP(@Valid @RequestBody ProfileOTPVerifyDTO request) {
+    public ResponseEntity<UserBasicDTO> verifyProfileOTP(@Valid @RequestBody ProfileOTPVerifyDTO request,
+                                                         HttpServletResponse response) {
         log.info("Verifying profile OTP for change type: {}", request.getChangeType());
-        try {
-            UserEntity updatedUser = userService.verifyProfileOTP(request);
-            UserBasicDTO userDetail = new UserBasicDTO(updatedUser);
-            return ResponseEntity.ok(userDetail);
-        } catch (Exception e) {
-            log.error("Profile OTP verification failed: {}", e.getMessage());
-            throw e;
-        }
+        UserEntity updatedUser = userService.verifyProfileOTP(request);
+        AuthService.SessionTokens session = authService.startSession(updatedUser);
+        authCookies.write(response, session.accessToken(), session.refreshToken());
+        return ResponseEntity.ok(new UserBasicDTO(updatedUser));
     }
 }

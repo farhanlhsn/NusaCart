@@ -17,6 +17,7 @@ public class ResetPasswordDTO {
 
     // Aturan sama dengan password pada UserRegisterDTO.
     @NotBlank(message = "Password tidak boleh kosong")
-    @Size(min = 8, message = "Password minimal 8 karakter")
+    // Maksimal 72: BCrypt mengabaikan byte setelahnya.
+    @Size(min = 8, max = 72, message = "Password minimal 8 dan maksimal 72 karakter")
     private String newPassword;
 }

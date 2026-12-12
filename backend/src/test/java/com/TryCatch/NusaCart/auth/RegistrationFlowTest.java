@@ -214,6 +214,24 @@ class RegistrationFlowTest {
     }
 
     @Test
+    void updateEmailToSameAddressKeepsTheNewCode() throws Exception {
+        String email = uniqueEmail("sama");
+        String phone = uniqueLocalPhone();
+        String token = registerAndGetToken(email, phone);
+        expireResendCooldown(email);
+        String sameEmailOtherCase = email.toUpperCase();
+
+        postJson("/api/auth/update-email-registration",
+                json("oldEmail", email, "newEmail", sameEmailOtherCase, "registrationToken", token))
+                .andExpect(status().isOk());
+        String code = lastCodeSentTo(whatsAppClient, toE164(phone));
+
+        postJson("/api/auth/verify-registration", json("email", sameEmailOtherCase, "verificationCode", code))
+                .andExpect(status().isOk());
+        assertThat(userRepository.findByEmail(sameEmailOtherCase)).isPresent();
+    }
+
+    @Test
     void getRegistrationInfoMasksPhone() throws Exception {
         String email = uniqueEmail("daftar");
         String phone = uniqueLocalPhone();

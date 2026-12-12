@@ -1,16 +1,17 @@
 package com.TryCatch.NusaCart.service;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
-import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import com.TryCatch.NusaCart.dto.AuthResponseDTO;
 import com.TryCatch.NusaCart.dto.SellerRegisterDTO;
@@ -22,13 +23,16 @@ import com.TryCatch.NusaCart.entity.RefreshTokenEntity;
 import com.TryCatch.NusaCart.entity.TokoEntity;
 import com.TryCatch.NusaCart.entity.UserEntity;
 import com.TryCatch.NusaCart.enums.UserRole;
+import com.TryCatch.NusaCart.exception.NotFoundException;
 import com.TryCatch.NusaCart.repository.RefreshTokenRepository;
 import com.TryCatch.NusaCart.repository.TokoRepository;
 import com.TryCatch.NusaCart.repository.UserRepository;
 import com.TryCatch.NusaCart.security.JwtUtil;
 
 import com.TryCatch.NusaCart.security.AdminRoleSynchronizer;
-import jakarta.persistence.EntityNotFoundException;
+
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
 import jakarta.transaction.Transactional;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
@@ -107,65 +111,58 @@ public class AuthService {
         }
 
         adminRoleSynchronizer.sync(user);
-
-        // Always delete any existing refresh token for this user (regardless of login status)
-        refreshTokenRepository.deleteByUser(user);
-        refreshTokenRepository.flush(); 
-        log.info("Existing refresh tokens deleted for user: {}", user.getEmail());
-
-        // Update user login status
         user.setLogin(true);
         user.setLastLogin(LocalDateTime.now());
-        UserEntity currentUser = userRepository.save(user);
 
-        // Generate new access token
-        String access_token = jwtUtil.generateToken(currentUser);
-        
-        // Generate new refresh token
-        String refresh_token = jwtUtil.generateRefreshToken(currentUser);
-        
-        // Get token expiration time
-        Date expDate = new Date(System.currentTimeMillis() + jwtUtil.getExpirationTime());
-        LocalDateTime expires_in = LocalDateTime.ofInstant(expDate.toInstant(), ZoneId.systemDefault());
-
-        // Create response with both tokens using the new constructor
-        AuthResponseDTO response = new AuthResponseDTO(access_token, refresh_token, expires_in, new UserBasicDTO(currentUser), "Login berhasil");
-        
-        log.info("User {} berhasil login dengan token baru", user.getEmail());
-        
-        return response;
+        // Satu sesi aktif per akun: sesi lama (access dan refresh token) dicabut di startSession.
+        SessionTokens session = startSession(user);
+        log.info("User {} berhasil login", user.getUserId());
+        return new AuthResponseDTO(session.accessToken(), session.refreshToken(), session.accessExpiresAt(),
+                new UserBasicDTO(user), "Login berhasil");
     }
 
-    @Transactional
-    public Map<String, String> logout() {
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        
-        if (authentication == null || !authentication.isAuthenticated() || authentication.getPrincipal().equals("anonymousUser")) {
-            log.error("Logout gagal: user tidak terautentikasi");
-            throw new AuthenticationCredentialsNotFoundException("User sedang tidak login");
-        }
-        
-        UserEntity user = (UserEntity) authentication.getPrincipal();
-        String email = user.getEmail();
-        log.info("Logout attempt for email: {}", email);
-        
-        UserEntity currentUser = userRepository.findByEmail(email)
-            .orElseThrow(() -> new EntityNotFoundException("User dengan email " + email + " tidak ditemukan"));
-            
-        currentUser.setLogin(false);
-        userRepository.save(currentUser);
-        log.info("User {} logged out successfully", email);
+    /** Token sesi baru; hanya dipakai untuk ditulis ke cookie, tidak pernah dikembalikan di body. */
+    public record SessionTokens(String accessToken, String refreshToken, LocalDateTime accessExpiresAt) {
+    }
 
-        // Delete any existing refresh token for this user
-        refreshTokenRepository.deleteByUser(currentUser);
-        refreshTokenRepository.flush(); // Tambahkan ini untuk memastikan DELETE dieksekusi
-        
-        SecurityContextHolder.clearContext();
-        
-        Map<String, String> responseMap = new HashMap<>();
-        responseMap.put("status", "success");
-        responseMap.put("message", "Logout berhasil");
-        return responseMap;
+    /**
+     * Mencabut semua sesi user lalu menerbitkan access token dan refresh token baru. Yang disimpan
+     * hanya hash refresh token.
+     */
+    @Transactional
+    public SessionTokens startSession(UserEntity user) {
+        UserEntity current = userRepository.findById(user.getUserId())
+                .orElseThrow(() -> new NotFoundException("Akun tidak ditemukan"));
+        userService.revokeSessions(current);
+
+        String accessToken = jwtUtil.generateAccessToken(current);
+        String refreshToken = jwtUtil.generateRefreshToken(current);
+        LocalDateTime now = LocalDateTime.now();
+        refreshTokenRepository.save(RefreshTokenEntity.builder()
+                .tokenHash(JwtUtil.hash(refreshToken))
+                .user(current)
+                .createdAt(now)
+                .expiredAt(now.plus(jwtUtil.getRefreshTokenTtl()))
+                .build());
+        return new SessionTokens(accessToken, refreshToken, now.plus(jwtUtil.getAccessTokenTtl()));
+    }
+
+    /**
+     * Mencabut sesi milik refresh token (jika masih berlaku) atau, jika tidak ada, sesi user yang
+     * access token-nya masih sah. Tidak melempar error untuk token yang kosong atau tidak sah.
+     */
+    @Transactional
+    public void logout(String refreshToken, UserEntity authenticatedUser) {
+        Optional<UserEntity> owner = userWithCurrentSession(refreshToken)
+                .filter(user -> refreshTokenRepository.existsByUserAndTokenHash(user, JwtUtil.hash(refreshToken)));
+        if (owner.isEmpty() && authenticatedUser != null) {
+            owner = userRepository.findById(authenticatedUser.getUserId());
+        }
+        owner.ifPresent(user -> {
+            user.setLogin(false);
+            userService.revokeSessions(user);
+            log.info("User {} logout", user.getUserId());
+        });
     }
 
     // Tanpa @Transactional: OTP dikirim lewat WhatsApp, yang tidak boleh terjadi di dalam transaksi DB.
@@ -248,55 +245,57 @@ public class AuthService {
         return response;
     }
 
+    /**
+     * Merotasi refresh token: token lama diganti token baru dan access token baru diterbitkan. Kosong
+     * jika token tidak sah, kedaluwarsa, atau sesinya sudah dicabut. Refresh token lama yang dipakai
+     * ulang setelah dirotasi dianggap bocor: semua sesi user dicabut.
+     */
     @Transactional
-    public AuthResponseDTO refreshToken(String refreshToken) {
-        log.info("Processing refresh token request");
-        
-        // Validate refresh token
-        if (!jwtUtil.validateRefreshToken(refreshToken)) {
-            throw new IllegalArgumentException("Refresh token tidak valid atau sudah kadaluarsa");
+    public Optional<SessionTokens> refreshSession(String refreshToken) {
+        Optional<UserEntity> owner = userWithCurrentSession(refreshToken);
+        if (owner.isEmpty()) {
+            return Optional.empty();
         }
-        
+        UserEntity user = owner.get();
+        String newRefreshToken = jwtUtil.generateRefreshToken(user);
+        LocalDateTime now = LocalDateTime.now();
+        int rotated = refreshTokenRepository.rotate(user, JwtUtil.hash(refreshToken), JwtUtil.hash(newRefreshToken),
+                now.plus(jwtUtil.getRefreshTokenTtl()));
+        if (rotated == 1) {
+            return Optional.of(new SessionTokens(jwtUtil.generateAccessToken(user), newRefreshToken,
+                    now.plus(jwtUtil.getAccessTokenTtl())));
+        }
+        // Versi sesinya masih berlaku, tetapi bukan token yang tersimpan: token ini sudah pernah dirotasi.
+        if (refreshTokenRepository.existsByUser(user)) {
+            log.warn("Refresh token lama dipakai ulang untuk user {}; semua sesi dicabut", user.getUserId());
+            userService.revokeSessions(user);
+        }
+        return Optional.empty();
+    }
+
+    /** Menghapus refresh token kedaluwarsa agar tabel tidak menyimpan sesi mati. */
+    @Scheduled(initialDelay = 1, fixedDelay = 1, timeUnit = TimeUnit.HOURS)
+    @Transactional
+    public void purgeExpiredRefreshTokens() {
+        int removed = refreshTokenRepository.deleteExpired(LocalDateTime.now());
+        log.debug("{} refresh token kedaluwarsa dihapus", removed);
+    }
+
+    /** User pemilik refresh token yang sah (tanda tangan, masa berlaku, jenis) dan versi sesinya masih berlaku. */
+    private Optional<UserEntity> userWithCurrentSession(String refreshToken) {
+        if (!StringUtils.hasText(refreshToken)) {
+            return Optional.empty();
+        }
+        int userId;
+        int tokenVersion;
         try {
-            // Get user from refresh token
-            Optional<RefreshTokenEntity> tokenEntityOpt = refreshTokenRepository.findByToken(refreshToken);
-            if (!tokenEntityOpt.isPresent()) {
-                throw new IllegalArgumentException("Refresh token tidak valid atau sudah tidak berlaku");
-            }
-            
-            RefreshTokenEntity oldTokenEntity = tokenEntityOpt.get();
-            UserEntity user = oldTokenEntity.getUser();
-            if (user == null) {
-                throw new EntityNotFoundException("User tidak ditemukan untuk refresh token ini");
-            }
-
-            // Invalidate (delete) the old refresh token
-            refreshTokenRepository.delete(oldTokenEntity);
-            refreshTokenRepository.flush(); // Tambahkan ini untuk memastikan DELETE dieksekusi
-            log.info("Old refresh token invalidated and flushed for user: {}", user.getEmail());
-            
-            // Generate new access token
-            String newAccessToken = jwtUtil.generateToken(user);
-
-            // Generate NEW refresh token (ini juga akan menyimpan ke DB)
-            String newRefreshTokenString = jwtUtil.generateRefreshToken(user); 
-            log.info("New refresh token generated for user: {}", user.getEmail());
-            
-            // Calculate expiration for the new access token
-            Date expDate = new Date(System.currentTimeMillis() + jwtUtil.getExpirationTime());
-            LocalDateTime expiresIn = LocalDateTime.ofInstant(expDate.toInstant(), ZoneId.systemDefault());
-            
-            log.info("Access token refreshed for user: {}", user.getEmail());
-            
-            // Return response with new access token and NEW refresh token
-            return new AuthResponseDTO(newAccessToken, newRefreshTokenString, expiresIn, new UserBasicDTO(user), "Token berhasil diperbaharui");
-            
-        } catch (IllegalArgumentException | EntityNotFoundException e) {
-            // Re-throw specific exceptions to be handled by GlobalExceptionHandler
-            throw e;
-        } catch (Exception e) {
-            log.error("Error refreshing token: {}", e.getMessage());
-            throw new RuntimeException("Error saat memperbaharui token: " + e.getMessage());
+            Claims claims = jwtUtil.parseRefreshToken(refreshToken);
+            userId = JwtUtil.userIdOf(claims);
+            tokenVersion = JwtUtil.tokenVersionOf(claims);
+        } catch (JwtException | IllegalArgumentException e) {
+            log.debug("Refresh token ditolak: {}", e.getClass().getSimpleName());
+            return Optional.empty();
         }
+        return userRepository.findById(userId).filter(user -> user.tokenVersionOrZero() == tokenVersion);
     }
 }

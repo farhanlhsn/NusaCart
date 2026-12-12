@@ -7,7 +7,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +15,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.util.StringUtils;
 
 import com.TryCatch.NusaCart.dto.ForgetPasswordDTO;
 import com.TryCatch.NusaCart.dto.ProfileOTPRequestDTO;
@@ -52,7 +52,6 @@ public class UserService {
     private static final String FORGET_PASSWORD_MESSAGE =
             "Jika email terdaftar, kode verifikasi telah dikirim ke WhatsApp yang terhubung dengan akun tersebut.";
     private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
-    private static final Set<String> PROFILE_CHANGE_TYPES = Set.of("phone", "password", "both");
 
     @Autowired
     UserRepository userRepository;
@@ -113,65 +112,25 @@ public class UserService {
         throw new RuntimeException("User not authenticated");
     }
 
+    /** Hanya nama yang bisa diubah langsung; email, nomor HP, dan password wajib lewat OTP. */
     @Transactional
     public UserEntity updateUserProfile(UserUpdateDTO request) {
         UserEntity user = getCurrentUser();
-        log.info("Updating profile for user: {}", user.getEmail());
-
-        // Validasi email jika berubah
-        if (!user.getEmail().equals(request.getEmail())) {
-            Optional<UserEntity> existingUser = userRepository.findByEmail(request.getEmail());
-            if (existingUser.isPresent() && !existingUser.get().getUserId().equals(user.getUserId())) {
-                throw new IllegalArgumentException("Email sudah digunakan oleh pengguna lain");
-            }
-        }
-
-        // Update basic info
-        user.setName(request.getName());
-        user.setEmail(request.getEmail());
-
-        if (request.getPhoneNumber() != null && !request.getPhoneNumber().isEmpty()) {
-            // Normalize phone number
-            String normalizedPhoneNumber;
-            try {
-                normalizedPhoneNumber = normalizePhoneNumber(request.getPhoneNumber());
-            } catch (IllegalArgumentException e) {
-                log.error("Phone number normalization failed during profile update: {}", e.getMessage());
-                throw new IllegalArgumentException("Format nomor telepon tidak valid: " + e.getMessage());
-            }
-
-            // Check if phone number is different from current and already exists
-            if (!normalizedPhoneNumber.equals(user.getPhoneNumber())) {
-                if (userRepository.existsByPhoneNumber(normalizedPhoneNumber)) {
-                    throw new IllegalArgumentException("Nomor telepon sudah digunakan oleh pengguna lain");
-                }
-            }
-
-            user.setPhoneNumber(normalizedPhoneNumber);
-        }
-
-        // Handle password change if provided
-        if (request.getNewPassword() != null && !request.getNewPassword().isEmpty()) {
-            if (request.getCurrentPassword() == null || request.getCurrentPassword().isEmpty()) {
-                throw new IllegalArgumentException("Password saat ini diperlukan untuk mengubah password");
-            }
-
-            if (!passwordEncoder.matches(request.getCurrentPassword(), user.getPassword())) {
-                throw new IllegalArgumentException("Password saat ini tidak valid");
-            }
-
-            if (!request.getNewPassword().equals(request.getConfirmPassword())) {
-                throw new IllegalArgumentException("Password baru dan konfirmasi password tidak cocok");
-            }
-
-            user.setPassword(passwordEncoder.encode(request.getNewPassword()));
-            log.info("Password updated for user: {}", user.getEmail());
-        }
-
+        user.setName(request.getName().trim());
         UserEntity updatedUser = userRepository.save(user);
-        log.info("Profile updated successfully for user: {}", updatedUser.getEmail());
-
+        log.info("Nama profil user {} diperbarui", updatedUser.getUserId());
         return updatedUser;
+    }
+
+    /**
+     * Mencabut semua sesi user: access token yang sudah terbit ditolak karena tokenVersion naik, dan
+     * refresh token dihapus.
+     */
+    @Transactional
+    public void revokeSessions(UserEntity user) {
+        user.incrementTokenVersion();
+        userRepository.save(user);
+        refreshTokenRepository.deleteByUser(user);
     }
 
     /**
@@ -291,10 +250,9 @@ public class UserService {
                 .orElseThrow(() -> new IllegalArgumentException(INVALID_RESET_TOKEN));
 
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));
-        // Cabut sesi yang sedang berjalan, sama seperti logout.
         user.setLogin(false);
-        userRepository.save(user);
-        refreshTokenRepository.deleteByUser(user);
+        // Semua sesi dicabut, termasuk access token yang mungkin sudah dicuri.
+        revokeSessions(user);
 
         log.info("Password direset untuk user {}", user.getUserId());
         return Map.of("message", "Password berhasil diubah. Silakan login dengan password baru.");
@@ -408,7 +366,10 @@ public class UserService {
         sendOtp(OtpPurpose.REGISTRATION, newSubject, payload, pending.phoneNumber());
         transactionTemplate.executeWithoutResult(status -> {
             otpService.updateToken(token, newSubject, payload);
-            otpService.invalidate(OtpPurpose.REGISTRATION, oldSubject);
+            // Subjek sama (hanya beda huruf besar/kecil): kode yang baru dikirim tidak boleh ikut dibatalkan.
+            if (!oldSubject.equals(newSubject)) {
+                otpService.invalidate(OtpPurpose.REGISTRATION, oldSubject);
+            }
         });
         return Map.of(
                 "message", "Email diperbarui. Kode verifikasi telah dikirim ke nomor WhatsApp Anda.",
@@ -479,94 +440,141 @@ public class UserService {
 
     // ---------------------------------------------------------------- OTP perubahan profil
 
-    public void requestProfileOTP(ProfileOTPRequestDTO request) {
-        UserEntity user = getCurrentUser();
-        String changeType = request.getChangeType();
-        if (!PROFILE_CHANGE_TYPES.contains(changeType)) {
-            throw new IllegalArgumentException("Jenis perubahan tidak valid. Gunakan 'phone', 'password', atau 'both'");
-        }
-
-        // Untuk perubahan nomor, kode dikirim ke nomor baru sebagai bukti kepemilikan.
-        String targetPhoneNumber = user.getPhoneNumber();
-        String newPhoneNumber = null;
-        if (changesPhone(changeType)) {
-            if (request.getNewPhoneNumber() == null || request.getNewPhoneNumber().trim().isEmpty()) {
-                throw new IllegalArgumentException("Nomor telepon baru wajib diisi");
-            }
-            newPhoneNumber = normalizePhoneNumber(request.getNewPhoneNumber());
-            if (!newPhoneNumber.equals(user.getPhoneNumber()) && userRepository.existsByPhoneNumber(newPhoneNumber)) {
-                throw new ConflictException("Nomor telepon sudah digunakan oleh pengguna lain");
-            }
-            targetPhoneNumber = newPhoneNumber;
-        }
-
-        sendOtp(OtpPurpose.PROFILE_CHANGE, profileSubject(user, changeType), newPhoneNumber, targetPhoneNumber);
-        log.info("OTP perubahan profil ({}) dikirim untuk user {} ke {}",
-                changeType, user.getUserId(), maskPhone(targetPhoneNumber));
+    /** Data sensitif yang hanya bisa diubah lewat OTP. */
+    private enum ProfileChange {
+        PHONE, EMAIL, PASSWORD
     }
 
+    /**
+     * Memeriksa password saat ini dan data baru, lalu mengirim OTP. Untuk PHONE kode dikirim ke nomor
+     * baru (bukti kepemilikan); untuk EMAIL dan PASSWORD ke nomor yang terdaftar. Nomor atau email baru
+     * disimpan sebagai payload kode, jadi yang diterapkan saat verifikasi adalah nilai yang diminta di sini.
+     */
+    public Map<String, String> requestProfileOTP(ProfileOTPRequestDTO request) {
+        UserEntity user = getCurrentUser();
+        ProfileChange change = profileChange(request.getChangeType());
+        if (!StringUtils.hasText(request.getCurrentPassword())
+                || !passwordEncoder.matches(request.getCurrentPassword(), user.getPassword())) {
+            throw new IllegalArgumentException("Password saat ini tidak valid");
+        }
+
+        String targetPhoneNumber = user.getPhoneNumber();
+        String payload = null;
+        switch (change) {
+            case PHONE -> {
+                if (!StringUtils.hasText(request.getNewPhoneNumber())) {
+                    throw new IllegalArgumentException("Nomor telepon baru wajib diisi");
+                }
+                String phoneNumber = normalizePhoneNumber(request.getNewPhoneNumber());
+                if (phoneNumber.equals(user.getPhoneNumber())) {
+                    throw new IllegalArgumentException("Nomor telepon baru sama dengan nomor saat ini");
+                }
+                ensurePhoneAvailable(phoneNumber, user.getUserId());
+                targetPhoneNumber = phoneNumber;
+                payload = phoneNumber;
+            }
+            case EMAIL -> {
+                String email = request.getNewEmail() == null ? "" : request.getNewEmail().trim();
+                if (!EMAIL_PATTERN.matcher(email).matches()) {
+                    throw new IllegalArgumentException("Format email tidak valid");
+                }
+                if (email.equalsIgnoreCase(user.getEmail())) {
+                    throw new IllegalArgumentException("Email baru sama dengan email saat ini");
+                }
+                ensureEmailAvailable(email, user.getUserId());
+                payload = email;
+            }
+            case PASSWORD -> {
+                // Password baru dikirim saat verifikasi; kode ke nomor yang terdaftar.
+            }
+        }
+
+        sendOtp(OtpPurpose.PROFILE_CHANGE, profileSubject(user, change), payload, targetPhoneNumber);
+        log.info("OTP perubahan profil ({}) dikirim untuk user {} ke {}",
+                change, user.getUserId(), maskPhone(targetPhoneNumber));
+        return Map.of(
+                "message", "Kode verifikasi telah dikirim ke WhatsApp Anda.",
+                "maskedPhone", maskPhone(targetPhoneNumber));
+    }
+
+    /**
+     * Menerapkan perubahan setelah kode cocok, lalu mencabut semua sesi user. Data dari request diperiksa
+     * sebelum kode dipakai, sehingga input yang salah tidak menghabiskan kode.
+     */
     public UserEntity verifyProfileOTP(ProfileOTPVerifyDTO request) {
         UserEntity user = getCurrentUser();
-        String changeType = request.getChangeType();
-        Integer verificationCode = request.getVerificationCode();
-        String code = verificationCode == null ? null : String.format("%06d", verificationCode);
+        ProfileChange change = profileChange(request.getChangeType());
+        String newPasswordHash = change == ProfileChange.PASSWORD ? newPasswordHash(request.getUpdateData()) : null;
 
-        // Payload berisi nomor baru (kosong untuk perubahan password).
-        String newPhoneNumber = otpService.verify(OtpPurpose.PROFILE_CHANGE, profileSubject(user, changeType), code)
+        // Payload: nomor atau email baru dari permintaan kode (kosong untuk PASSWORD).
+        String payload = otpService.verify(OtpPurpose.PROFILE_CHANGE, profileSubject(user, change),
+                        request.getVerificationCode())
                 .orElseThrow(() -> new IllegalArgumentException(INVALID_CODE));
 
         return transactionTemplate.execute(
-                status -> applyProfileChange(user, changeType, newPhoneNumber, request.getUpdateData()));
+                status -> applyProfileChange(user.getUserId(), change, payload, newPasswordHash));
     }
 
-    private UserEntity applyProfileChange(UserEntity user, String changeType, String newPhoneNumber,
-                                          UserUpdateDTO updateData) {
-        // Validate email if changed
-        if (!user.getEmail().equals(updateData.getEmail())) {
-            Optional<UserEntity> existingUser = userRepository.findByEmail(updateData.getEmail());
-            if (existingUser.isPresent() && !existingUser.get().getUserId().equals(user.getUserId())) {
-                throw new IllegalArgumentException("Email sudah digunakan oleh pengguna lain");
+    private String newPasswordHash(ProfileOTPVerifyDTO.UpdateData updateData) {
+        if (updateData == null || !StringUtils.hasText(updateData.getNewPassword())) {
+            throw new IllegalArgumentException("Password baru wajib diisi");
+        }
+        if (!updateData.getNewPassword().equals(updateData.getConfirmPassword())) {
+            throw new IllegalArgumentException("Password baru dan konfirmasi password tidak cocok");
+        }
+        return passwordEncoder.encode(updateData.getNewPassword());
+    }
+
+    private UserEntity applyProfileChange(Integer userId, ProfileChange change, String payload,
+                                          String newPasswordHash) {
+        UserEntity user = userRepository.findByUserId(userId)
+                .orElseThrow(() -> new NotFoundException("Akun tidak ditemukan"));
+        if (change != ProfileChange.PASSWORD && !StringUtils.hasText(payload)) {
+            throw new IllegalArgumentException(INVALID_CODE);
+        }
+        switch (change) {
+            case PHONE -> {
+                // Diperiksa lagi: nomor bisa saja dipakai akun lain sejak kode diminta.
+                ensurePhoneAvailable(payload, userId);
+                user.setPhoneNumber(payload);
+            }
+            case EMAIL -> {
+                ensureEmailAvailable(payload, userId);
+                user.setEmail(payload);
+            }
+            case PASSWORD -> user.setPassword(newPasswordHash);
+        }
+        // Sesi lain (mis. sesi yang dicuri) dicabut; perangkat ini mendapat sesi baru dari controller.
+        revokeSessions(user);
+        log.info("Profil user {} diperbarui lewat OTP ({})", userId, change);
+        return user;
+    }
+
+    private void ensurePhoneAvailable(String phoneNumber, Integer ownUserId) {
+        if (userRepository.findByPhoneNumber(phoneNumber)
+                .filter(other -> !Objects.equals(other.getUserId(), ownUserId)).isPresent()) {
+            throw new ConflictException("Nomor telepon sudah digunakan oleh pengguna lain");
+        }
+    }
+
+    private void ensureEmailAvailable(String email, Integer ownUserId) {
+        if (userRepository.findByEmail(email)
+                .filter(other -> !Objects.equals(other.getUserId(), ownUserId)).isPresent()) {
+            throw new ConflictException("Email sudah digunakan oleh pengguna lain");
+        }
+    }
+
+    private static ProfileChange profileChange(String changeType) {
+        for (ProfileChange change : ProfileChange.values()) {
+            if (change.name().equalsIgnoreCase(changeType == null ? null : changeType.trim())) {
+                return change;
             }
         }
-
-        // Update basic info
-        user.setName(updateData.getName());
-        user.setEmail(updateData.getEmail());
-
-        if (changesPhone(changeType) && !newPhoneNumber.isEmpty()) {
-            user.setPhoneNumber(newPhoneNumber);
-            log.info("Nomor telepon user {} diperbarui ke {}", user.getUserId(), maskPhone(newPhoneNumber));
-        }
-
-        if (changesPassword(changeType) && updateData.getNewPassword() != null && !updateData.getNewPassword().isEmpty()) {
-            if (updateData.getCurrentPassword() == null || updateData.getCurrentPassword().isEmpty()) {
-                throw new IllegalArgumentException("Password saat ini diperlukan untuk mengubah password");
-            }
-            if (!passwordEncoder.matches(updateData.getCurrentPassword(), user.getPassword())) {
-                throw new IllegalArgumentException("Password saat ini tidak valid");
-            }
-            if (!updateData.getNewPassword().equals(updateData.getConfirmPassword())) {
-                throw new IllegalArgumentException("Password baru dan konfirmasi password tidak cocok");
-            }
-            user.setPassword(passwordEncoder.encode(updateData.getNewPassword()));
-            log.info("Password updated for user: {}", user.getEmail());
-        }
-
-        UserEntity updatedUser = userRepository.save(user);
-        log.info("Profile updated successfully for user: {} with change type: {}", updatedUser.getEmail(), changeType);
-        return updatedUser;
+        throw new IllegalArgumentException("Jenis perubahan tidak valid. Gunakan PHONE, EMAIL, atau PASSWORD");
     }
 
-    private static String profileSubject(UserEntity user, String changeType) {
-        return user.getUserId() + ":" + changeType;
-    }
-
-    private static boolean changesPhone(String changeType) {
-        return "phone".equals(changeType) || "both".equals(changeType);
-    }
-
-    private static boolean changesPassword(String changeType) {
-        return "password".equals(changeType) || "both".equals(changeType);
+    private static String profileSubject(UserEntity user, ProfileChange change) {
+        return user.getUserId() + ":" + change.name();
     }
 
     // ---------------------------------------------------------------- Bantuan OTP

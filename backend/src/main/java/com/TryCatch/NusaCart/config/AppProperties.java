@@ -20,6 +20,7 @@ public class AppProperties {
     private Cookie cookie = new Cookie();
     private Upload upload = new Upload();
     private Order order = new Order();
+    private RateLimit rateLimit = new RateLimit();
 
     @Getter
     @Setter
@@ -49,5 +50,12 @@ public class AppProperties {
     @Setter
     public static class Order {
         private int paymentDeadlineHours = 24;
+    }
+
+    @Getter
+    @Setter
+    public static class RateLimit {
+        /** Batas per IP pada endpoint autentikasi (lihat RateLimitFilter). Dimatikan hanya di profil test. */
+        private boolean enabled = true;
     }
 }

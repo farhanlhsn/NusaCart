@@ -26,6 +26,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.TryCatch.NusaCart.entity.OtpEntity;
 import com.TryCatch.NusaCart.enums.OtpPurpose;
 import com.TryCatch.NusaCart.exception.TooManyRequestsException;
 import com.TryCatch.NusaCart.service.notification.WhatsAppClient;
@@ -106,6 +107,28 @@ class OtpServiceTest {
         otpService.issue(OtpPurpose.PASSWORD_RESET, subject, "42", phone);
         assertThat(otpService.verify(OtpPurpose.PASSWORD_RESET, subject, lastCodeSentTo(whatsAppClient, phone)))
                 .contains("42");
+    }
+
+    @Test
+    void consumedRowsKeepNoPayload() {
+        otpService.issue(OtpPurpose.PASSWORD_RESET, subject, "data-pribadi", phone);
+        assertThat(otpService.verify(OtpPurpose.PASSWORD_RESET, subject, lastCodeSentTo(whatsAppClient, phone)))
+                .contains("data-pribadi");
+
+        String resetToken = otpService.issueToken(OtpPurpose.RESET_TOKEN, subject, "token-data");
+        assertThat(otpService.consumeToken(OtpPurpose.RESET_TOKEN, resetToken).map(OtpEntity::getPayload))
+                .contains("token-data");
+
+        // Token yang diganti token baru dan token yang dibatalkan juga tidak menyimpan payload lagi.
+        otpService.issueToken(OtpPurpose.REGISTRATION_TOKEN, subject, "pendaftaran-1");
+        otpService.issueToken(OtpPurpose.REGISTRATION_TOKEN, subject, "pendaftaran-2");
+        otpService.invalidate(OtpPurpose.REGISTRATION_TOKEN, subject);
+
+        assertThat(jdbcTemplate.queryForObject(
+                "select count(*) from otp_codes where subject = ? and payload is not null", Long.class, subject))
+                .isZero();
+        assertThat(jdbcTemplate.queryForObject("select count(*) from otp_codes where subject = ?", Long.class, subject))
+                .as("baris tetap ada untuk penghitung batas").isEqualTo(4);
     }
 
     @Test
