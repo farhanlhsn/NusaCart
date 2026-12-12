@@ -1,6 +1,8 @@
 package com.TryCatch.NusaCart.service;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -15,9 +17,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,7 +39,7 @@ import com.TryCatch.NusaCart.repository.OrderRepository;
 import com.TryCatch.NusaCart.repository.ProductRepository;
 import com.TryCatch.NusaCart.repository.TokoRepository;
 
-import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 /**
  * Analitik penjualan toko milik seller yang login.
@@ -44,13 +48,16 @@ import lombok.RequiredArgsConstructor;
  *       seperti CONFIRMED).</li>
  *   <li>Pendapatan = Σ {@code unitPrice × quantity} item milik toko ini (baris lama: {@code price}), sebelum
  *       diskon; item toko lain pada pesanan lama multi-toko tidak dihitung.</li>
- *   <li>Rentang waktu dalam zona Asia/Jakarta: {@code createdAt} pesanan dibaca sebagai waktu lokal WIB, jadi
- *       server harus berjalan dengan zona Asia/Jakarta.</li>
+ *   <li>Waktu mengikuti WIB (Asia/Jakarta) di zona JVM mana pun. {@code createdAt} disimpan sebagai waktu lokal
+ *       zona JVM ({@code LocalDateTime.now()}), jadi batas rentang (dihitung dalam WIB) dikonversi ke zona JVM
+ *       sebelum query, dan penjualan harian dikelompokkan per jam di DB lalu dipindah ke tanggal WIB. Tepat untuk
+ *       zona JVM yang selisihnya dengan WIB kelipatan jam (UTC, WIB/WITA/WIT, dst.); untuk selisih setengah jam
+ *       (mis. Asia/Kolkata) satu jam bisa jatuh ke tanggal WIB yang salah, dan peringatan dicatat saat start.</li>
  *   <li>Semua agregat dihitung di DB.</li>
  * </ul>
  */
 @Service
-@RequiredArgsConstructor
+@Slf4j
 public class SalesAnalyticsService {
 
     private static final ZoneId ZONE = ZoneId.of("Asia/Jakarta");
@@ -75,6 +82,36 @@ public class SalesAnalyticsService {
     private final ProductRepository productRepository;
     private final TokoRepository tokoRepository;
     private final UserService userService;
+    private final Clock clock;
+    private final ZoneId storageZone;
+
+    @Autowired
+    public SalesAnalyticsService(OrderRepository orderRepository, ProductRepository productRepository,
+            TokoRepository tokoRepository, UserService userService) {
+        this(orderRepository, productRepository, tokoRepository, userService, Clock.system(ZONE),
+                ZoneId.systemDefault());
+    }
+
+    /**
+     * @param clock       sumber "saat ini" untuk {@code period}
+     * @param storageZone zona waktu lokal {@code createdAt} pesanan di DB (zona JVM; tes memakai zona lain)
+     */
+    public SalesAnalyticsService(OrderRepository orderRepository, ProductRepository productRepository,
+            TokoRepository tokoRepository, UserService userService, Clock clock, ZoneId storageZone) {
+        this.orderRepository = orderRepository;
+        this.productRepository = productRepository;
+        this.tokoRepository = tokoRepository;
+        this.userService = userService;
+        this.clock = clock;
+        this.storageZone = storageZone;
+        Instant now = clock.instant();
+        int offsetDifference = storageZone.getRules().getOffset(now).getTotalSeconds()
+                - ZONE.getRules().getOffset(now).getTotalSeconds();
+        if (offsetDifference % 3600 != 0) {
+            log.warn("Zona JVM {} tidak berselisih kelipatan jam dengan Asia/Jakarta: penjualan harian di analitik bisa"
+                    + " masuk ke tanggal WIB yang salah. Jalankan server dengan TZ=Asia/Jakarta.", storageZone);
+        }
+    }
 
     /**
      * @param status filter grafik (harian, bulanan, produk, kategori, pendapatan) ke satu status penjualan;
@@ -138,7 +175,7 @@ public class SalesAnalyticsService {
 
     // ---------------------------------------------------------------- rentang & filter
 
-    /** Rentang setengah terbuka {@code [start, end)} dalam waktu lokal WIB. */
+    /** Rentang setengah terbuka {@code [start, end)} dalam waktu lokal WIB (lihat {@link #stored}). */
     private record DateRange(LocalDateTime start, LocalDateTime end, String label) {
 
         /** Periode tepat sebelum rentang ini dengan panjang yang sama, tanpa tumpang tindih. */
@@ -149,10 +186,11 @@ public class SalesAnalyticsService {
     }
 
     /** Tanggal kustom ({@code yyyy-MM-dd}, keduanya wajib) didahulukan; tanpa keduanya dipakai {@code period}. */
-    private static DateRange resolveRange(String period, String startDate, String endDate) {
+    private DateRange resolveRange(String period, String startDate, String endDate) {
         String normalized = StringUtils.hasText(period) ? period.trim().toLowerCase(Locale.ROOT) : null;
         if (normalized != null && !SUPPORTED_PERIODS.contains(normalized)) {
-            throw new IllegalArgumentException("Periode tidak dikenal. Pilihan: " + String.join(", ", SUPPORTED_PERIODS));
+            throw new IllegalArgumentException(
+                    "Periode tidak dikenal. Pilihan: " + String.join(", ", SUPPORTED_PERIODS));
         }
         boolean hasStart = StringUtils.hasText(startDate);
         boolean hasEnd = StringUtils.hasText(endDate);
@@ -169,7 +207,7 @@ public class SalesAnalyticsService {
         }
 
         String effective = normalized != null ? normalized : DEFAULT_PERIOD;
-        LocalDateTime now = LocalDateTime.now(ZONE);
+        LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZONE);
         return switch (effective) {
             case "today" -> new DateRange(now.toLocalDate().atStartOfDay(), now, "Hari ini");
             case "7_days" -> new DateRange(now.minusDays(7), now, "7 hari terakhir");
@@ -229,8 +267,17 @@ public class SalesAnalyticsService {
         }
     }
 
+    /** Waktu WIB sebagai waktu lokal zona penyimpanan, untuk dibandingkan dengan {@code createdAt} di DB. */
+    private LocalDateTime stored(LocalDateTime wib) {
+        return wib.atZone(ZONE).withZoneSameInstant(storageZone).toLocalDateTime();
+    }
+
+    private LocalDate wibDate(LocalDateTime stored) {
+        return stored.atZone(storageZone).withZoneSameInstant(ZONE).toLocalDate();
+    }
+
     private Totals totals(TokoEntity toko, DateRange range, Collection<String> statuses) {
-        Object[] row = orderRepository.salesTotals(toko, range.start(), range.end(), statuses).get(0);
+        Object[] row = orderRepository.salesTotals(toko, stored(range.start()), stored(range.end()), statuses).get(0);
         return new Totals(asLong(row[0]), asDouble(row[1]), asLong(row[2]), asLong(row[3]));
     }
 
@@ -243,17 +290,22 @@ public class SalesAnalyticsService {
         return (current.revenue() - previous) / previous * 100;
     }
 
+    /**
+     * Agregat per jam dari DB dipindah ke tanggal WIB lalu dijumlahkan per hari. Setiap pesanan hanya ada di satu
+     * jam, jadi jumlah pesanan per hari tetap tepat.
+     */
     private List<SalesAnalyticsDTO.DailySalesDTO> dailySales(TokoEntity toko, DateRange range,
             Collection<String> statuses) {
-        return orderRepository.salesByDay(toko, range.start(), range.end(), statuses).stream()
-                .map(row -> SalesAnalyticsDTO.DailySalesDTO.builder()
-                        .date(LocalDate.of(asInt(row[0]), asInt(row[1]), asInt(row[2])).toString())
-                        .orderCount(asLong(row[3]))
-                        .revenue(asDouble(row[4]))
-                        .productsSold(asLong(row[5]))
-                        .build())
-                .sorted(Comparator.comparing(SalesAnalyticsDTO.DailySalesDTO::getDate))
-                .toList();
+        Map<LocalDate, SalesAnalyticsDTO.DailySalesDTO> days = new TreeMap<>();
+        for (Object[] row : orderRepository.salesByHour(toko, stored(range.start()), stored(range.end()), statuses)) {
+            LocalDate day = wibDate(LocalDateTime.of(asInt(row[0]), asInt(row[1]), asInt(row[2]), asInt(row[3]), 0));
+            SalesAnalyticsDTO.DailySalesDTO total = days.computeIfAbsent(day,
+                    key -> new SalesAnalyticsDTO.DailySalesDTO(key.toString(), 0L, 0.0, 0L));
+            total.setOrderCount(total.getOrderCount() + asLong(row[4]));
+            total.setRevenue(total.getRevenue() + asDouble(row[5]));
+            total.setProductsSold(total.getProductsSold() + asLong(row[6]));
+        }
+        return new ArrayList<>(days.values());
     }
 
     /** Dijumlahkan dari data harian: setiap pesanan hanya ada di satu hari, jadi jumlah pesanannya tetap tepat. */
@@ -271,7 +323,7 @@ public class SalesAnalyticsService {
 
     private List<SalesAnalyticsDTO.ProductSalesDTO> topProducts(TokoEntity toko, DateRange range,
             Collection<String> statuses) {
-        List<Object[]> rows = orderRepository.topProducts(toko, range.start(), range.end(), statuses,
+        List<Object[]> rows = orderRepository.topProducts(toko, stored(range.start()), stored(range.end()), statuses,
                 PageRequest.of(0, TOP_PRODUCTS));
         Map<Integer, ProductEntity> products = productRepository
                 .findAllById(rows.stream().map(row -> (Integer) row[0]).toList()).stream()
@@ -294,7 +346,7 @@ public class SalesAnalyticsService {
 
     private List<SalesAnalyticsDTO.CategorySalesDTO> categorySales(TokoEntity toko, DateRange range,
             Collection<String> statuses) {
-        return orderRepository.salesByCategory(toko, range.start(), range.end(), statuses).stream()
+        return orderRepository.salesByCategory(toko, stored(range.start()), stored(range.end()), statuses).stream()
                 .map(row -> SalesAnalyticsDTO.CategorySalesDTO.builder()
                         .categoryName(row[0] != null ? (String) row[0] : NO_CATEGORY)
                         .orderCount(asLong(row[1]))
@@ -307,7 +359,7 @@ public class SalesAnalyticsService {
     /** Jumlah pesanan per status (dan per status bayar) di rentang ini, dihitung per pesanan. */
     private void countStatuses(TokoEntity toko, DateRange range, Map<OrderStatus, Long> orderStatuses,
             Map<PaymentStatus, Long> paymentStatuses) {
-        for (Object[] row : orderRepository.countByStatus(toko, range.start(), range.end())) {
+        for (Object[] row : orderRepository.countByStatus(toko, stored(range.start()), stored(range.end()))) {
             long count = asLong(row[2]);
             orderStatuses.merge((OrderStatus) row[0], count, Long::sum);
             paymentStatuses.merge((PaymentStatus) row[1], count, Long::sum);

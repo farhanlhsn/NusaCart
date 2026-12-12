@@ -124,11 +124,14 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
     List<Object[]> salesTotals(@Param("toko") TokoEntity toko, @Param("start") LocalDateTime start,
             @Param("end") LocalDateTime end, @Param("storedStatuses") Collection<String> storedStatuses);
 
-    /** Per hari: {@code [tahun, bulan, tanggal, jumlah pesanan, pendapatan, unit terjual]}. */
-    @Query("SELECT YEAR(o.createdAt), MONTH(o.createdAt), DAY(o.createdAt), COUNT(DISTINCT o.id),"
+    /**
+     * Per jam {@code createdAt} (waktu lokal zona JVM): {@code [tahun, bulan, tanggal, jam, jumlah pesanan,
+     * pendapatan, unit terjual]}. Per jam, bukan per hari, agar service bisa memindahkannya ke tanggal WIB.
+     */
+    @Query("SELECT YEAR(o.createdAt), MONTH(o.createdAt), DAY(o.createdAt), HOUR(o.createdAt), COUNT(DISTINCT o.id),"
             + " SUM(" + LINE_REVENUE + "), SUM(i.quantity)" + STORE_SALES_ITEMS
-            + " GROUP BY YEAR(o.createdAt), MONTH(o.createdAt), DAY(o.createdAt)")
-    List<Object[]> salesByDay(@Param("toko") TokoEntity toko, @Param("start") LocalDateTime start,
+            + " GROUP BY YEAR(o.createdAt), MONTH(o.createdAt), DAY(o.createdAt), HOUR(o.createdAt)")
+    List<Object[]> salesByHour(@Param("toko") TokoEntity toko, @Param("start") LocalDateTime start,
             @Param("end") LocalDateTime end, @Param("storedStatuses") Collection<String> storedStatuses);
 
     /** Produk terlaris: {@code [productId, nama, harga, unit terjual, pendapatan]}, urut unit terjual. */

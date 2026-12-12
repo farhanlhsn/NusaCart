@@ -10,10 +10,14 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,15 +26,26 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.ApplicationContext;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import com.TryCatch.NusaCart.dto.SalesAnalyticsDTO;
+import com.TryCatch.NusaCart.dto.SalesSummaryResponseDTO;
 import com.TryCatch.NusaCart.entity.CategoryEntity;
 import com.TryCatch.NusaCart.entity.ProductEntity;
 import com.TryCatch.NusaCart.entity.TokoEntity;
 import com.TryCatch.NusaCart.entity.UserEntity;
+import com.TryCatch.NusaCart.repository.OrderRepository;
+import com.TryCatch.NusaCart.repository.ProductRepository;
+import com.TryCatch.NusaCart.repository.TokoRepository;
+import com.TryCatch.NusaCart.service.SalesAnalyticsService;
+import com.TryCatch.NusaCart.service.UserService;
 import com.TryCatch.NusaCart.service.notification.WhatsAppClient;
 import com.TryCatch.NusaCart.support.Fixtures;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -46,6 +61,11 @@ class AnalyticsTest {
 
     @Autowired private MockMvc mockMvc;
     @Autowired private ApplicationContext context;
+    @Autowired private OrderRepository orderRepository;
+    @Autowired private ProductRepository productRepository;
+    @Autowired private TokoRepository tokoRepository;
+    @Autowired private UserService userService;
+    @Autowired private TransactionTemplate transactionTemplate;
     @MockBean private WhatsAppClient whatsAppClient;
 
     private Fixtures fx;
@@ -210,6 +230,53 @@ class AnalyticsTest {
                 .andExpect(jsonPath("$.growthRate").value(50.0));
     }
 
+    /**
+     * Server di zona UTC: {@code createdAt} tersimpan sebagai jam UTC (zona penyimpanan disuntikkan, sehingga tes ini
+     * tidak bergantung pada zona JVM yang menjalankannya). "Hari ini", periode pembanding, dan tanggal penjualan harian
+     * tetap mengikuti WIB.
+     */
+    @Test
+    void todayFollowsJakartaWhenServerRunsInAnotherZone() {
+        TokoEntity store = fx.store();
+        ProductEntity p = fx.product(store, 10_000);
+        UserEntity buyer = fx.buyer();
+        ZoneId utc = ZoneOffset.UTC;
+        // Saat ini 20 Agustus 2025 10:00 WIB (03:00 UTC).
+        Clock clock = Clock.fixed(LocalDateTime.of(2025, 8, 20, 3, 0).toInstant(ZoneOffset.UTC), utc);
+        SalesAnalyticsService service = new SalesAnalyticsService(orderRepository, productRepository,
+                tokoRepository, userService, clock, utc);
+
+        // 01:00 WIB hari ini = 18:00 UTC tanggal 19 (tanggal UTC masih kemarin).
+        fx.order(buyer, "COMPLETED").storedAt(LocalDateTime.of(2025, 8, 19, 18, 0)).item(p, 2).insert();
+        // 09:00 WIB hari ini = 02:00 UTC.
+        fx.order(buyer, "PAID").storedAt(LocalDateTime.of(2025, 8, 20, 2, 0)).item(p, 1).insert();
+        // 23:00 WIB kemarin = 16:00 UTC: bukan hari ini, tetapi masuk periode pembanding
+        // (panjang sama: 19 Agustus 14:00–24:00 WIB).
+        fx.order(buyer, "COMPLETED").storedAt(LocalDateTime.of(2025, 8, 19, 16, 0)).item(p, 1).insert();
+
+        SalesSummaryResponseDTO today = asSeller(store, () -> service.getSummary("today", null, null));
+        assertThat(today.getTotalRevenue()).isEqualTo(30_000);
+        assertThat(today.getTotalOrders()).isEqualTo(2);
+        assertThat(today.getGrowthRate()).isEqualTo(200.0);
+
+        SalesAnalyticsDTO custom = asSeller(store,
+                () -> service.getFullAnalytics(null, "2025-08-20", "2025-08-20", null));
+        assertThat(custom.getSummary().getTotalRevenue()).isEqualTo(30_000);
+        assertThat(custom.getDailySales()).extracting(SalesAnalyticsDTO.DailySalesDTO::getDate)
+                .containsExactly("2025-08-20");
+        assertThat(custom.getDailySales().get(0).getOrderCount()).isEqualTo(2);
+        assertThat(custom.getDailySales().get(0).getRevenue()).isEqualTo(30_000);
+
+        SalesAnalyticsDTO twoDays = asSeller(store,
+                () -> service.getFullAnalytics(null, "2025-08-19", "2025-08-20", null));
+        assertThat(twoDays.getDailySales()).extracting(SalesAnalyticsDTO.DailySalesDTO::getDate)
+                .containsExactly("2025-08-19", "2025-08-20");
+        assertThat(twoDays.getDailySales()).extracting(SalesAnalyticsDTO.DailySalesDTO::getRevenue)
+                .containsExactly(10_000.0, 30_000.0);
+        assertThat(twoDays.getMonthlySales()).extracting(SalesAnalyticsDTO.MonthlySalesDTO::getOrderCount)
+                .containsExactly(3L);
+    }
+
     @Test
     void unknownPeriodIs400() throws Exception {
         UserEntity seller = fx.store().getSeller();
@@ -239,6 +306,18 @@ class AnalyticsTest {
             String endDate) throws Exception {
         return mockMvc.perform(request.param("startDate", startDate).param("endDate", endDate)
                 .with(as(store.getSeller())));
+    }
+
+    /** Menjalankan service langsung sebagai seller toko, dalam transaksi baca seperti lewat proxy Spring. */
+    private <T> T asSeller(TokoEntity store, Supplier<T> action) {
+        UserEntity seller = store.getSeller();
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(seller, null,
+                seller.getRoles().stream().map(role -> new SimpleGrantedAuthority("ROLE_" + role.name())).toList()));
+        try {
+            return transactionTemplate.execute(status -> action.get());
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
     }
 
     private static List<String> values(JsonNode array, String field) {

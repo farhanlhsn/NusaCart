@@ -6,6 +6,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import java.sql.PreparedStatement;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -46,6 +47,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 public final class Fixtures {
 
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ZoneId WIB = ZoneId.of("Asia/Jakarta");
 
     private final UserRepository users;
     private final TokoRepository tokos;
@@ -141,8 +143,18 @@ public final class Fixtures {
             return this;
         }
 
-        public OrderRow at(LocalDateTime value) {
-            this.createdAt = value;
+        /**
+         * Pesanan dibuat pada waktu WIB ini. Disimpan seperti {@code OrderService} menyimpannya: waktu lokal zona
+         * JVM pada saat yang sama (sama persis bila JVM berjalan di Asia/Jakarta).
+         */
+        public OrderRow at(LocalDateTime wib) {
+            this.createdAt = wib.atZone(WIB).withZoneSameInstant(ZoneId.systemDefault()).toLocalDateTime();
+            return this;
+        }
+
+        /** Nilai mentah kolom {@code created_at}, tanpa konversi zona. */
+        public OrderRow storedAt(LocalDateTime raw) {
+            this.createdAt = raw;
             return this;
         }
 
