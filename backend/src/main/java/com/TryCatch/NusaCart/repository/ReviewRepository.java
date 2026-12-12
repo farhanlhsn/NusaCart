@@ -24,8 +24,10 @@ public interface ReviewRepository extends JpaRepository<ReviewEntity, Integer> {
     // Cari semua review dari seorang user
     List<ReviewEntity> findByUser(UserEntity user);
 
-    // Cari semua review untuk produk tertentu
-    List<ReviewEntity> findByProduct(ProductEntity product);
+    /** Ulasan satu produk beserta penulisnya (tanpa N+1), terbaru dulu. */
+    @Query("SELECT r FROM ReviewEntity r JOIN FETCH r.user WHERE r.product.productId = :productId"
+            + " ORDER BY r.createdAt DESC, r.reviewId DESC")
+    List<ReviewEntity> findByProductIdWithUser(@Param("productId") Integer productId);
 
     // Cek apakah user sudah pernah review produk ini
     boolean existsByUserAndProduct(UserEntity user, ProductEntity product);

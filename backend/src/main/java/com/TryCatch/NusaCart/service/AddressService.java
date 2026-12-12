@@ -1,55 +1,61 @@
 package com.TryCatch.NusaCart.service;
 
+import java.util.List;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import com.TryCatch.NusaCart.dto.AddressDTO;
 import com.TryCatch.NusaCart.entity.AddressEntity;
 import com.TryCatch.NusaCart.entity.UserEntity;
+import com.TryCatch.NusaCart.exception.BusinessRuleException;
+import com.TryCatch.NusaCart.exception.NotFoundException;
 import com.TryCatch.NusaCart.repository.AddressRepository;
 
-import jakarta.transaction.Transactional;
-import lombok.extern.slf4j.Slf4j;
+import lombok.RequiredArgsConstructor;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
-
-import java.util.List;
-import java.util.stream.Collectors;
-
+/**
+ * Alamat pengiriman user yang login. Selama user punya alamat, tepat satu yang menjadi alamat utama. Setiap
+ * operasi tulis berjalan dalam satu transaksi, jadi perpindahan alamat utama tidak pernah setengah jadi.
+ */
 @Service
-@Slf4j
+@RequiredArgsConstructor
 public class AddressService {
 
-    @Autowired
-    private AddressRepository addressRepository;
+    private final AddressRepository addressRepository;
+    private final UserService userService;
 
-    @Autowired
-    private UserService userService;
-
+    @Transactional(readOnly = true)
     public List<AddressDTO> getAllAddressesForCurrentUser() {
-        UserEntity user = userService.getCurrentUser();
-        return addressRepository.findByUser(user).stream()
+        return addressRepository.findActiveByUser(userService.getCurrentUser()).stream()
                 .map(this::toDTO)
-                .collect(Collectors.toList());
+                .toList();
     }
 
+    /** Alamat pertama (atau saat belum ada alamat utama) otomatis menjadi alamat utama. */
+    @Transactional
     public AddressDTO createAddress(AddressDTO dto) {
         UserEntity user = userService.getCurrentUser();
-
-        if (dto.isUtama()) {
-            resetAllAlamatUtama(user);
-        }
+        List<AddressEntity> existing = addressRepository.findActiveByUser(user);
 
         AddressEntity address = toEntity(dto);
         address.setUser(user);
-        AddressEntity saved = addressRepository.save(address);
-        return toDTO(saved);
+        boolean makeMain = Boolean.TRUE.equals(dto.getIsUtama()) || existing.stream().noneMatch(AddressEntity::isUtama);
+        if (makeMain) {
+            existing.forEach(other -> other.setUtama(false));
+        }
+        address.setUtama(makeMain);
+        return toDTO(addressRepository.save(address));
     }
 
+    /**
+     * {@code isUtama=true} menjadikan alamat ini utama; null/false tidak mengubah status utama (alamat utama tidak
+     * bisa dilepas tanpa memilih alamat lain).
+     */
     @Transactional
     public AddressDTO updateAddress(Integer addressId, AddressDTO dto) {
-        UserEntity user = userService.getCurrentUser();
-
-        AddressEntity address = addressRepository.findByAddressIdAndUser(addressId, user)
-                .orElseThrow(() -> new RuntimeException("Alamat tidak ditemukan"));
+        List<AddressEntity> all = addressRepository.findActiveByUser(userService.getCurrentUser());
+        AddressEntity address = find(all, addressId);
 
         address.setNamaPenerima(dto.getNamaPenerima());
         address.setJalan(dto.getJalan());
@@ -60,66 +66,46 @@ public class AddressService {
         address.setKodePos(dto.getKodePos());
         address.setPhoneNumber(dto.getPhoneNumber());
 
-        if (dto.isUtama()) {
-            resetAllAlamatUtama(user);
-            address.setUtama(true);
-        } else {
-            boolean noMainExists = addressRepository.findByUser(user).stream().noneMatch(AddressEntity::isUtama);
-            if (noMainExists) {
-                address.setUtama(true);
-            } else {
-                address.setUtama(false);
-            }
+        if (Boolean.TRUE.equals(dto.getIsUtama()) || all.stream().noneMatch(AddressEntity::isUtama)) {
+            makeMain(all, address);
         }
-
-        AddressEntity updated = addressRepository.save(address);
-        return toDTO(updated);
+        return toDTO(address);
     }
 
+    /**
+     * Soft delete: pesanan menyimpan snapshot alamat, tetapi baris lama masih mereferensikan alamat ini. Jika yang
+     * dihapus alamat utama, alamat aktif terlama menjadi utama.
+     */
+    @Transactional
     public void deleteAddress(Integer addressId) {
-        UserEntity user = userService.getCurrentUser();
-        List<AddressEntity> allAddresses = addressRepository.findByUser(user);
-
-        if (allAddresses.size() == 1) {
-            throw new RuntimeException("Tidak dapat menghapus alamat terakhir.");
+        List<AddressEntity> all = addressRepository.findActiveByUser(userService.getCurrentUser());
+        AddressEntity address = find(all, addressId);
+        if (all.size() == 1) {
+            throw new BusinessRuleException("Tidak dapat menghapus alamat terakhir.");
         }
 
-        AddressEntity address = addressRepository.findByAddressIdAndUser(addressId, user)
-                .orElseThrow(() -> new RuntimeException("Alamat tidak ditemukan"));
-
+        address.setDeleted(true);
         if (address.isUtama()) {
-            AddressEntity newMain = allAddresses.stream()
-                    .filter(a -> !a.getAddressId().equals(addressId))
-                    .findFirst()
-                    .orElse(null);
-
-            if (newMain != null) {
-                newMain.setUtama(true);
-                addressRepository.save(newMain);
-            }
+            address.setUtama(false);
+            all.stream().filter(other -> other != address).findFirst().ifPresent(other -> other.setUtama(true));
         }
-
-        addressRepository.delete(address);
     }
 
     @Transactional
     public void setAsMainAddress(Integer addressId) {
-        UserEntity user = userService.getCurrentUser();
-
-        AddressEntity address = addressRepository.findByAddressIdAndUser(addressId, user)
-                .orElseThrow(() -> new RuntimeException("Alamat tidak ditemukan"));
-
-        resetAllAlamatUtama(user);
-        address.setUtama(true);
-        addressRepository.save(address);
+        List<AddressEntity> all = addressRepository.findActiveByUser(userService.getCurrentUser());
+        makeMain(all, find(all, addressId));
     }
 
-    private void resetAllAlamatUtama(UserEntity user) {
-        List<AddressEntity> all = addressRepository.findByUser(user);
-        for (AddressEntity a : all) {
-            a.setUtama(false);
-        }
-        addressRepository.saveAll(all);
+    private static AddressEntity find(List<AddressEntity> addresses, Integer addressId) {
+        return addresses.stream()
+                .filter(address -> address.getAddressId().equals(addressId))
+                .findFirst()
+                .orElseThrow(() -> new NotFoundException("Alamat tidak ditemukan"));
+    }
+
+    private static void makeMain(List<AddressEntity> addresses, AddressEntity main) {
+        addresses.forEach(address -> address.setUtama(address == main));
     }
 
     private AddressDTO toDTO(AddressEntity entity) {
@@ -147,7 +133,6 @@ public class AddressService {
                 .provinsi(dto.getProvinsi())
                 .kodePos(dto.getKodePos())
                 .phoneNumber(dto.getPhoneNumber())
-                .isUtama(dto.isUtama())
                 .build();
     }
 }

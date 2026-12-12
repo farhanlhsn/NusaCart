@@ -1,5 +1,6 @@
 package com.TryCatch.NusaCart.repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -21,6 +22,9 @@ public interface TokoRepository extends JpaRepository<TokoEntity, Integer> {
     
     // Find stores by seller
     List<TokoEntity> findBySeller(UserEntity seller);
+
+    /** Toko milik beberapa seller sekaligus (mis. lawan bicara di daftar percakapan chat). */
+    List<TokoEntity> findBySellerUserIdIn(Collection<Integer> sellerIds);
 
     /** Satu seller hanya boleh punya satu toko. */
     boolean existsBySeller(UserEntity seller);

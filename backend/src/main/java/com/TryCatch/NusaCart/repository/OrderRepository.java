@@ -3,7 +3,6 @@ package com.TryCatch.NusaCart.repository;
 import com.TryCatch.NusaCart.entity.OrderEntity;
 import com.TryCatch.NusaCart.entity.UserEntity;
 import com.TryCatch.NusaCart.enums.OrderStatus;
-import com.TryCatch.NusaCart.enums.PaymentStatus;
 import com.TryCatch.NusaCart.entity.TokoEntity;
 
 import jakarta.persistence.LockModeType;
@@ -92,41 +91,74 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
             + " ORDER BY o.paymentDeadline, o.id")
     List<Long> findOverdueUnpaidIds(@Param("now") LocalDateTime now);
 
-    // Analytics queries for seller
-    @Query("SELECT o FROM OrderEntity o JOIN o.items oi JOIN oi.product p WHERE p.toko = :toko")
-    List<OrderEntity> findOrdersByToko(@Param("toko") TokoEntity toko);
+    /**
+     * Jumlah baris item dari pesanan selesai milik user yang berisi produk ini (syarat memberi ulasan).
+     * Selesai = {@code COMPLETED}, atau {@code DELIVERED} untuk pesanan lama tanpa {@code checkoutId} (dibuat
+     * sebelum status COMPLETED ada).
+     */
+    @Query("SELECT COUNT(i) FROM OrderItemEntity i WHERE i.order.user.userId = :userId"
+            + " AND i.product.productId = :productId"
+            + " AND (i.order.orderStatus = com.TryCatch.NusaCart.enums.OrderStatus.COMPLETED"
+            + " OR (i.order.orderStatus = com.TryCatch.NusaCart.enums.OrderStatus.DELIVERED"
+            + " AND i.order.checkoutId IS NULL))")
+    long countCompletedPurchases(@Param("userId") Integer userId, @Param("productId") Integer productId);
 
-    @Query("SELECT o FROM OrderEntity o JOIN o.items oi JOIN oi.product p WHERE p.toko = :toko AND o.createdAt BETWEEN :startDate AND :endDate")
-    List<OrderEntity> findOrdersByTokoAndDateRange(@Param("toko") TokoEntity toko, @Param("startDate") LocalDateTime startDate, @Param("endDate") LocalDateTime endDate);
+    default boolean hasCompletedPurchase(Integer userId, Integer productId) {
+        return countCompletedPurchases(userId, productId) > 0;
+    }
 
-    @Query("SELECT o FROM OrderEntity o JOIN o.items oi JOIN oi.product p WHERE p.toko = :toko AND o.orderStatus = :status")
-    List<OrderEntity> findOrdersByTokoAndStatus(@Param("toko") TokoEntity toko, @Param("status") OrderStatus status);
+    // ---------------------------------------------------------------- analitik seller
+    // Semua agregat dihitung di DB per baris item milik toko (i.product.toko), sehingga item toko lain pada
+    // pesanan lama multi-toko tidak ikut, dan setiap pesanan dihitung sekali (COUNT DISTINCT). Rentang waktu
+    // setengah terbuka [start, end). storedStatuses = nilai kolom mentah (lihat OrderStatus#storedValues).
 
-    @Query("SELECT o FROM OrderEntity o JOIN o.items oi JOIN oi.product p WHERE p.toko = :toko AND o.paymentStatus = :paymentStatus")
-    List<OrderEntity> findOrdersByTokoAndPaymentStatus(@Param("toko") TokoEntity toko, @Param("paymentStatus") PaymentStatus paymentStatus);
+    /** Pendapatan satu baris item: harga satuan × jumlah; baris lama tanpa harga satuan memakai price (subtotal). */
+    String LINE_REVENUE = "COALESCE(i.unitPrice * i.quantity, i.price)";
 
-    @Query("SELECT COUNT(DISTINCT o.user) FROM OrderEntity o JOIN o.items oi JOIN oi.product p WHERE p.toko = :toko")
-    Long countDistinctCustomersByToko(@Param("toko") TokoEntity toko);
+    String STORE_SALES_ITEMS = " FROM OrderItemEntity i JOIN i.order o JOIN i.product p WHERE p.toko = :toko"
+            + " AND o.createdAt >= :start AND o.createdAt < :end AND CAST(o.orderStatus AS String) IN :storedStatuses";
 
-    @Query("SELECT COUNT(DISTINCT o.user) FROM OrderEntity o JOIN o.items oi JOIN oi.product p WHERE p.toko = :toko AND o.createdAt BETWEEN :startDate AND :endDate")
-    Long countDistinctCustomersByTokoAndDateRange(@Param("toko") TokoEntity toko, @Param("startDate") LocalDateTime startDate, @Param("endDate") LocalDateTime endDate);
+    /** Satu baris: {@code [jumlah pesanan, pendapatan, unit terjual, jumlah pembeli]}. */
+    @Query("SELECT COUNT(DISTINCT o.id), SUM(" + LINE_REVENUE + "), SUM(i.quantity), COUNT(DISTINCT o.user.userId)"
+            + STORE_SALES_ITEMS)
+    List<Object[]> salesTotals(@Param("toko") TokoEntity toko, @Param("start") LocalDateTime start,
+            @Param("end") LocalDateTime end, @Param("storedStatuses") Collection<String> storedStatuses);
 
-    @Query("SELECT SUM(o.total) FROM OrderEntity o JOIN o.items oi JOIN oi.product p WHERE p.toko = :toko AND o.paymentStatus = com.TryCatch.NusaCart.enums.PaymentStatus.PAID")
-    Double sumTotalRevenueByToko(@Param("toko") TokoEntity toko);
+    /** Per hari: {@code [tahun, bulan, tanggal, jumlah pesanan, pendapatan, unit terjual]}. */
+    @Query("SELECT YEAR(o.createdAt), MONTH(o.createdAt), DAY(o.createdAt), COUNT(DISTINCT o.id),"
+            + " SUM(" + LINE_REVENUE + "), SUM(i.quantity)" + STORE_SALES_ITEMS
+            + " GROUP BY YEAR(o.createdAt), MONTH(o.createdAt), DAY(o.createdAt)")
+    List<Object[]> salesByDay(@Param("toko") TokoEntity toko, @Param("start") LocalDateTime start,
+            @Param("end") LocalDateTime end, @Param("storedStatuses") Collection<String> storedStatuses);
 
-    @Query("SELECT SUM(o.total) FROM OrderEntity o JOIN o.items oi JOIN oi.product p WHERE p.toko = :toko AND o.paymentStatus = com.TryCatch.NusaCart.enums.PaymentStatus.PAID AND o.createdAt BETWEEN :startDate AND :endDate")
-    Double sumTotalRevenueByTokoAndDateRange(@Param("toko") TokoEntity toko, @Param("startDate") LocalDateTime startDate, @Param("endDate") LocalDateTime endDate);
+    /** Produk terlaris: {@code [productId, nama, harga, unit terjual, pendapatan]}, urut unit terjual. */
+    @Query("SELECT p.productId, p.productName, p.price, SUM(i.quantity), SUM(" + LINE_REVENUE + ")"
+            + STORE_SALES_ITEMS + " GROUP BY p.productId, p.productName, p.price"
+            + " ORDER BY SUM(i.quantity) DESC, SUM(" + LINE_REVENUE + ") DESC, p.productId")
+    List<Object[]> topProducts(@Param("toko") TokoEntity toko, @Param("start") LocalDateTime start,
+            @Param("end") LocalDateTime end, @Param("storedStatuses") Collection<String> storedStatuses,
+            Pageable limit);
 
-    @Query("SELECT SUM(oi.quantity) FROM OrderEntity o JOIN o.items oi JOIN oi.product p WHERE p.toko = :toko AND o.paymentStatus = com.TryCatch.NusaCart.enums.PaymentStatus.PAID")
-    Long sumTotalProductsSoldByToko(@Param("toko") TokoEntity toko);
+    /** Per kategori toko: {@code [nama kategori (null = tanpa kategori), jumlah pesanan, pendapatan, unit]}. */
+    @Query("SELECT c.namaCategory, COUNT(DISTINCT o.id), SUM(" + LINE_REVENUE + "), SUM(i.quantity)"
+            + " FROM OrderItemEntity i JOIN i.order o JOIN i.product p LEFT JOIN p.category c WHERE p.toko = :toko"
+            + " AND o.createdAt >= :start AND o.createdAt < :end AND CAST(o.orderStatus AS String) IN :storedStatuses"
+            + " GROUP BY c.idCategory, c.namaCategory ORDER BY SUM(" + LINE_REVENUE + ") DESC, c.idCategory")
+    List<Object[]> salesByCategory(@Param("toko") TokoEntity toko, @Param("start") LocalDateTime start,
+            @Param("end") LocalDateTime end, @Param("storedStatuses") Collection<String> storedStatuses);
 
-    @Query("SELECT SUM(oi.quantity) FROM OrderEntity o JOIN o.items oi JOIN oi.product p WHERE p.toko = :toko AND o.paymentStatus = com.TryCatch.NusaCart.enums.PaymentStatus.PAID AND o.createdAt BETWEEN :startDate AND :endDate")
-    Long sumTotalProductsSoldByTokoAndDateRange(@Param("toko") TokoEntity toko, @Param("startDate") LocalDateTime startDate, @Param("endDate") LocalDateTime endDate);
+    /**
+     * Pesanan (semua status) yang berisi item toko ini, per pasangan status: {@code [OrderStatus, PaymentStatus,
+     * jumlah]}. Nilai lama (mis. CONFIRMED) sudah dibaca converter, jadi satu status bisa muncul di beberapa baris.
+     */
+    @Query("SELECT o.orderStatus, o.paymentStatus, COUNT(o) FROM OrderEntity o"
+            + " WHERE o.createdAt >= :start AND o.createdAt < :end"
+            + " AND EXISTS (SELECT 1 FROM OrderItemEntity i WHERE i.order = o AND i.product.toko = :toko)"
+            + " GROUP BY o.orderStatus, o.paymentStatus")
+    List<Object[]> countByStatus(@Param("toko") TokoEntity toko, @Param("start") LocalDateTime start,
+            @Param("end") LocalDateTime end);
 
-    @Query("SELECT COUNT(o) FROM OrderEntity o JOIN o.items oi JOIN oi.product p WHERE p.toko = :toko AND o.orderStatus = :status")
-    Long countOrdersByTokoAndStatus(@Param("toko") TokoEntity toko, @Param("status") OrderStatus status);
-
-    /** Status pesanan yang dihitung sebagai "terjual" di katalog. */
+    /** Status pesanan yang dihitung sebagai penjualan: jumlah "terjual" di katalog dan analitik seller. */
     List<OrderStatus> SOLD_STATUSES = List.of(OrderStatus.PAID, OrderStatus.PROCESSING, OrderStatus.SHIPPED,
             OrderStatus.DELIVERED, OrderStatus.COMPLETED);
 

@@ -1,5 +1,7 @@
 package com.TryCatch.NusaCart.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 import jakarta.validation.constraints.NotBlank;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -38,5 +40,10 @@ public class AddressDTO {
     @NotBlank(message = "Nomor telepon tidak boleh kosong")
     private String phoneNumber;
 
-    private boolean isUtama;
+    /**
+     * Alamat utama. Nama properti JSON dikunci ke {@code isUtama}. Pada permintaan ubah, null berarti status
+     * utama tidak diubah; alamat utama hanya berpindah dengan menjadikan alamat lain utama.
+     */
+    @JsonProperty("isUtama")
+    private Boolean isUtama;
 }
