@@ -70,6 +70,9 @@ public class AuthService {
     @Autowired
     private TransactionTemplate transactionTemplate;
 
+    @Autowired
+    private ImageReferenceService imageReferenceService;
+
     public AuthService(UserRepository userRepository, 
                       PasswordEncoder passwordEncoder, 
                       JwtUtil jwtUtil,
@@ -246,7 +249,12 @@ public class AuthService {
         toko.setSeller(user);
         toko.setNoTelpToko(request.getNoTelpToko());
         toko.setEmailToko(request.getEmailToko());
-        toko.setProfilePictureToko(request.getProfilePictureTokoURL());
+        String storeImage = request.getProfilePictureTokoURL();
+        if (storeImage != null && !storeImage.isBlank()) {
+            imageReferenceService.requireClientUrl(
+                    storeImage, ImageUploadService.ImageType.STORE, null, "URL foto toko tidak valid");
+            toko.setProfilePictureToko(storeImage);
+        }
         
         TokoEntity savedToko = tokoRepository.save(toko);
         log.info("Store registered with ID: {}", savedToko.getIdToko());

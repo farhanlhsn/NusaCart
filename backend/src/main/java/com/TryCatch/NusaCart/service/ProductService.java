@@ -1,5 +1,6 @@
 package com.TryCatch.NusaCart.service;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -48,6 +49,9 @@ public class ProductService {
     
     @Autowired
     private ImageUploadService imageUploadService;
+
+    @Autowired
+    private ImageReferenceService imageReferenceService;
     
     @Autowired
     private WishlistService wishlistService;
@@ -332,6 +336,8 @@ public class ProductService {
                     .orElseThrow(() -> new EntityNotFoundException("Kategori tidak ditemukan dengan ID: " + productCreateDTO.getIdCategory()));
         }
         
+        List<String> imageUrls = validatedImageUrls(productCreateDTO.getImageUrls(), List.of());
+
         // Create product entity
         ProductEntity product = ProductEntity.builder()
                 .productName(productCreateDTO.getProductName())
@@ -339,7 +345,7 @@ public class ProductService {
                 .price(productCreateDTO.getPrice())
                 .stock(productCreateDTO.getStock())
                 .toko(toko)
-                .imageUrls(productCreateDTO.getImageUrls())
+                .imageUrls(imageUrls)
                 .category(category)
                 .generalCategory(productCreateDTO.getGeneralCategory())
                 .isActive(productCreateDTO.getIsActive())
@@ -351,6 +357,25 @@ public class ProductService {
         return createProductDTOWithSoldQuantity(savedProduct);
     }
     
+    /**
+     * Daftar gambar dari klien: 1 sampai 5 URL file produk milik server, tanpa duplikat, dan tidak boleh
+     * memakai file entitas lain. {@code currentUrls} adalah gambar produk yang sedang diubah.
+     */
+    private List<String> validatedImageUrls(List<String> urls, List<String> currentUrls) {
+        if (urls == null || urls.isEmpty()) {
+            throw new IllegalArgumentException("Produk harus memiliki minimal 1 foto");
+        }
+        List<String> distinct = urls.stream().distinct().toList();
+        if (distinct.size() > 5) {
+            throw new IllegalArgumentException("Maksimal 5 foto produk");
+        }
+        for (String url : distinct) {
+            imageReferenceService.requireClientUrl(url, ImageUploadService.ImageType.PRODUCT,
+                    currentUrls.contains(url) ? url : null, "URL foto produk tidak valid");
+        }
+        return new ArrayList<>(distinct);
+    }
+
     // Update product
     @Transactional
     public ProductDTO updateProduct(Integer productId, ProductUpdateDTO productUpdateDTO) {
@@ -392,27 +417,21 @@ public class ProductService {
         
 
         
-        if (productUpdateDTO.getImageUrls() != null) {
-            // Get old image URLs before updating
-            List<String> oldImageUrls = existingProduct.getImageUrls();
-            List<String> newImageUrls = productUpdateDTO.getImageUrls();
-            
-            // Find images that are no longer used (in old but not in new)
-            if (oldImageUrls != null) {
-                for (String oldImageUrl : oldImageUrls) {
-                    if (newImageUrls == null || !newImageUrls.contains(oldImageUrl)) {
-                        // This image is no longer used, delete it
-                        try {
-                            imageUploadService.deleteImage(oldImageUrl);
-                            log.info("Deleted unused image: {}", oldImageUrl);
-                        } catch (Exception e) {
-                            log.warn("Failed to delete unused image {}: {}", oldImageUrl, e.getMessage());
-                        }
-                    }
-                }
-            }
-            
-            existingProduct.setImageUrls(productUpdateDTO.getImageUrls());
+        // imageUrls = daftar lengkap baru; jika tidak dikirim, existingImageUrls (gambar yang dipertahankan)
+        // berlaku sendiri sehingga gambar bisa dihapus tanpa mengunggah yang baru.
+        List<String> requestedImages = productUpdateDTO.getImageUrls() != null
+                ? productUpdateDTO.getImageUrls()
+                : productUpdateDTO.getExistingImageUrls();
+        if (requestedImages != null) {
+            List<String> oldImageUrls = existingProduct.getImageUrls() == null
+                    ? List.of() : new ArrayList<>(existingProduct.getImageUrls());
+            List<String> newImageUrls = validatedImageUrls(requestedImages, oldImageUrls);
+
+            // Hanya gambar milik produk ini yang tidak lagi dipakai yang dihapus, setelah commit
+            imageUploadService.deleteAfterCommit(
+                    oldImageUrls.stream().filter(url -> !newImageUrls.contains(url)).toList());
+
+            existingProduct.setImageUrls(newImageUrls);
         }
         
         if (productUpdateDTO.getIdCategory() != null) {
@@ -452,11 +471,9 @@ public class ProductService {
             throw new AccessDeniedException("Anda tidak memiliki akses untuk menghapus produk ini");
         }
         
-        // Delete images from imageUrls list
+        // Delete images from imageUrls list (setelah commit)
         if (existingProduct.getImageUrls() != null) {
-            for (String imageUrl : existingProduct.getImageUrls()) {
-                imageUploadService.deleteImage(imageUrl);
-            }
+            imageUploadService.deleteAfterCommit(existingProduct.getImageUrls());
         }
         
         productRepository.delete(existingProduct);

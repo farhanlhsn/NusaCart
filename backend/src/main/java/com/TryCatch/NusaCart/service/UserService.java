@@ -2,6 +2,7 @@ package com.TryCatch.NusaCart.service;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -61,6 +62,9 @@ public class UserService {
 
     @Autowired
     ImageUploadService imageUploadService;
+
+    @Autowired
+    ImageReferenceService imageReferenceService;
 
     @Autowired
     OtpService otpService;
@@ -424,9 +428,17 @@ public class UserService {
         UserEntity user = getCurrentUser();
         String oldImageUrl = user.getProfilePicture();
 
+        imageReferenceService.requireClientUrl(
+                imageUrl, ImageUploadService.ImageType.PROFILE, oldImageUrl, "URL gambar profil tidak valid");
+
         // Update URL gambar profil di database
         user.setProfilePicture(imageUrl);
         userRepository.save(user);
+
+        // File lama milik user ini dihapus hanya setelah perubahan tersimpan
+        if (oldImageUrl != null && !oldImageUrl.equals(imageUrl)) {
+            imageUploadService.deleteAfterCommit(List.of(oldImageUrl));
+        }
 
         log.info("Profile image updated for user: {} from {} to {}", user.getEmail(), oldImageUrl, imageUrl);
 
@@ -434,7 +446,6 @@ public class UserService {
         response.put("status", "success");
         response.put("message", "Gambar profil berhasil diupdate");
         response.put("imageUrl", imageUrl);
-        response.put("oldImageUrl", oldImageUrl);
 
         return response;
     }

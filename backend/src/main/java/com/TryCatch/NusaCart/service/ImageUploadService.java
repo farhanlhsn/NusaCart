@@ -1,28 +1,58 @@
 package com.TryCatch.NusaCart.service;
 
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.HashMap;
-import java.util.Map;
+import java.util.Collection;
+import java.util.List;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
-import org.springframework.beans.factory.annotation.Value;
+import javax.imageio.ImageIO;
+
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
+
+import com.TryCatch.NusaCart.config.AppProperties;
 
 import lombok.extern.slf4j.Slf4j;
 import net.coobird.thumbnailator.Thumbnails;
 
+/**
+ * Menyimpan gambar unggahan dan menghapus file milik aplikasi. Path file selalu dibuat server
+ * (UUID + ekstensi dari isi file, bukan dari klien) dan penghapusan hanya menerima URL berbentuk
+ * {@code /uploads/{profiles|stores|products}/{uuid}.{ext}}.
+ */
 @Service
 @Slf4j
 public class ImageUploadService {
 
-    @Value("${app.upload.dir:./uploads}")
-    private String baseUploadDir;
+    private static final long MAX_FILE_BYTES = 5L * 1024 * 1024;
 
-    // Enum untuk tipe upload
+    /** URL file milik aplikasi; satu-satunya bentuk yang boleh disimpan atau dihapus. */
+    private static final Pattern MANAGED_URL = Pattern.compile(
+            "^/uploads/(profiles|stores|products)/"
+                    + "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+                    + "\\.(?i:jpg|jpeg|png|gif|webp)$");
+
+    private final Path baseDir;
+
+    @Autowired
+    public ImageUploadService(AppProperties appProperties) {
+        this(appProperties.getUpload().getDir());
+    }
+
+    public ImageUploadService(String uploadDir) {
+        this.baseDir = Paths.get(uploadDir).toAbsolutePath().normalize();
+    }
+
     public enum ImageType {
         PROFILE("profiles", 640, 640, 0.85f),
         PRODUCT("products", 800, 800, 0.85f),
@@ -47,126 +77,136 @@ public class ImageUploadService {
     }
 
     /**
-     * Upload dan kompresi gambar secara universal
-     * @param imageFile File gambar yang akan diupload
-     * @param imageType Tipe gambar (PROFILE, PRODUCT, STORE)
-     * @param oldImageUrl URL gambar lama yang akan dihapus (optional)
-     * @return Map berisi informasi hasil upload
+     * Memvalidasi isi file (bukan Content-Type/ekstensi dari klien), mengompresnya, lalu menyimpannya.
+     *
+     * @return URL {@code /uploads/...} file baru
+     * @throws IllegalArgumentException jika file kosong, terlalu besar, atau bukan gambar JPEG/PNG/GIF/WebP
      */
-    public Map<String, String> uploadAndCompressImage(MultipartFile imageFile, ImageType imageType, String oldImageUrl) {
-        Map<String, String> response = new HashMap<>();
-        
-        try {
-            // Validasi file
-            if (imageFile == null || imageFile.isEmpty()) {
-                throw new IllegalArgumentException("File gambar tidak boleh kosong");
-            }
-
-            // Validasi tipe file
-            String contentType = imageFile.getContentType();
-            if (contentType == null || !contentType.startsWith("image/")) {
-                throw new IllegalArgumentException("File harus berupa gambar");
-            }
-
-            // Validasi ukuran file (maksimal 10MB)
-            if (imageFile.getSize() > 10 * 1024 * 1024) {
-                throw new IllegalArgumentException("Ukuran file tidak boleh lebih dari 10MB");
-            }
-
-            // Buat direktori upload jika belum ada
-            Path uploadPath = Paths.get(baseUploadDir, imageType.getSubDirectory());
-            if (!Files.exists(uploadPath)) {
-                Files.createDirectories(uploadPath);
-                log.info("Created upload directory: {}", uploadPath);
-            }
-
-            // Hapus file lama jika ada
-            if (oldImageUrl != null && !oldImageUrl.isEmpty()) {
-                deleteOldImage(oldImageUrl);
-            }
-
-            // Generate nama file baru
-            String originalFileName = imageFile.getOriginalFilename();
-            String fileExtension = getFileExtension(originalFileName);
-            String newFileName = UUID.randomUUID().toString() + fileExtension;
-            Path filePath = uploadPath.resolve(newFileName);
-
-            // Kompresi dan simpan gambar
-            compressAndSaveImage(imageFile, filePath, imageType);
-
-            // Generate URL gambar
-            String imageUrl = "/uploads/" + imageType.getSubDirectory() + "/" + newFileName;
-
-            log.info("Image uploaded and compressed successfully: {}", imageUrl);
-
-            response.put("status", "success");
-            response.put("message", "Gambar berhasil diupload dan dikompres");
-            response.put("imageUrl", imageUrl);
-            response.put("fileName", newFileName);
-
-        } catch (Exception e) {
-            log.error("Error uploading image: {}", e.getMessage(), e);
-            response.put("status", "error");
-            response.put("message", e.getMessage());
+    public String store(MultipartFile file, ImageType type) {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("File gambar tidak boleh kosong");
         }
-
-        return response;
-    }
-
-    /**
-     * Kompresi dan simpan gambar menggunakan Thumbnailator
-     */
-    private void compressAndSaveImage(MultipartFile imageFile, Path filePath, ImageType imageType) throws IOException {
-        Thumbnails.of(imageFile.getInputStream())
-                .size(imageType.getMaxWidth(), imageType.getMaxHeight())
-                .outputQuality(imageType.getQuality())
-                .keepAspectRatio(true)
-                .toFile(filePath.toFile());
-        
-        log.info("Image compressed - Original size: {} bytes, Target dimensions: {}x{}, Quality: {}", 
-                imageFile.getSize(), imageType.getMaxWidth(), imageType.getMaxHeight(), imageType.getQuality());
-    }
-
-    /**
-     * Hapus gambar lama
-     */
-    private void deleteOldImage(String oldImageUrl) {
+        if (file.getSize() > MAX_FILE_BYTES) {
+            throw new IllegalArgumentException("Ukuran file tidak boleh lebih dari 5MB");
+        }
         try {
-            // Extract path dari URL (misal: /uploads/profiles/filename.jpg -> profiles/filename.jpg)
-            if (oldImageUrl.startsWith("/uploads/")) {
-                String relativePath = oldImageUrl.substring("/uploads/".length());
-                Path oldFilePath = Paths.get(baseUploadDir, relativePath);
-                
-                if (Files.exists(oldFilePath)) {
-                    Files.delete(oldFilePath);
-                    log.info("Deleted old image: {}", oldFilePath);
+            byte[] bytes = file.getBytes();
+            String ext = detectExtension(bytes);
+            if (ext == null) {
+                throw new IllegalArgumentException("File harus berupa gambar JPEG, PNG, WebP, atau GIF");
+            }
+            BufferedImage image = null;
+            if (!ext.equals("webp")) {
+                // ImageIO tidak punya decoder WebP bawaan; WebP hanya divalidasi lewat header RIFF.
+                try {
+                    image = ImageIO.read(new ByteArrayInputStream(bytes));
+                } catch (IOException e) {
+                    image = null; // header cocok tetapi isi rusak
+                }
+                if (image == null) {
+                    throw new IllegalArgumentException("File harus berupa gambar JPEG, PNG, WebP, atau GIF");
                 }
             }
+
+            Path dir = baseDir.resolve(type.getSubDirectory());
+            Files.createDirectories(dir);
+            String fileName = UUID.randomUUID() + "." + ext;
+            Path target = dir.resolve(fileName).normalize();
+            if (!target.startsWith(baseDir)) {
+                throw new IllegalArgumentException("Path file tidak valid");
+            }
+            if (image == null) {
+                Files.write(target, bytes);
+            } else {
+                Thumbnails.of(image)
+                        .size(type.getMaxWidth(), type.getMaxHeight())
+                        .outputQuality(type.getQuality())
+                        .keepAspectRatio(true)
+                        .toFile(target.toFile());
+            }
+            String url = "/uploads/" + type.getSubDirectory() + "/" + fileName;
+            log.info("Image stored: {}", url);
+            return url;
         } catch (IOException e) {
-            log.warn("Could not delete old image {}: {}", oldImageUrl, e.getMessage());
+            log.error("Gagal menyimpan gambar: {}", e.getMessage(), e);
+            throw new IllegalStateException("Gagal menyimpan gambar", e);
         }
     }
 
-    /**
-     * Dapatkan ekstensi file
-     */
-    private String getFileExtension(String fileName) {
-        if (fileName != null && fileName.contains(".")) {
-            return fileName.substring(fileName.lastIndexOf("."));
-        }
-        return ".jpg"; // default extension
+    public boolean isManagedUrl(String url) {
+        return url != null && MANAGED_URL.matcher(url).matches();
+    }
+
+    /** True jika {@code url} adalah URL file milik aplikasi untuk tipe {@code type}. */
+    public boolean isManagedUrl(String url, ImageType type) {
+        return isManagedUrl(url) && url.startsWith("/uploads/" + type.getSubDirectory() + "/");
     }
 
     /**
-     * Hapus gambar berdasarkan URL
+     * Menghapus file milik aplikasi. Hanya dipanggil dengan URL yang tersimpan di entitas yang sedang
+     * diubah, atau file yang baru saja dibuat server; tidak pernah dengan path pilihan klien.
+     *
+     * @throws IllegalArgumentException jika {@code url} bukan URL file milik aplikasi
      */
-    public boolean deleteImage(String imageUrl) {
+    public void deleteManagedFile(String url) {
+        if (!isManagedUrl(url)) {
+            throw new IllegalArgumentException("URL gambar tidak valid");
+        }
+        Path path = baseDir.resolve(url.substring("/uploads/".length())).normalize();
+        if (!path.startsWith(baseDir)) {
+            throw new IllegalArgumentException("URL gambar tidak valid");
+        }
         try {
-            deleteOldImage(imageUrl);
-            return true;
-        } catch (Exception e) {
-            log.error("Error deleting image {}: {}", imageUrl, e.getMessage());
-            return false;
+            if (Files.deleteIfExists(path)) {
+                log.info("Deleted image: {}", url);
+            }
+        } catch (IOException e) {
+            log.warn("Could not delete image {}: {}", url, e.getMessage());
         }
     }
-} 
+
+    /** Menghapus file bila URL-nya milik aplikasi; URL lain (kosong, eksternal, data lama) dilewati. */
+    public void deleteQuietly(String url) {
+        if (isManagedUrl(url)) {
+            deleteManagedFile(url);
+        }
+    }
+
+    /**
+     * Menghapus file lama setelah transaksi yang mengubah URL-nya commit. Wajib dipanggil di dalam
+     * transaksi aktif; bila transaksi rollback, file tetap ada.
+     */
+    public void deleteAfterCommit(Collection<String> urls) {
+        List<String> managed = urls.stream().filter(this::isManagedUrl).distinct().toList();
+        if (managed.isEmpty()) {
+            return;
+        }
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            throw new IllegalStateException("Penghapusan file harus dijadwalkan dari dalam transaksi");
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                managed.forEach(ImageUploadService.this::deleteQuietly);
+            }
+        });
+    }
+
+    /** Mengenali format dari magic bytes; null jika bukan JPEG/PNG/GIF/WebP. */
+    private static String detectExtension(byte[] b) {
+        if (b.length >= 3 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 && (b[2] & 0xFF) == 0xFF) {
+            return "jpg";
+        }
+        if (b.length >= 8 && (b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') {
+            return "png";
+        }
+        if (b.length >= 6 && new String(b, 0, 6, StandardCharsets.US_ASCII).startsWith("GIF8")) {
+            return "gif";
+        }
+        if (b.length >= 12 && new String(b, 0, 4, StandardCharsets.US_ASCII).equals("RIFF")
+                && new String(b, 8, 4, StandardCharsets.US_ASCII).equals("WEBP")) {
+            return "webp";
+        }
+        return null;
+    }
+}

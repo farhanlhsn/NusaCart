@@ -195,25 +195,14 @@ public class ProductController {
             
             // Upload images first
             List<String> imageUrls = new ArrayList<>();
-            for (MultipartFile image : images) {
-                Map<String, String> uploadResult = imageUploadService.uploadAndCompressImage(
-                    image, 
-                    ImageUploadService.ImageType.PRODUCT, 
-                    null
-                );
-                
-                if ("success".equals(uploadResult.get("status"))) {
-                    imageUrls.add(uploadResult.get("imageUrl"));
-                } else {
-                    // If any image fails, delete already uploaded images
-                    for (String uploadedUrl : imageUrls) {
-                        imageUploadService.deleteImage(uploadedUrl);
-                    }
-                    return ResponseEntity.badRequest().body(Map.of(
-                        "status", "error",
-                        "message", "Gagal mengupload gambar: " + uploadResult.get("message")
-                    ));
+            try {
+                for (MultipartFile image : images) {
+                    imageUrls.add(imageUploadService.store(image, ImageUploadService.ImageType.PRODUCT));
                 }
+            } catch (RuntimeException e) {
+                // If any image fails, delete already uploaded images
+                imageUrls.forEach(imageUploadService::deleteQuietly);
+                throw e;
             }
             
             // Set image URLs to DTO
@@ -227,14 +216,7 @@ public class ProductController {
             } catch (Exception e) {
                 // If product creation fails, delete all uploaded images (rollback)
                 log.warn("Product creation failed, rolling back uploaded images: {}", e.getMessage());
-                for (String uploadedUrl : imageUrls) {
-                    boolean deleted = imageUploadService.deleteImage(uploadedUrl);
-                    if (deleted) {
-                        log.info("Successfully deleted image during rollback: {}", uploadedUrl);
-                    } else {
-                        log.error("Failed to delete image during rollback: {}", uploadedUrl);
-                    }
-                }
+                imageUrls.forEach(imageUploadService::deleteQuietly);
                 
                 // Re-throw the exception to be handled by outer catch block
                 throw e;
@@ -266,60 +248,31 @@ public class ProductController {
             // If new images are provided, upload them
             if (images != null && images.length > 0) {
                 List<String> newImageUrls = new ArrayList<>();
-                
-                for (MultipartFile image : images) {
-                    Map<String, String> uploadResult = imageUploadService.uploadAndCompressImage(
-                        image, 
-                        ImageUploadService.ImageType.PRODUCT, 
-                        null
-                    );
-                    
-                    if ("success".equals(uploadResult.get("status"))) {
-                        newImageUrls.add(uploadResult.get("imageUrl"));
-                    } else {
-                        // If any image fails, delete already uploaded images
-                        for (String uploadedUrl : newImageUrls) {
-                            imageUploadService.deleteImage(uploadedUrl);
-                        }
-                        return ResponseEntity.badRequest().body(Map.of(
-                            "status", "error",
-                            "message", "Gagal mengupload gambar: " + uploadResult.get("message")
-                        ));
+                try {
+                    for (MultipartFile image : images) {
+                        newImageUrls.add(imageUploadService.store(image, ImageUploadService.ImageType.PRODUCT));
                     }
+                } catch (RuntimeException e) {
+                    newImageUrls.forEach(imageUploadService::deleteQuietly);
+                    throw e;
                 }
                 
-                // Combine existing images with new images
+                // Gambar yang dipertahankan (existingImageUrls) + gambar baru; yang tidak dikirim akan dihapus
+                // oleh service setelah commit (hanya jika memang milik produk ini).
                 List<String> allImageUrls = new ArrayList<>();
-                
-                // Add existing images if provided
                 if (productUpdateDTO.getExistingImageUrls() != null) {
                     allImageUrls.addAll(productUpdateDTO.getExistingImageUrls());
                 }
-                
-                // Add new images
                 allImageUrls.addAll(newImageUrls);
-                
-                // Set combined image URLs
                 productUpdateDTO.setImageUrls(allImageUrls);
                 
                 try {
-                    // Update product in database
                     ProductDTO updatedProduct = productService.updateProduct(productId, productUpdateDTO);
                     return ResponseEntity.ok(updatedProduct);
-                    
                 } catch (Exception e) {
                     // If product update fails, delete newly uploaded images (rollback)
                     log.warn("Product update failed, rolling back newly uploaded images: {}", e.getMessage());
-                    for (String uploadedUrl : newImageUrls) {
-                        boolean deleted = imageUploadService.deleteImage(uploadedUrl);
-                        if (deleted) {
-                            log.info("Successfully deleted image during rollback: {}", uploadedUrl);
-                        } else {
-                            log.error("Failed to delete image during rollback: {}", uploadedUrl);
-                        }
-                    }
-                    
-                    // Re-throw the exception to be handled by outer catch block
+                    newImageUrls.forEach(imageUploadService::deleteQuietly);
                     throw e;
                 }
             } else {

@@ -13,6 +13,9 @@ import com.TryCatch.NusaCart.entity.UserEntity;
 
 @Repository
 public interface UserRepository extends JpaRepository<UserEntity, Integer> {
+
+    boolean existsByProfilePicture(String profilePicture);
+
     // Mencari user berdasarkan email (untuk login dan validasi)
     Optional<UserEntity> findByEmail(String email);
 

@@ -11,6 +11,9 @@ import com.TryCatch.NusaCart.entity.UserEntity;
 
 @Repository
 public interface TokoRepository extends JpaRepository<TokoEntity, Integer> {
+
+    boolean existsByProfilePictureToko(String profilePictureToko);
+
     // Find store by ID
     Optional<TokoEntity> findByIdToko(Integer idToko);
     

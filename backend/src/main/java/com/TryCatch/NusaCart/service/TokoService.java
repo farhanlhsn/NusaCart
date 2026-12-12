@@ -35,6 +35,12 @@ public class TokoService {
     
     @Autowired
     private UserService userService;
+
+    @Autowired
+    private ImageUploadService imageUploadService;
+
+    @Autowired
+    private ImageReferenceService imageReferenceService;
     
     public TokoService(TokoRepository tokoRepository, UserRepository userRepository, UserService userService) {
         this.tokoRepository = tokoRepository;
@@ -168,7 +174,7 @@ public class TokoService {
         toko.setSeller(currentUser);
         toko.setNoTelpToko(tokoCreateDTO.getNoTelpToko());
         toko.setEmailToko(tokoCreateDTO.getEmailToko());
-        toko.setProfilePictureToko(tokoCreateDTO.getProfilePictureToko());
+        toko.setProfilePictureToko(validatedStoreImage(tokoCreateDTO.getProfilePictureToko(), null));
         
         TokoEntity savedToko = tokoRepository.save(toko);
         log.info("Store created with ID: {}", savedToko.getIdToko());
@@ -226,7 +232,13 @@ public class TokoService {
         }
         
         if (tokoUpdateDTO.getProfilePictureToko() != null) {
-            toko.setProfilePictureToko(tokoUpdateDTO.getProfilePictureToko());
+            String oldImage = toko.getProfilePictureToko();
+            String newImage = validatedStoreImage(tokoUpdateDTO.getProfilePictureToko(), oldImage);
+            toko.setProfilePictureToko(newImage);
+            // Hanya foto toko ini sendiri yang dihapus, dan baru setelah commit
+            if (oldImage != null && !oldImage.equals(newImage)) {
+                imageUploadService.deleteAfterCommit(List.of(oldImage));
+            }
         }
         
         toko.setUpdatedAt(LocalDateTime.now());
@@ -237,6 +249,19 @@ public class TokoService {
         return new TokoDTO(updatedToko);
     }
     
+    /**
+     * URL foto toko dari klien harus file milik server di /uploads/stores/ yang belum dipakai entitas
+     * lain (atau sudah foto toko ini). Nilai kosong berarti tanpa foto.
+     */
+    private String validatedStoreImage(String url, String currentImage) {
+        if (url == null || url.isBlank()) {
+            return null;
+        }
+        imageReferenceService.requireClientUrl(
+                url, ImageUploadService.ImageType.STORE, currentImage, "URL foto toko tidak valid");
+        return url;
+    }
+
     // Delete a store
     @Transactional
     public Map<String, String> deleteToko(Integer idToko) {

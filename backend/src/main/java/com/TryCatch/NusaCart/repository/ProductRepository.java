@@ -19,6 +19,9 @@ import com.TryCatch.NusaCart.enums.GeneralCategory;
 public interface ProductRepository extends JpaRepository<ProductEntity, Integer> {
     
     Optional<ProductEntity> findByProductId(Integer productId);
+
+    @Query("select count(p) > 0 from ProductEntity p join p.imageUrls u where u = :url")
+    boolean existsByImageUrl(@Param("url") String url);
     
     List<ProductEntity> findByToko(TokoEntity toko);
     
