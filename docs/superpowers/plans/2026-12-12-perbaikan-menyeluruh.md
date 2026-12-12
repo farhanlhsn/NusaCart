@@ -191,7 +191,7 @@ Test baru di `backend/src/test/java/com/TryCatch/NusaCart/...` dan `backend/src/
 
 # TAHAP 1: Keamanan & bug kritis
 
-### Tugas 1: Konfigurasi berbasis env & infrastruktur test backend
+### Task 1: Konfigurasi berbasis env & infrastruktur test backend
 
 **Temuan:** SEC-02, SEC-03, SEC-06, SEC-27, ENG-01, ENG-03, BE-56 (bagian dokumentasi), ENG-17 (sisi backend: show-sql/DEBUG).
 
@@ -217,7 +217,7 @@ Test baru di `backend/src/test/java/com/TryCatch/NusaCart/...` dan `backend/src/
 - [ ] **Step 4:** `mvn -q -B test`. Harapan: LULUS. Lalu cek `grep -rn "Atmin\|NusaCart@OTP\|Sinergi Bangun\|213\.210" backend/src` → kosong.
 - [ ] **Step 5: Commit** `[Tahap 1] Pindahkan rahasia ke env dan tambah profil test H2`.
 
-### Tugas 2: Aturan keamanan per method, peran ADMIN, dan format error seragam
+### Task 2: Aturan keamanan per method, peran ADMIN, dan format error seragam
 
 **Temuan:** SEC-04 (aturan), SEC-05 (aturan), SEC-21, SEC-23, SEC-24, SEC-25, SEC-28, SEC-32, API-02, API-03 (aturan), API-05, API-28, API-24 (sisi backend), BE-33, BE-45 (hardening opsional), ENG-02, ENG-11, ENG-12, FEAT-06.
 
@@ -253,7 +253,7 @@ Test baru di `backend/src/test/java/com/TryCatch/NusaCart/...` dan `backend/src/
 - [ ] **Step 4:** `mvn -q -B test`. Harapan: LULUS.
 - [ ] **Step 5: Commit** `[Tahap 1] Aturan keamanan per method, peran ADMIN, format error seragam`.
 
-### Tugas 3: OTP aman, lupa password 3 langkah, dan registrasi bertoken
+### Task 3: OTP aman, lupa password 3 langkah, dan registrasi bertoken
 
 **Temuan:** SEC-01, SEC-08, SEC-13, SEC-15, SEC-16, SEC-33 (bagian OTP), API-04, API-22, ENG-09.
 
@@ -289,7 +289,7 @@ Test baru di `backend/src/test/java/com/TryCatch/NusaCart/...` dan `backend/src/
 - [ ] **Step 5:** `mvn -q -B test`. Harapan: LULUS. Cek `grep -rn "new Random()" backend/src/main` → kosong.
 - [ ] **Step 6: Commit** `[Tahap 1] OTP aman, reset password 3 langkah, registrasi bertoken`.
 
-### Tugas 4: Sesi & token, perubahan profil lewat OTP, rate limit
+### Task 4: Sesi & token, perubahan profil lewat OTP, rate limit
 
 **Temuan:** SEC-09, SEC-14, SEC-17, SEC-18, SEC-19, SEC-20, SEC-29, SEC-33 (refresh token), API-21, FE-43 (sisi backend).
 
@@ -332,7 +332,7 @@ Test baru di `backend/src/test/java/com/TryCatch/NusaCart/...` dan `backend/src/
 - [ ] **Step 4:** `mvn -q -B test`. Harapan: LULUS.
 - [ ] **Step 5: Commit** `[Tahap 1] Pencabutan sesi, cookie aman, perubahan profil via OTP, rate limit`.
 
-### Tugas 5: Upload gambar aman
+### Task 5: Upload gambar aman
 
 **Temuan:** SEC-07, SEC-26, SEC-34, API-01, API-19, API-20, API-37, BE-50, BE-51, FE-07 (sisi backend).
 
@@ -366,7 +366,7 @@ Test baru di `backend/src/test/java/com/TryCatch/NusaCart/...` dan `backend/src/
 
 # TAHAP 2: Alur transaksi & integritas data
 
-### Tugas 6: Inti pesanan: status, checkout per toko, stok atomik, promo
+### Task 6: Inti pesanan: status, checkout per toko, stok atomik, promo
 
 **Temuan:** SEC-11, SEC-12, BE-01, BE-02, BE-03, BE-04, BE-06, BE-14, BE-18 (order), BE-21, BE-25, BE-31 (catatan: tipe tetap Double, pembulatan eksplisit ke rupiah bulat), BE-37, BE-46 (urutan riwayat), BE-48, BE-49, BE-57, API-09, API-11, FE-14 (sisi backend), ENG-10 (enum status), ENG-14.
 
@@ -428,7 +428,7 @@ Test baru di `backend/src/test/java/com/TryCatch/NusaCart/...` dan `backend/src/
 - [ ] **Step 4:** `mvn -q -B test`. Harapan: LULUS.
 - [ ] **Step 5: Commit** `[Tahap 2] Siklus pesanan per toko, stok atomik, promo dan status aman`.
 
-### Tugas 7: Pesanan seller, tracking, dan pembatalan otomatis
+### Task 7: Pesanan seller, tracking, dan pembatalan otomatis
 
 **Temuan:** BE-07, BE-16, BE-36, BE-55 (sebagian: kurir + resi dimodelkan; ongkir di luar cakupan), SEC-10, API-13, API-23, FE-13 (sisi backend), FEAT-02 (bagian yang dibutuhkan), FEAT-04.
 
@@ -457,7 +457,7 @@ Test baru di `backend/src/test/java/com/TryCatch/NusaCart/...` dan `backend/src/
 - [ ] **Step 4:** `mvn -q -B test`. Harapan: LULUS.
 - [ ] **Step 5: Commit** `[Tahap 2] Menu pesanan seller, tracking otomatis, batal otomatis pesanan tak dibayar`.
 
-### Tugas 8: Promo khusus admin
+### Task 8: Promo khusus admin
 
 **Temuan:** SEC-04 (service), BE-05, BE-12, BE-42, BE-43, API-02 (service), API-38.
 
@@ -486,7 +486,7 @@ Test baru di `backend/src/test/java/com/TryCatch/NusaCart/...` dan `backend/src/
 - [ ] **Step 4:** `mvn -q -B test`. Harapan: LULUS.
 - [ ] **Step 5: Commit** `[Tahap 2] Promo khusus admin, kode unik, nonaktif saat sudah dipakai`.
 
-### Tugas 9: Katalog: produk, keranjang, kategori, toko, wishlist
+### Task 9: Katalog: produk, keranjang, kategori, toko, wishlist
 
 **Temuan:** BE-10, BE-11, BE-17, BE-18, BE-19, BE-20, BE-23, BE-24, BE-29, BE-30, BE-32 (Cart/CartItem/Wishlist), BE-38, BE-41, BE-46 (search), BE-47, BE-52, BE-54, SEC-22, SEC-30, SEC-35, API-14, API-15, API-16 (sisi backend: endpoint yang memang dipakai), API-18, API-25 (sisi backend), API-31, API-34 (sisi backend: general categories publik), API-36 (sisi backend: pagination toko/kategori tersedia), ENG-18 (bagian N+1).
 
@@ -544,7 +544,7 @@ Test baru di `backend/src/test/java/com/TryCatch/NusaCart/...` dan `backend/src/
 - [ ] **Step 4:** `mvn -q -B test`. Harapan: LULUS.
 - [ ] **Step 5: Commit** `[Tahap 2] Perbaikan katalog, keranjang, toko, kategori, wishlist`.
 
-### Tugas 10: Ulasan, chat, alamat, analitik
+### Task 10: Ulasan, chat, alamat, analitik
 
 **Temuan:** SEC-05 (service), SEC-31, BE-08, BE-09, BE-13, BE-15, BE-22, BE-26, BE-27, BE-28, BE-34, BE-35, BE-39, BE-40, BE-44, BE-53, API-03 (service), API-07 (backend), API-08, API-12 (backend), FE-22 (sisi backend: validasi penerima).
 
@@ -605,7 +605,7 @@ Test baru di `backend/src/test/java/com/TryCatch/NusaCart/...` dan `backend/src/
 
 > Setiap tugas frontend membaca bagian **Kontrak API bersama** di atas. Bentuk respons backend yang sebenarnya bisa dicek di controller/DTO hasil Tahap 2.
 
-### Tugas 11: Fondasi frontend
+### Task 11: Fondasi frontend
 
 **Temuan:** FE-04, FE-05, FE-17, FE-18, FE-19, FE-32, FE-33, FE-34, FE-37, FE-42, FE-44, FE-45, FE-46, FE-49 (bagian global), API-24 (sisi FE), API-27, API-32, UI-003, UI-019, UI-020, UI-026, UI-050, UI-070, UI-088, ENG-06 (sisi FE), ENG-15, ENG-16 (FE), ENG-17 (FE), ENG-18 (code-splitting & lazy image).
 
@@ -704,7 +704,7 @@ Test baru di `backend/src/test/java/com/TryCatch/NusaCart/...` dan `backend/src/
 - [ ] **Step 4:** `npm run lint && npm run build && npx vitest run`. Harapan: semua LULUS; `grep -rn "localhost:6060" src` kosong. Hasil build harus terpecah per route, tanpa satu chunk > 500 KB selain vendor.
 - [ ] **Step 5: Commit** `[Tahap 3] Fondasi frontend: config env, klien API tunggal, helper UI, guard, code-splitting`.
 
-### Tugas 12: Halaman autentikasi & profil
+### Task 12: Halaman autentikasi & profil
 
 **Temuan:** FE-06, FE-08, FE-40, FE-43 (FE), FE-49, UI-018, UI-023, UI-056, UI-061, UI-082, UI-089, UI-013, UI-028, UI-029, UI-016 (EditProfile), API-10, API-22 (FE).
 
@@ -732,7 +732,7 @@ Test baru di `backend/src/test/java/com/TryCatch/NusaCart/...` dan `backend/src/
 - [ ] **Step 4:** `npm run lint && npm run build && npx vitest run`. Harapan: LULUS. Cek `grep -rn "console.log" src/components/EditProfile.jsx src/pages/UserRegisterPage.jsx` kosong.
 - [ ] **Step 5: Commit** `[Tahap 3] Alur autentikasi baru dan profil responsif`.
 
-### Tugas 13: Katalog: beranda, produk, pencarian, kategori, detail, toko, wishlist, ulasan
+### Task 13: Katalog: beranda, produk, pencarian, kategori, detail, toko, wishlist, ulasan
 
 **Temuan:** FE-09, FE-10, FE-11, FE-23, FE-28, FE-30 (bagian TokoPage), FE-38, UI-002, UI-006, UI-010, UI-014, UI-022, UI-034, UI-035, UI-036, UI-041 (label), UI-042, UI-045, UI-046, UI-048, UI-054, UI-055, UI-059, UI-060, UI-069, UI-073, UI-074, UI-084, UI-085, UI-086, API-06, API-15, API-16, API-17, API-18, API-25, API-34, API-36.
 
@@ -783,7 +783,7 @@ Test baru di `backend/src/test/java/com/TryCatch/NusaCart/...` dan `backend/src/
 - [ ] **Step 4:** `npm run lint && npm run build && npx vitest run`. Harapan: LULUS. Cek `grep -rn "unsplash" src` kosong.
 - [ ] **Step 5: Commit** `[Tahap 3] Perbaikan halaman katalog, toko, wishlist, dan ulasan`.
 
-### Tugas 14: Keranjang, checkout, pembayaran transfer manual, riwayat pesanan, alamat
+### Task 14: Keranjang, checkout, pembayaran transfer manual, riwayat pesanan, alamat
 
 **Temuan:** FE-01, FE-02, FE-03, FE-14, FE-15, FE-20, FE-24, FE-25, FE-26, FE-27, FE-31, FE-35, FE-39, FE-47, UI-001, UI-007, UI-008, UI-009, UI-025, UI-037, UI-038, UI-039, UI-040 (hardening ringan), UI-043, UI-058, UI-062 (AddressModal), UI-087, API-09 (FE), API-11 (FE), API-29, API-35.
 
@@ -841,7 +841,7 @@ Test baru di `backend/src/test/java/com/TryCatch/NusaCart/...` dan `backend/src/
 - [ ] **Step 4:** `npm run lint && npm run build && npx vitest run`. Harapan: LULUS.
 - [ ] **Step 5: Commit** `[Tahap 3] Keranjang, checkout, pembayaran transfer manual, dan riwayat pesanan`.
 
-### Tugas 15: Dashboard seller dipecah + menu Pesanan + halaman admin promo
+### Task 15: Dashboard seller dipecah + menu Pesanan + halaman admin promo
 
 **Temuan:** FE-13, FE-16, FE-29, FE-41, UI-004, UI-012, UI-030, UI-051, UI-052, UI-053, UI-063, UI-064, UI-065, API-07 (FE), API-14 (FE), API-20 (FE), API-30, API-33, API-37 (FE), API-26, FE-07 (FE), ENG-13.
 
@@ -879,7 +879,7 @@ Test baru di `backend/src/test/java/com/TryCatch/NusaCart/...` dan `backend/src/
 - [ ] **Step 4:** `npm run lint && npm run build && npx vitest run`. Harapan: LULUS. Cek `wc -l src/features/seller/*.jsx`: tidak ada file > 400 baris.
 - [ ] **Step 5: Commit** `[Tahap 3] Dashboard seller modular dengan menu Pesanan, halaman admin promo`.
 
-### Tugas 16: Chat
+### Task 16: Chat
 
 **Temuan:** FE-12, FE-21 (catatan verifikator: state input hilang saat re-render), FE-22, FE-30, UI-005, UI-031, UI-032, UI-033, UI-067, UI-083, API-12 (FE).
 
@@ -912,7 +912,7 @@ Test baru di `backend/src/test/java/com/TryCatch/NusaCart/...` dan `backend/src/
 - [ ] **Step 4:** `npm run lint && npm run build && npx vitest run`. Harapan: LULUS.
 - [ ] **Step 5: Commit** `[Tahap 3] Chat dengan daftar percakapan nyata, polling, dan input stabil`.
 
-### Tugas 17: Navigasi, halaman statis, aksesibilitas, konsistensi visual, pembersihan
+### Task 17: Navigasi, halaman statis, aksesibilitas, konsistensi visual, pembersihan
 
 **Temuan:** FE-36, FE-48 (hanya `lang`, sudah di Tugas 11; cek ulang), UI-011, UI-015, UI-016 (sisa), UI-017 (sisa modal yang belum dimigrasi), UI-021 (sudah di Tugas 13; cek ulang), UI-024, UI-027, UI-044, UI-047, UI-049, UI-057, UI-058 (sisa), UI-068, UI-071, UI-072, UI-075, UI-076, UI-077, UI-078, UI-079, UI-080, UI-081, UI-090.
 
@@ -960,7 +960,7 @@ Test baru di `backend/src/test/java/com/TryCatch/NusaCart/...` dan `backend/src/
 
 # TAHAP 4: Engineering
 
-### Tugas 18: CI, Docker Compose, dokumentasi
+### Task 18: CI, Docker Compose, dokumentasi
 
 **Temuan:** ENG-04, ENG-07, ENG-12 (dokumentasi akses Swagger), ENG-19 (bagian repo: `.DS_Store`, README frontend), ENG-08 (sebagian: `UPLOAD_DIR` terdokumentasi; file lama **tidak** dihapus dari git), ENG-05 (tidak dikerjakan karena non-tujuan spec: butuh dump skema produksi; README menjelaskan kebijakan skema aditif dan langkah adopsi Flyway).
 
