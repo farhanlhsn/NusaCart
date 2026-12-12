@@ -46,3 +46,8 @@ export function formatDate(value, { withTime = false } = {}) {
   if (!date || Number.isNaN(date.getTime())) return '';
   return (withTime ? dateTimeFormatter : dateFormatter).format(date);
 }
+
+/** Angka rating gaya Indonesia: 4.5 → "4,5", 4 → "4". */
+export function formatRating(value) {
+  return String(Number(Number(value || 0).toFixed(1))).replace('.', ',');
+}

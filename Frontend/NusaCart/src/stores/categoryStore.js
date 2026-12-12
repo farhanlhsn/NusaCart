@@ -1,11 +1,16 @@
 import { create } from 'zustand';
-import { categoryAPI } from '../services/api';
+import { categoryAPI, generalCategoryAPI, unwrap, getErrorMessage } from '../services/api';
+import { readPage } from '../utils/page';
 
-const useCategoryStore = create((set) => ({
+const useCategoryStore = create((set, get) => ({
   // State
   categories: [],
   myCategories: [],
   currentCategory: null,
+  generalCategories: [],
+  generalLoaded: false,
+  generalLoading: false,
+  generalError: null,
   loading: false,
   error: null,
   pagination: {
@@ -13,6 +18,25 @@ const useCategoryStore = create((set) => ({
     totalPages: 0,
     totalElements: 0,
     size: 10
+  },
+
+  // Kategori umum `[{value, displayName}]` dari backend (publik); sekali muat kecuali `force`.
+  fetchGeneralCategories: async ({ force = false } = {}) => {
+    const { generalCategories, generalLoading, generalLoaded } = get();
+    if (generalLoading || (!force && generalLoaded)) return generalCategories;
+    set({ generalLoading: true, generalError: null });
+    try {
+      const list = unwrap(await generalCategoryAPI.getAll());
+      const generalCategories = Array.isArray(list) ? list : [];
+      set({ generalCategories, generalLoaded: true, generalLoading: false });
+      return generalCategories;
+    } catch (error) {
+      set({
+        generalError: getErrorMessage(error, 'Kategori belum bisa dimuat. Periksa koneksi Anda lalu coba lagi.'),
+        generalLoading: false,
+      });
+      return [];
+    }
   },
 
   // Actions
@@ -25,21 +49,11 @@ const useCategoryStore = create((set) => ({
     set({ loading: true, error: null });
     try {
       const response = await categoryAPI.getAll(page, size);
-      const data = response.data;
-      
-      set({
-        categories: data.data || data.content || [],
-        pagination: {
-          currentPage: data.currentPage || page,
-          totalPages: data.totalPages || 0,
-          totalElements: data.totalElements || 0,
-          size: data.size || size
-        },
-        loading: false
-      });
+      const { items, pagination } = readPage(response, { page, size });
+      set({ categories: items, pagination, loading: false });
     } catch (error) {
       set({ 
-        error: error.response?.data?.message || 'Failed to fetch categories',
+        error: getErrorMessage(error, 'Kategori belum bisa dimuat. Periksa koneksi Anda lalu coba lagi.'),
         loading: false 
       });
     }
@@ -69,21 +83,11 @@ const useCategoryStore = create((set) => ({
     set({ loading: true, error: null });
     try {
       const response = await categoryAPI.getByTokoId(tokoId, page, size);
-      const data = response.data;
-      
-      set({
-        categories: data.data || data.content || [],
-        pagination: {
-          currentPage: data.currentPage || page,
-          totalPages: data.totalPages || 0,
-          totalElements: data.totalElements || 0,
-          size: data.size || size
-        },
-        loading: false
-      });
+      const { items, pagination } = readPage(response, { page, size });
+      set({ categories: items, pagination, loading: false });
     } catch (error) {
       set({ 
-        error: error.response?.data?.message || 'Failed to fetch categories',
+        error: getErrorMessage(error, 'Kategori belum bisa dimuat. Periksa koneksi Anda lalu coba lagi.'),
         loading: false 
       });
     }
@@ -94,18 +98,8 @@ const useCategoryStore = create((set) => ({
     set({ loading: true, error: null });
     try {
       const response = await categoryAPI.getMyCategories(page, size);
-      const data = response.data;
-      
-      set({
-        myCategories: data.data || data.content || [],
-        pagination: {
-          currentPage: data.currentPage || page,
-          totalPages: data.totalPages || 0,
-          totalElements: data.totalElements || 0,
-          size: data.size || size
-        },
-        loading: false
-      });
+      const { items, pagination } = readPage(response, { page, size });
+      set({ myCategories: items, pagination, loading: false });
     } catch (error) {
       set({ 
         error: error.response?.data?.message || 'Failed to fetch my categories',
@@ -195,6 +189,10 @@ const useCategoryStore = create((set) => ({
     categories: [],
     myCategories: [],
     currentCategory: null,
+    generalCategories: [],
+    generalLoaded: false,
+    generalLoading: false,
+    generalError: null,
     loading: false,
     error: null,
     pagination: {

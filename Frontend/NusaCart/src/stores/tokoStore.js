@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { tokoAPI } from '../services/api';
+import { tokoAPI, unwrap, getErrorMessage } from '../services/api';
+import { readPage } from '../utils/page';
 
 const useTokoStore = create((set) => ({
   // State
@@ -26,21 +27,11 @@ const useTokoStore = create((set) => ({
     set({ loading: true, error: null });
     try {
       const response = await tokoAPI.getAll(page, size);
-      const data = response.data;
-      
-      set({
-        stores: data.data || data.content || [],
-        pagination: {
-          currentPage: data.currentPage || page,
-          totalPages: data.totalPages || 0,
-          totalElements: data.totalElements || 0,
-          size: data.size || size
-        },
-        loading: false
-      });
+      const { items, pagination } = readPage(response, { page, size });
+      set({ stores: items, pagination, loading: false });
     } catch (error) {
       set({ 
-        error: error.response?.data?.message || 'Failed to fetch stores',
+        error: getErrorMessage(error, 'Toko belum bisa dimuat. Periksa koneksi Anda lalu coba lagi.'),
         loading: false 
       });
     }
@@ -48,17 +39,15 @@ const useTokoStore = create((set) => ({
 
   // Fetch store by ID
   fetchStoreById: async (id) => {
-    set({ loading: true, error: null });
+    set({ loading: true, error: null, currentStore: null });
     try {
       const response = await tokoAPI.getById(id);
-      set({
-        currentStore: response.data,
-        loading: false
-      });
-      return response.data;
+      const store = unwrap(response);
+      set({ currentStore: store, loading: false });
+      return store;
     } catch (error) {
       set({ 
-        error: error.response?.data?.message || 'Failed to fetch store',
+        error: getErrorMessage(error, 'Toko belum bisa dimuat. Periksa koneksi Anda lalu coba lagi.'),
         loading: false 
       });
       throw error;
@@ -88,20 +77,9 @@ const useTokoStore = create((set) => ({
     set({ loading: true, error: null });
     try {
       const response = await tokoAPI.search(name, page, size);
-      const data = response.data;
-      
-      set({
-        searchResults: data.data || data.content || [],
-        pagination: {
-          currentPage: data.currentPage || page,
-          totalPages: data.totalPages || 0,
-          totalElements: data.totalElements || 0,
-          size: data.size || size
-        },
-        loading: false
-      });
-      
-      return data.data || data.content || [];
+      const { items, pagination } = readPage(response, { page, size });
+      set({ searchResults: items, pagination, loading: false });
+      return items;
     } catch (error) {
       set({ 
         error: error.response?.data?.message || 'Failed to search stores',

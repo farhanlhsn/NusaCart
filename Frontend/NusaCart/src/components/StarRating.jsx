@@ -1,79 +1,89 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
+import { formatRating } from '../utils/format';
 
-const StarRating = ({ 
-  rating = 0, 
-  maxStars = 5, 
-  size = 'md', 
-  interactive = false, 
+const SIZE_CLASSES = {
+  sm: 'text-sm',
+  md: 'text-lg',
+  lg: 'text-xl',
+  xl: 'text-2xl',
+};
+
+/**
+ * Tampilan: satu elemen `role="img"` dengan label "Rating 4,5 dari 5" (bintang dekoratif disembunyikan
+ * dari pembaca layar). Mode `interactive`: radio group berisi satu radio per bintang.
+ */
+const StarRating = ({
+  rating = 0,
+  maxStars = 5,
+  size = 'md',
+  interactive = false,
   onRatingChange = null,
   showNumber = false,
-  className = ''
+  label = 'Rating',
+  className = '',
 }) => {
   const [hoverRating, setHoverRating] = useState(0);
+  const groupName = useId();
+  const sizeClass = SIZE_CLASSES[size] ?? SIZE_CLASSES.md;
+  const value = Number(rating) || 0;
 
-  const sizeClasses = {
-    sm: 'text-sm',
-    md: 'text-lg',
-    lg: 'text-xl',
-    xl: 'text-2xl'
-  };
-
-  const currentRating = interactive && hoverRating > 0 ? hoverRating : rating;
-
-  const handleClick = (starValue) => {
-    if (interactive && onRatingChange) {
-      onRatingChange(starValue);
-    }
-  };
-
-  const handleMouseEnter = (starValue) => {
-    if (interactive) {
-      setHoverRating(starValue);
-    }
-  };
-
-  const handleMouseLeave = () => {
-    if (interactive) {
-      setHoverRating(0);
-    }
-  };
-
-  return (
-    <div className={`flex items-center space-x-1 ${className}`}>
-      <div className="flex">
-        {[...Array(maxStars)].map((_, index) => {
+  if (interactive) {
+    const shown = hoverRating > 0 ? hoverRating : value;
+    return (
+      <div role="radiogroup" aria-label={label} className={`flex items-center ${className}`}>
+        {Array.from({ length: maxStars }, (_, index) => {
           const starValue = index + 1;
-          const isFilled = starValue <= currentRating;
-          
           return (
-            <button
-              key={index}
-              type={interactive ? 'button' : undefined}
-              onClick={() => handleClick(starValue)}
-              onMouseEnter={() => handleMouseEnter(starValue)}
-              onMouseLeave={handleMouseLeave}
-              className={`
-                ${sizeClasses[size]} 
-                ${isFilled ? 'text-yellow-400' : 'text-gray-300'} 
-                ${interactive ? 'hover:text-yellow-400 cursor-pointer transition-colors' : ''}
-                ${interactive ? 'focus:outline-none focus:ring-2 focus:ring-blue-500 rounded' : ''}
-              `}
-              disabled={!interactive}
-              aria-label={`${starValue} star${starValue > 1 ? 's' : ''}`}
+            <label
+              key={starValue}
+              className={`${sizeClass} cursor-pointer rounded transition-colors focus-within:ring-2 focus-within:ring-blue-500 ${
+                starValue <= shown ? 'text-yellow-400' : 'text-gray-300'
+              }`}
+              onMouseEnter={() => setHoverRating(starValue)}
+              onMouseLeave={() => setHoverRating(0)}
             >
-              ★
-            </button>
+              <input
+                type="radio"
+                name={groupName}
+                value={starValue}
+                checked={Math.round(value) === starValue}
+                onChange={() => onRatingChange?.(starValue)}
+                className="sr-only"
+                aria-label={`${starValue} dari ${maxStars} bintang`}
+              />
+              <span aria-hidden="true">★</span>
+            </label>
           );
         })}
       </div>
-      
-      {showNumber && (
-        <span className={`text-gray-600 ${sizeClasses[size]} ml-2`}>
-          {rating.toFixed(1)}
-        </span>
-      )}
+    );
+  }
+
+  return (
+    <div className={`flex items-center gap-1 ${className}`}>
+      <span role="img" aria-label={`Rating ${formatRating(value)} dari ${maxStars}`} className={`flex ${sizeClass}`}>
+        {Array.from({ length: maxStars }, (_, index) => {
+          const starValue = index + 1;
+          const full = value >= starValue;
+          const half = !full && value >= starValue - 0.5;
+          return (
+            <span key={starValue} aria-hidden="true" className="relative inline-block text-gray-300">
+              ★
+              {(full || half) && (
+                <span
+                  className="absolute inset-y-0 left-0 overflow-hidden text-yellow-400"
+                  style={{ width: full ? '100%' : '50%' }}
+                >
+                  ★
+                </span>
+              )}
+            </span>
+          );
+        })}
+      </span>
+      {showNumber && <span className={`ml-1 text-gray-600 ${sizeClass}`}>{formatRating(value)}</span>}
     </div>
   );
 };
 
-export default StarRating; 
+export default StarRating;

@@ -1,172 +1,94 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import StarRating from './StarRating';
+import Button from './ui/Button';
 import useReviewStore from '../stores/reviewStore';
-import useAuthStore from '../stores/authStore';
+import { notify } from '../lib/notify';
 
-const ReviewForm = ({ 
-  productId, 
-  initialReview = null, 
-  onSuccess = null, 
-  onCancel = null,
-  className = ''
-}) => {
-  const [reviewForm, setReviewForm] = useState({
-    rating: initialReview?.rating || 5,
-    comment: initialReview?.comment || ''
-  });
+const MAX_LENGTH = 1000;
 
-  const { createReview, updateReview, submitting, error, clearError } = useReviewStore();
-  const { user } = useAuthStore();
-
-  useEffect(() => {
-    if (initialReview) {
-      setReviewForm({
-        rating: initialReview.rating,
-        comment: initialReview.comment
-      });
-    }
-  }, [initialReview]);
+/**
+ * Form tulis/ubah ulasan. Pesan galat backend (mis. 409 sudah mengulas, 422 pesanan belum selesai)
+ * ditampilkan apa adanya di dalam form.
+ */
+const ReviewForm = ({ productId, initialReview = null, onSuccess = null, onCancel = null, className = '' }) => {
+  const [rating, setRating] = useState(initialReview?.rating || 5);
+  const [comment, setComment] = useState(initialReview?.comment || '');
+  const [formError, setFormError] = useState('');
+  const submitting = useReviewStore((s) => s.submitting);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    clearError();
-
-    if (!user) {
-      alert('Please login to submit a review');
+    const trimmed = comment.trim();
+    if (!trimmed) {
+      setFormError('Komentar wajib diisi.');
       return;
     }
-
-    if (!reviewForm.comment.trim()) {
-      alert('Please enter a comment');
-      return;
-    }
-
+    setFormError('');
+    const { createReview, updateReview } = useReviewStore.getState();
     try {
       if (initialReview) {
-        // Update existing review
-        await updateReview(initialReview.reviewId, {
-          productId: productId,
-          userId: user.userId,
-          rating: reviewForm.rating,
-          comment: reviewForm.comment.trim()
-        });
+        await updateReview(initialReview.reviewId, { productId, rating, comment: trimmed });
+        notify.success('Ulasan diperbarui.');
       } else {
-        // Create new review
-        await createReview({
-          productId: productId,
-          userId: user.userId,
-          rating: reviewForm.rating,
-          comment: reviewForm.comment.trim()
-        });
+        await createReview({ productId, rating, comment: trimmed });
+        notify.success('Ulasan terkirim. Terima kasih!');
       }
-
-      // Reset form
-      setReviewForm({ rating: 5, comment: '' });
-      
-      // Call success callback to trigger parent component refresh
-      if (onSuccess) {
-        onSuccess({
-          action: initialReview ? 'updated' : 'created',
-          review: {
-            productId,
-            rating: reviewForm.rating,
-            comment: reviewForm.comment.trim()
-          }
-        });
-      }
-    } catch (error) {
-      console.error('Failed to submit review:', error);
-    }
-  };
-
-  const handleCancel = () => {
-    setReviewForm({ rating: 5, comment: '' });
-    clearError();
-    if (onCancel) {
-      onCancel();
+      onSuccess?.({ action: initialReview ? 'updated' : 'created' });
+    } catch {
+      // Pesan galat sudah disimpan store (`error`) dan dibaca di bawah.
+      setFormError(useReviewStore.getState().error || 'Ulasan belum bisa disimpan. Silakan coba lagi.');
     }
   };
 
   return (
-    <div className={`bg-white border border-gray-200 rounded-lg p-6 ${className}`}>
-      <h3 className="text-lg font-semibold text-gray-900 mb-4">
-        {initialReview ? 'Edit Your Review' : 'Write a Review'}
-      </h3>
+    <form
+      onSubmit={handleSubmit}
+      className={`space-y-4 rounded-lg border border-gray-200 bg-white p-6 ${className}`}
+      aria-label={initialReview ? 'Ubah ulasan' : 'Tulis ulasan'}
+    >
+      <h3 className="text-lg font-semibold text-gray-900">{initialReview ? 'Ubah Ulasan Anda' : 'Tulis Ulasan'}</h3>
 
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {/* Rating */}
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2">
-            Rating *
-          </label>
-          <StarRating
-            rating={reviewForm.rating}
-            interactive={true}
-            onRatingChange={(rating) => setReviewForm(prev => ({ ...prev, rating }))}
-            size="lg"
-          />
-          <p className="text-xs text-gray-500 mt-1">
-            Click to rate from 1 to 5 stars
-          </p>
-        </div>
+      <div>
+        <p className="mb-2 block text-sm font-medium text-gray-700">
+          Rating
+        </p>
+        <StarRating rating={rating} interactive onRatingChange={setRating} size="lg" label="Rating produk" />
+      </div>
 
-        {/* Comment */}
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2">
-            Your Review *
-          </label>
-          <textarea
-            value={reviewForm.comment}
-            onChange={(e) => setReviewForm(prev => ({ ...prev, comment: e.target.value }))}
-            rows={4}
-            className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-vertical"
-            placeholder="Share your experience with this product. What did you like or dislike?"
-            required
-            maxLength={1000}
-          />
-          <p className="text-xs text-gray-500 mt-1">
-            {reviewForm.comment.length}/1000 characters
-          </p>
-        </div>
+      <div>
+        <label htmlFor="isi-ulasan" className="mb-2 block text-sm font-medium text-gray-700">
+          Ulasan Anda
+        </label>
+        <textarea
+          id="isi-ulasan"
+          value={comment}
+          onChange={(e) => setComment(e.target.value)}
+          rows={4}
+          maxLength={MAX_LENGTH}
+          className="w-full resize-y rounded-lg border border-gray-300 px-3 py-2 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-blue-500"
+          placeholder="Ceritakan pengalaman Anda dengan produk ini."
+        />
+        <p className="mt-1 text-xs text-gray-500">
+          {comment.length}/{MAX_LENGTH} karakter
+        </p>
+      </div>
 
-        {/* Error Message */}
-        {error && (
-          <div className="bg-red-50 border border-red-200 rounded-lg p-3">
-            <p className="text-red-600 text-sm">{error}</p>
-          </div>
-        )}
+      {formError && (
+        <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-600">
+          {formError}
+        </p>
+      )}
 
-        {/* Buttons */}
-        <div className="flex space-x-3 pt-2">
-          <button
-            type="submit"
-            disabled={submitting || !reviewForm.comment.trim()}
-            className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed font-medium transition-colors"
-          >
-            {submitting ? (
-              <span className="flex items-center">
-                <svg className="animate-spin -ml-1 mr-2 h-4 w-4 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                </svg>
-                Submitting...
-              </span>
-            ) : (
-              initialReview ? 'Update Review' : 'Submit Review'
-            )}
-          </button>
-          
-          <button
-            type="button"
-            onClick={handleCancel}
-            className="bg-gray-300 text-gray-700 px-6 py-2 rounded-lg hover:bg-gray-400 font-medium transition-colors"
-          >
-            Cancel
-          </button>
-        </div>
-      </form>
-    </div>
+      <div className="flex gap-3 pt-2">
+        <Button type="submit" loading={submitting} disabled={!comment.trim()}>
+          {initialReview ? 'Simpan Perubahan' : 'Kirim Ulasan'}
+        </Button>
+        <Button type="button" variant="secondary" onClick={onCancel ?? undefined}>
+          Batal
+        </Button>
+      </div>
+    </form>
   );
 };
 
-export default ReviewForm; 
+export default ReviewForm;

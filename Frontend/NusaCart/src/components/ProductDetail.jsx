@@ -1,202 +1,139 @@
-import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import useProductStore from '../stores/productStore';
-import useCartStore from '../stores/cartStore';
-import useAuthStore from '../stores/authStore';
-import useWishlistStore from '../stores/wishlistStore';
 import useReviewStore from '../stores/reviewStore';
-import useOrderStore from '../stores/orderStore';
+import useShopActions from '../hooks/useShopActions';
 import ReviewSection from './ReviewSection';
 import StarRating from './StarRating';
 import ChatButton from './ChatButton';
+import Button from './ui/Button';
+import ErrorState from './ui/ErrorState';
 import { assetUrl } from '../config';
+import { formatRupiah } from '../utils/format';
+import placeholder from '../assets/product-placeholder.svg';
+
+const NO_REVIEWS = [];
+
+const useProductId = () => {
+  const { id } = useParams();
+  const numeric = Number(id);
+  return Number.isInteger(numeric) && numeric > 0 ? numeric : null;
+};
 
 const ProductDetail = () => {
-  const { id } = useParams();
+  const productId = useProductId();
   const navigate = useNavigate();
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
   const [quantity, setQuantity] = useState(1);
-  const [reviewsUpdated, setReviewsUpdated] = useState(false);
-  
-  const { 
-    currentProduct, 
-    loading, 
-    error, 
-    fetchProductById
-  } = useProductStore();
 
-  const { addProductToCart, loading: cartLoading } = useCartStore();
-  const { user } = useAuthStore();
-  const { 
-    addToWishlist, 
-    removeFromWishlist, 
-    isInWishlist, 
-    fetchWishlist,
-    loading: wishlistLoading 
-  } = useWishlistStore();
-  
-  const { 
-    getReviewsByProduct, 
-    getAverageRating,
-    fetchReviewsByProduct
-  } = useReviewStore();
-  
-  const { fetchOrders } = useOrderStore();
+  const { currentProduct, loading, error, fetchProductById } = useProductStore();
+  const loadedReviews = useReviewStore((s) => s.productReviews[String(productId)]);
+  const reviewsLoaded = loadedReviews !== undefined;
+  const reviews = loadedReviews ?? NO_REVIEWS;
+  const { addToCart, toggleWishlist, busyId } = useShopActions();
+
+  const load = useCallback(() => {
+    setSelectedImageIndex(0);
+    setQuantity(1);
+    return fetchProductById(productId).catch(() => {});
+  }, [productId, fetchProductById]);
 
   useEffect(() => {
-    
-    if (!id) {
-      console.error('No id parameter found in URL');
+    if (productId === null) {
       navigate('/products', { replace: true });
       return;
     }
-    
-    const numericId = parseInt(id);
-    if (isNaN(numericId) || numericId <= 0) {
-      console.error('Invalid id parameter:', id);
-      navigate('/products', { replace: true });
-      return;
-    }
-    
-    
-    Promise.all([
-      fetchProductById(numericId),
-      fetchReviewsByProduct(numericId)
-    ]).catch(error => {
-      console.error('Error fetching data:', error);
-    });
-  }, [id, fetchProductById, fetchReviewsByProduct, navigate]);
+    load();
+  }, [productId, load, navigate]);
 
-  useEffect(() => {
-    if (user?.userId) {
-      fetchWishlist(user.userId);
-      fetchOrders(); 
-    }
-  }, [user?.userId, fetchWishlist, fetchOrders]);
-
-  const numericId = parseInt(id);
-  const reviews = (id && !isNaN(numericId)) ? getReviewsByProduct(numericId) || [] : [];
-  const averageRating = (id && !isNaN(numericId)) ? getAverageRating(numericId) || 0 : 0;
-
-  useEffect(() => {
-    if (reviews && reviews.length > 0) {
-      setReviewsUpdated(true);
-      const timer = setTimeout(() => {
-        setReviewsUpdated(false);
-      }, 1000); 
-      
-      return () => clearTimeout(timer);
-    }
-  }, [reviews?.length, averageRating]); 
-
-  const handleAddToCart = async () => {
-    if (!user) {
-      navigate('/login');
-      return;
-    }
-
-    try {
-      await addProductToCart(currentProduct.productId, quantity);
-      alert('Product added to cart successfully!');
-    } catch (error) {
-      alert(error.message || 'Failed to add to cart');
-    }
-  };
-
-  const handleAddToWishlist = async () => {
-    if (!user) {
-      navigate('/login');
-      return;
-    }
-
-    try {
-      if (isInWishlist(currentProduct.productId)) {
-        await removeFromWishlist(currentProduct.productId);
-      } else {
-        await addToWishlist(currentProduct.productId);
-      }
-    } catch (error) {
-      alert(error.message || 'Failed to update wishlist');
-    }
-  };
-
-  const formatPrice = (price) => {
-    return new Intl.NumberFormat('id-ID', {
-      style: 'currency',
-      currency: 'IDR'
-    }).format(price);
-  };
-
-  if (loading) {
+  if (productId === null || loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-blue-600"></div>
+      <div className="flex min-h-screen items-center justify-center" role="status">
+        <div className="h-16 w-16 animate-spin rounded-full border-b-2 border-blue-600" />
+        <span className="sr-only">Memuat produk...</span>
       </div>
     );
   }
 
-  if (error) {
+  if (error || !currentProduct) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-center">
-          <p className="text-red-600 text-xl mb-4">{error}</p>
-          <button
-            onClick={() => navigate(-1)}
-            className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700"
-          >
-            Go Back
-          </button>
+      <div className="mx-auto flex min-h-[60vh] max-w-xl items-center px-4">
+        <div className="w-full">
+          <ErrorState
+            title="Produk tidak dapat ditampilkan"
+            message={error || 'Produk tidak ditemukan.'}
+            onRetry={load}
+          />
+          <div className="mt-4 text-center">
+            <Button variant="secondary" onClick={() => navigate(-1)}>
+              Kembali
+            </Button>
+          </div>
         </div>
       </div>
     );
   }
 
-  if (!currentProduct) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <p className="text-gray-600 text-xl">Product not found</p>
-      </div>
-    );
-  }
+  const product = currentProduct;
+  const active = product.isActive !== false;
+  const inStock = (product.stock ?? 0) > 0;
+  const canBuy = active && inStock;
+  const busy = busyId === product.productId;
+  const images = Array.isArray(product.imageUrls) ? product.imageUrls : [];
+  const ratingCount = reviewsLoaded ? reviews.length : product.ratingCount || 0;
+  const ratingAvg = reviewsLoaded
+    ? reviews.length > 0
+      ? reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length
+      : null
+    : product.ratingAvg;
+  const wishlisted = Boolean(product.isWishlisted);
+  const fallbackImage = (e) => {
+    if (!e.currentTarget.src.endsWith(placeholder)) e.currentTarget.src = placeholder;
+  };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 py-8">
-      {/* Breadcrumbs */}
-      <div className="flex items-center space-x-2 text-sm text-gray-600 mb-6">
-        <button onClick={() => navigate('/')} className="hover:text-red-600 cursor-pointer transition-colors">Beranda</button>
-        <span>|</span>
-        <button onClick={() => navigate('/products')} className="hover:text-red-600 cursor-pointer transition-colors">Produk</button>
-        <span>|</span>
-        <span className="text-red-600 font-medium">{currentProduct.productName}</span>
-      </div>
-      {/* End Breadcrumbs */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-        {/* Product Images */}
+    <div className="mx-auto max-w-7xl px-4 py-8">
+      <nav aria-label="Breadcrumb" className="mb-6 flex flex-wrap items-center gap-x-2 text-sm text-gray-600">
+        <Link to="/" className="transition-colors hover:text-red-600">
+          Beranda
+        </Link>
+        <span aria-hidden="true">|</span>
+        <Link to="/products" className="transition-colors hover:text-red-600">
+          Produk
+        </Link>
+        <span aria-hidden="true">|</span>
+        <span className="font-medium text-red-600">{product.productName}</span>
+      </nav>
+
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
         <div className="space-y-4">
-          <div className="aspect-square rounded-lg overflow-hidden bg-gray-100">
+          <div className="aspect-square overflow-hidden rounded-lg bg-gray-100">
             <img
-              src={currentProduct.imageUrls?.[selectedImageIndex] 
-                ? assetUrl(currentProduct.imageUrls[selectedImageIndex])
-                : '/placeholder-image.png'}
-              alt={currentProduct.productName}
-              className="w-full h-full object-cover"
+              src={images[selectedImageIndex] ? assetUrl(images[selectedImageIndex]) : placeholder}
+              alt={product.productName}
+              className={`h-full w-full object-cover ${active ? '' : 'opacity-60'}`}
+              onError={fallbackImage}
             />
           </div>
-          
-          {currentProduct.imageUrls && currentProduct.imageUrls.length > 1 && (
+
+          {images.length > 1 && (
             <div className="flex space-x-2 overflow-x-auto">
-              {currentProduct.imageUrls.map((url, index) => (
+              {images.map((url, index) => (
                 <button
-                  key={index}
+                  key={url + index}
+                  type="button"
                   onClick={() => setSelectedImageIndex(index)}
-                  className={`flex-shrink-0 w-20 h-20 rounded-lg overflow-hidden border-2 ${
+                  aria-label={`Lihat foto ${index + 1}`}
+                  className={`h-20 w-20 flex-shrink-0 overflow-hidden rounded-lg border-2 ${
                     selectedImageIndex === index ? 'border-blue-600' : 'border-gray-200'
                   }`}
                 >
-                  <img loading="lazy"
+                  <img
+                    loading="lazy"
                     src={assetUrl(url)}
-                    alt={`${currentProduct.productName} ${index + 1}`}
-                    className="w-full h-full object-cover"
+                    alt=""
+                    className="h-full w-full object-cover"
+                    onError={fallbackImage}
                   />
                 </button>
               ))}
@@ -204,140 +141,139 @@ const ProductDetail = () => {
           )}
         </div>
 
-        {/* Product Info */}
         <div className="space-y-6">
           <div>
-            <h1 className="text-3xl font-bold text-gray-900 mb-2">
-              {currentProduct.productName}
-            </h1>
-            
-            <div className="flex items-center space-x-4 mb-4">
-              <div className={`flex items-center space-x-1 transition-all duration-500 ${
-                reviewsUpdated ? 'scale-105 text-green-600' : ''
-              }`}>
-                <StarRating rating={averageRating} showNumber={true} />
-                <span className="text-gray-600 ml-2">
-                  ({reviews?.length || 0} review{(reviews?.length || 0) !== 1 ? 's' : ''})
+            <h1 className="mb-2 text-3xl font-bold text-gray-900">{product.productName}</h1>
+
+            {!active && (
+              <p role="status" className="mb-3 rounded-lg bg-gray-100 px-4 py-3 font-medium text-gray-700">
+                Produk tidak tersedia
+              </p>
+            )}
+
+            <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+              {ratingCount > 0 && ratingAvg !== null ? (
+                <div className="flex items-center gap-2">
+                  <StarRating rating={ratingAvg} showNumber />
+                  <span className="text-gray-600">({ratingCount} ulasan)</span>
+                </div>
+              ) : (
+                <span className="text-gray-500">Belum ada ulasan</span>
+              )}
+              <span className="text-gray-400" aria-hidden="true">
+                |
+              </span>
+              <span className="text-sm text-gray-600">{product.terjual || 0} terjual</span>
+              {active && (
+                <span
+                  className={`rounded-full px-2 py-1 text-sm ${
+                    inStock ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
+                  }`}
+                >
+                  {inStock ? 'Stok tersedia' : 'Stok habis'}
                 </span>
-              </div>
-              
-              <span className="text-gray-400">|</span>
-              
-              <span className="text-sm text-gray-600">
-                {currentProduct.terjual || 0} terjual
-              </span>
-              
-              <span className="text-gray-400">|</span>
-              
-              <span className={`px-2 py-1 rounded-full text-sm ${
-                currentProduct.stock > 0 
-                  ? 'bg-green-100 text-green-800' 
-                  : 'bg-red-100 text-red-800'
-              }`}>
-                {currentProduct.stock > 0 ? 'In Stock' : 'Out of Stock'}
-              </span>
+              )}
             </div>
-            
-            <p className="text-4xl font-bold text-blue-600 mb-4">
-              {formatPrice(currentProduct.price)}
+
+            <p className="mb-4 text-4xl font-bold text-blue-600">{formatRupiah(product.price)}</p>
+          </div>
+
+          <div>
+            <h2 className="mb-2 text-lg font-semibold">Deskripsi</h2>
+            <p className="whitespace-pre-line leading-relaxed text-gray-700">
+              {product.description || 'Belum ada deskripsi.'}
             </p>
           </div>
 
           <div>
-            <h3 className="text-lg font-semibold mb-2">Deskripsi</h3>
-            <p className="text-gray-700 leading-relaxed">
-              {currentProduct.description || 'No description available.'}
-            </p>
-          </div>
-
-          <div>
-            <h3 className="text-lg font-semibold mb-2">Informasi Toko</h3>
+            <h2 className="mb-2 text-lg font-semibold">Informasi Toko</h2>
             <p className="text-gray-700">
-              <span className="font-medium">Toko:</span> <button onClick={() => navigate(`/toko/${currentProduct.idToko}`)} className="text-blue-600 hover:underline">{currentProduct.tokoName}</button>
+              <span className="font-medium">Toko:</span>{' '}
+              <Link to={`/toko/${product.idToko}`} className="text-blue-600 hover:underline">
+                {product.tokoName}
+              </Link>
             </p>
-            {currentProduct.categoryName && (
+            {product.categoryName && (
               <p className="text-gray-700">
-                <span className="font-medium">Kategori:</span> {currentProduct.categoryName}
+                <span className="font-medium">Kategori:</span> {product.categoryName}
               </p>
             )}
           </div>
 
-          {/* Quantity and Actions */}
           <div className="border-t pt-6">
-            <div className="flex items-center space-x-4 mb-6">
-              <div className="flex items-center space-x-3">
-                <label className="text-sm font-medium text-gray-700">Jumlah:</label>
-                <div className="flex items-center border rounded-lg">
+            <div className="mb-6 flex flex-wrap items-center gap-4">
+              <div className="flex items-center gap-3">
+                <span id="label-jumlah" className="text-sm font-medium text-gray-700">
+                  Jumlah:
+                </span>
+                <div className="flex items-center rounded-lg border" role="group" aria-labelledby="label-jumlah">
                   <button
-                    onClick={() => setQuantity(Math.max(1, quantity - 1))}
-                    className="px-3 py-2 hover:bg-gray-100"
-                    disabled={quantity <= 1}
+                    type="button"
+                    aria-label="Kurangi jumlah"
+                    onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                    className="px-3 py-2 hover:bg-gray-100 disabled:opacity-50"
+                    disabled={!canBuy || quantity <= 1}
                   >
                     -
                   </button>
-                  <span className="px-4 py-2 border-x">{quantity}</span>
+                  <span className="border-x px-4 py-2" aria-live="polite">
+                    {quantity}
+                  </span>
                   <button
-                    onClick={() => setQuantity(Math.min(currentProduct.stock, quantity + 1))}
-                    className="px-3 py-2 hover:bg-gray-100"
-                    disabled={quantity >= currentProduct.stock}
+                    type="button"
+                    aria-label="Tambah jumlah"
+                    onClick={() => setQuantity((q) => Math.min(product.stock, q + 1))}
+                    className="px-3 py-2 hover:bg-gray-100 disabled:opacity-50"
+                    disabled={!canBuy || quantity >= product.stock}
                   >
                     +
                   </button>
                 </div>
               </div>
-              
-              <p className="text-sm text-gray-600">
-                {currentProduct.stock} items available
-              </p>
+              {active && <p className="text-sm text-gray-600">Stok: {product.stock ?? 0}</p>}
             </div>
 
-            <div className="flex space-x-4">
-              <button
-                onClick={handleAddToCart}
-                disabled={currentProduct.stock === 0 || cartLoading}
-                className="flex-1 bg-blue-600 text-white py-3 px-6 rounded-lg hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed font-medium"
+            <div className="flex flex-wrap gap-4">
+              <Button
+                size="lg"
+                className="flex-1"
+                disabled={!canBuy}
+                loading={busy}
+                onClick={() => addToCart(product, quantity)}
               >
-                {cartLoading ? 'Menambahkan...' : 'Tambah ke Keranjang'}
-              </button>
-              
-              <button
-                onClick={handleAddToWishlist}
-                disabled={wishlistLoading}
-                className={`px-6 py-3 border-2 rounded-lg font-medium transition-all duration-200 ${
-                  isInWishlist(currentProduct.productId)
-                    ? 'border-red-500 bg-red-500 text-white hover:bg-red-600'
-                    : 'border-red-500 text-red-500 hover:bg-red-50'
-                }`}
+                {!active ? 'Produk tidak tersedia' : !inStock ? 'Stok habis' : 'Tambah ke Keranjang'}
+              </Button>
+
+              <Button
+                size="lg"
+                variant="secondary"
+                disabled={!active || busy}
+                aria-pressed={wishlisted}
+                onClick={() => toggleWishlist(product)}
+                className={wishlisted ? 'border-red-500 text-red-600' : ''}
               >
-                {wishlistLoading 
-                  ? '...' 
-                  : isInWishlist(currentProduct.productId) 
-                    ? '❤️ Di Wishlist' 
-                    : '♡ Tambah ke Wishlist'
-                }
-              </button>
+                {wishlisted ? '❤️ Di Wishlist' : '♡ Tambah ke Wishlist'}
+              </Button>
             </div>
 
-            {/* Chat with Store */}
-            <div className="mt-4 pt-4 border-t">
+            <div className="mt-4 border-t pt-4">
               <ChatButton
-                storeId={currentProduct.idToko}
-                storeName={currentProduct.tokoName}
+                storeId={product.idToko}
+                storeName={product.tokoName}
                 variant="outline"
                 className="w-full justify-center"
                 size="large"
               >
-                Chat dengan Toko {currentProduct.tokoName}
+                Chat dengan Toko {product.tokoName}
               </ChatButton>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Reviews Section */}
-      {id && !isNaN(numericId) && <ReviewSection productId={numericId} />}
+      <ReviewSection productId={productId} />
     </div>
   );
 };
 
-export default ProductDetail; 
+export default ProductDetail;

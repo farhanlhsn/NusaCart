@@ -1,5 +1,10 @@
 import { create } from 'zustand';
-import { productAPI } from '../services/api';
+import { productAPI, unwrap, getErrorMessage } from '../services/api';
+import { readPage } from '../utils/page';
+
+// Penghitung permintaan: hanya respons permintaan terbaru yang boleh mengisi state.
+let listRequestId = 0;
+let detailRequestId = 0;
 
 const useProductStore = create((set, get) => ({
   // State
@@ -28,126 +33,64 @@ const useProductStore = create((set, get) => ({
   clearError: () => set({ error: null }),
 
   // Fetch all products with pagination
-  fetchProducts: async (page = 0, size = 12) => {
-    // Ensure parameters are valid numbers
-    const validPage = Number.isInteger(page) ? page : 0;
-    const validSize = Number.isInteger(size) ? size : 12;
-    
-    set({ loading: true, error: null });
-    try {
-      const response = await productAPI.list({ page: validPage, size: validSize });
-      const data = response.data;
-      
-      const products = data.data || data.content || [];
-      
-      set({
-        products: products,
-        pagination: {
-          currentPage: data.currentPage || validPage,
-          totalPages: data.totalPages || 0,
-          totalElements: data.totalItems || data.totalElements || 0,
-          size: data.size || validSize
-        },
-        loading: false
-      });
-    } catch (error) {
-      console.error('ProductStore - Error fetching products:', error);
-      set({ 
-        error: error.response?.data?.message || 'Failed to fetch products',
-        loading: false 
-      });
-    }
-  },
+  fetchProducts: (page = 0, size = 12) => get().fetchProductsWithFilters(page, size, {}),
 
-  // Fetch products with filters
+  // Fetch products with filters. Permintaan terbaru menang: respons yang terlambat diabaikan.
   fetchProductsWithFilters: async (page = 0, size = 12, filters = {}) => {
     const validPage = Number.isInteger(page) ? page : 0;
     const validSize = Number.isInteger(size) ? size : 12;
-    
+    const requestId = ++listRequestId;
+
     set({ loading: true, error: null });
     try {
       const response = await productAPI.list({ ...filters, page: validPage, size: validSize });
-      const data = response.data;
-      
-      const products = data.data || data.content || [];
-      
-      set({
-        products: products,
-        pagination: {
-          currentPage: data.currentPage || validPage,
-          totalPages: data.totalPages || 0,
-          totalElements: data.totalItems || data.totalElements || 0,
-          size: data.size || validSize
-        },
-        loading: false
-      });
+      if (requestId !== listRequestId) return;
+      const { items, pagination } = readPage(response, { page: validPage, size: validSize });
+      set({ products: items, pagination, loading: false });
     } catch (error) {
-      console.error('ProductStore - Error fetching products with filters:', error);
-      set({ 
-        error: error.response?.data?.message || 'Failed to fetch products with filters',
-        loading: false 
-      });
+      if (requestId !== listRequestId) return;
+      set({ error: getErrorMessage(error, 'Produk belum bisa dimuat. Periksa koneksi Anda lalu coba lagi.'), loading: false });
     }
   },
 
   // Fetch product by ID
   fetchProductById: async (id) => {
-    // Validate id parameter
     if (!id || isNaN(parseInt(id))) {
-      const error = `Invalid product ID: ${id}`;
-      console.error('ProductStore -', error);
-      set({ 
-        error,
-        loading: false,
-        currentProduct: null 
-      });
+      const error = 'Produk tidak ditemukan.';
+      set({ error, loading: false, currentProduct: null });
       throw new Error(error);
     }
-    
-    set({ loading: true, error: null });
+
+    const requestId = ++detailRequestId;
+    set({ loading: true, error: null, currentProduct: null });
     try {
       const response = await productAPI.getById(id);
-      
-      set({
-        currentProduct: response.data,
-        loading: false
-      });
-      return response.data;
+      const product = unwrap(response);
+      if (requestId === detailRequestId) set({ currentProduct: product, loading: false });
+      return product;
     } catch (error) {
-      console.error('ProductStore - Error fetching product:', error);
-      set({ 
-        error: error.response?.data?.message || 'Failed to fetch product',
-        loading: false,
-        currentProduct: null
-      });
+      if (requestId === detailRequestId) {
+        set({
+          error: getErrorMessage(error, 'Produk belum bisa dimuat. Periksa koneksi Anda lalu coba lagi.'),
+          loading: false,
+          currentProduct: null,
+        });
+      }
       throw error;
     }
   },
 
   // Fetch products by toko ID
-  fetchProductsByTokoId: async (tokoId, page = 0, size = 12) => {
-    set({ loading: true, error: null });
-    try {
-      const response = await productAPI.list({ tokoId, page, size });
-      const data = response.data;
-      
-      set({
-        products: data.data || data.content || [],
-        pagination: {
-          currentPage: data.currentPage || page,
-          totalPages: data.totalPages || 0,
-          totalElements: data.totalItems || data.totalElements || 0,
-          size: data.size || size
-        },
-        loading: false
-      });
-    } catch (error) {
-      set({ 
-        error: error.response?.data?.message || 'Failed to fetch products',
-        loading: false 
-      });
-    }
-  },
+  fetchProductsByTokoId: (tokoId, page = 0, size = 12, filters = {}) =>
+    get().fetchProductsWithFilters(page, size, { ...filters, tokoId }),
+
+  // Ubah sebagian field satu produk yang sudah dimuat (mis. isWishlisted setelah toggle).
+  patchProduct: (productId, patch) =>
+    set((state) => ({
+      products: state.products.map((p) => (p.productId === productId ? { ...p, ...patch } : p)),
+      currentProduct:
+        state.currentProduct?.productId === productId ? { ...state.currentProduct, ...patch } : state.currentProduct,
+    })),
 
   // Create new product
   createProduct: async (productData) => {

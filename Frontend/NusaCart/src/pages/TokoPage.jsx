@@ -1,314 +1,310 @@
-import React, { useState, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { 
-  Store, 
-  MapPin, 
-  Phone, 
-  Mail, 
-  Calendar,
-  Search,
-  Grid,
-  List,
-  MessageCircle,
-  Share2,
-  Heart,
-  ShoppingCart,
-  Package,
-  X
-} from 'lucide-react';
+import { Store, MapPin, Phone, Mail, Calendar, Search, Grid, List, MessageCircle, Share2, Heart, ShoppingCart, Package, X } from 'lucide-react';
 import useTokoStore from '../stores/tokoStore';
 import useProductStore from '../stores/productStore';
 import useCategoryStore from '../stores/categoryStore';
-import useCartStore from '../stores/cartStore';
-import useWishlistStore from '../stores/wishlistStore';
 import useAuthStore from '../stores/authStore';
+import useShopActions from '../hooks/useShopActions';
 import ProductCard from '../components/ProductCard';
-import ProductRating from '../components/ProductRating';
-import { toast } from 'react-hot-toast';
+import StarRating from '../components/StarRating';
+import Pagination from '../components/ui/Pagination';
+import ErrorState from '../components/ui/ErrorState';
+import { notify } from '../lib/notify';
 import { assetUrl } from '../config';
+import { formatDate, formatRupiah } from '../utils/format';
+import { SORT_OPTIONS, sortParams, loginRedirect } from '../utils/catalog';
+import placeholder from '../assets/product-placeholder.svg';
+
+const PAGE_SIZE = 12;
+const SEARCH_DEBOUNCE_MS = 400;
+
+// Alamat singkat untuk header: bagian kedua (kota) bila alamat dipisah koma.
+const formatAddress = (fullAddress) => {
+  if (!fullAddress) return '';
+  const parts = fullAddress.split(',');
+  return parts.length > 1 ? parts[1].trim() : fullAddress;
+};
+
+/** Baris produk untuk tampilan daftar. Didefinisikan di luar komponen halaman agar tidak dibuat ulang tiap render. */
+function ProductRow({ product, busy, onToggleWishlist, onAddToCart }) {
+  const active = product.isActive !== false;
+  const outOfStock = (product.stock ?? 0) === 0;
+  const image = product.imageUrls?.[0] ? assetUrl(product.imageUrls[0]) : placeholder;
+  const hasRating = product.ratingAvg !== null && product.ratingAvg !== undefined && product.ratingCount > 0;
+  return (
+    <div
+      className={`relative flex flex-wrap items-center gap-4 rounded-lg bg-white p-4 shadow-sm sm:flex-nowrap sm:gap-6 sm:p-6 ${
+        active ? '' : 'opacity-75'
+      }`}
+    >
+      <img
+        loading="lazy"
+        src={image}
+        alt=""
+        className="h-20 w-20 flex-shrink-0 rounded-lg object-cover"
+        onError={(e) => {
+          if (!e.currentTarget.src.endsWith(placeholder)) e.currentTarget.src = placeholder;
+        }}
+      />
+      <div className="min-w-0 flex-1 basis-40">
+        {active ? (
+          <Link to={`/product/${product.productId}`} className="text-lg font-semibold text-gray-900 transition-colors hover:text-green-600">
+            {product.productName}
+          </Link>
+        ) : (
+          <span className="text-lg font-semibold text-gray-600">
+            {product.productName} <span className="text-sm font-normal">(Tidak tersedia)</span>
+          </span>
+        )}
+        <p className="mt-1 line-clamp-2 text-sm text-gray-600">{product.description}</p>
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+          <span className={`text-xl font-bold ${active ? 'text-green-600' : 'text-gray-500'}`}>
+            {formatRupiah(product.price)}
+          </span>
+          {hasRating ? (
+            <span className="flex items-center gap-1">
+              <StarRating rating={product.ratingAvg} size="sm" />
+              <span className="text-xs text-gray-500">({product.ratingCount})</span>
+            </span>
+          ) : (
+            <span className="text-xs text-gray-500">Belum ada ulasan</span>
+          )}
+          <span className="text-sm text-gray-500">{product.terjual || 0} terjual</span>
+          <span className="text-sm text-gray-500">Stok: {product.stock}</span>
+        </div>
+      </div>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => onToggleWishlist(product)}
+          disabled={!active || busy}
+          aria-label={product.isWishlisted ? 'Hapus dari wishlist' : 'Tambah ke wishlist'}
+          aria-pressed={Boolean(product.isWishlisted)}
+          className={`rounded-lg p-2 transition-colors disabled:cursor-not-allowed ${
+            !active
+              ? 'text-gray-400'
+              : product.isWishlisted
+                ? 'bg-red-50 text-red-600 hover:bg-red-100'
+                : 'text-gray-400 hover:bg-red-50 hover:text-red-600'
+          }`}
+        >
+          <Heart className={`h-5 w-5 ${product.isWishlisted ? 'fill-current' : ''}`} />
+        </button>
+        <button
+          type="button"
+          onClick={() => onAddToCart(product)}
+          disabled={!active || outOfStock || busy}
+          className="flex items-center rounded-lg bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700 disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-600"
+        >
+          <ShoppingCart className="mr-2 h-4 w-4" />
+          {!active ? 'Tidak tersedia' : outOfStock ? 'Habis' : 'Keranjang'}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 const TokoPage = () => {
-  const { id } = useParams(); 
+  const { id } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuthStore();
-  
-  // Store hooks
-  const { 
-    currentStore, 
-    loading: tokoLoading, 
-    error: tokoError, 
-    fetchStoreById 
-  } = useTokoStore();
-  
-  const { 
-    products, 
-    loading: productsLoading, 
-    fetchProductsByTokoId 
-  } = useProductStore();
-  
-  const { 
-    categories, 
-    fetchCategoriesByTokoId 
-  } = useCategoryStore();
-  
-  const { addToCart } = useCartStore();
-  const { addToWishlist, removeFromWishlist } = useWishlistStore();
-  
-  // Local state
+
+  const { currentStore, loading: tokoLoading, error: tokoError, fetchStoreById } = useTokoStore();
+  const { products, loading: productsLoading, error: productsError, pagination, fetchProductsByTokoId } = useProductStore();
+  const { categories, fetchCategoriesByTokoId } = useCategoryStore();
+  const { addToCart, toggleWishlist, busyId } = useShopActions();
+
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
-  const [viewMode, setViewMode] = useState('grid'); // 'grid' or 'list'
+  const [viewMode, setViewMode] = useState('grid');
   const [sortBy, setSortBy] = useState('newest');
-  const [showStoreInfo, setShowStoreInfo] = useState(false);
-  
-  // Fetch data on component mount
+  const [showFullDescription, setShowFullDescription] = useState(false);
+
+  const loadStore = useCallback(() => {
+    fetchStoreById(id).catch(() => {});
+    fetchCategoriesByTokoId(id, 0, 100);
+  }, [id, fetchStoreById, fetchCategoriesByTokoId]);
+
   useEffect(() => {
-    if (id) {
-      fetchStoreById(id);
-      fetchProductsByTokoId(id, 0, 20);
-      fetchCategoriesByTokoId(id);
-    }
-  }, [id]);
-  
-  // Debug products data
+    setSearchTerm('');
+    setDebouncedSearch('');
+    setSelectedCategory('');
+    setSortBy('newest');
+    setShowFullDescription(false);
+    loadStore();
+  }, [loadStore]);
+
   useEffect(() => {
-    if (products.length > 0) {
-      console.log('TokoPage - Products loaded:', products.length);
-      products.forEach((product, index) => {
-        if (index < 3) { // Only log first 3 products
-          console.log(`Product ${product.productId}:`, {
-            name: product.productName,
-            imageUrls: product.imageUrls,
-            hasImages: product.imageUrls && product.imageUrls.length > 0
-          });
-        }
-      });
-    }
-  }, [products]);
-  
-  // Filter and search products
-  const filteredProducts = products.filter(product => {
-    const matchesSearch = product.productName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         product.description?.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesCategory = !selectedCategory || product.idCategory === parseInt(selectedCategory);
-    return matchesSearch && matchesCategory;
-  });
-  
-  // Sort products
-  const sortedProducts = [...filteredProducts].sort((a, b) => {
-    switch (sortBy) {
-      case 'price-low':
-        return a.price - b.price;
-      case 'price-high':
-        return b.price - a.price;
-      case 'name':
-        return a.productName.localeCompare(b.productName);
-      case 'newest':
-      default:
-        return new Date(b.createdAt) - new Date(a.createdAt);
-    }
-  });
-  
-  // Handle add to cart
-  const handleAddToCart = async (product) => {
-    if (!user) {
-      toast.error('Silakan login terlebih dahulu');
-      navigate('/login');
-      return;
-    }
-    
-    try {
-      await addToCart(product.productId, 1);
-      toast.success(`${product.productName} ditambahkan ke keranjang`);
-    } catch {
-      toast.error('Gagal menambahkan ke keranjang');
-    }
-  };
-  
-  // Handle add to wishlist
-  const handleToggleWishlist = async (product) => {
-    if (!user) {
-      toast.error('Silakan login terlebih dahulu');
-      navigate('/login');
-      return;
-    }
-    
-    try {
-      if (product.isWishlisted) {
-        await removeFromWishlist(product.productId);
-        toast.success('Dihapus dari wishlist');
-      } else {
-        await addToWishlist(product.productId);
-        toast.success('Ditambahkan ke wishlist');
-      }
-    } catch {
-      toast.error('Gagal mengubah wishlist');
-    }
-  };
-  
-  // Handle chat with store
+    const timer = setTimeout(() => setDebouncedSearch(searchTerm.trim()), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  const loadProducts = useCallback(
+    (page) =>
+      fetchProductsByTokoId(id, page, PAGE_SIZE, {
+        productName: debouncedSearch,
+        categoryId: selectedCategory,
+        ...sortParams(sortBy),
+      }),
+    [id, debouncedSearch, selectedCategory, sortBy, fetchProductsByTokoId],
+  );
+
+  useEffect(() => {
+    loadProducts(0);
+  }, [loadProducts]);
+
   const handleChatWithStore = () => {
-    if (!user) {
-      toast.error('Silakan login terlebih dahulu');
-      navigate('/login');
+    if (!currentStore) return;
+    const target = `?toko=${currentStore.idToko}`;
+    if (!useAuthStore.getState().isAuthenticated) {
+      notify.info('Silakan masuk terlebih dahulu.', { id: 'login-required' });
+      navigate(loginRedirect('/chat', target));
       return;
     }
-    
-    if (currentStore) {
-      navigate(`/chat?storeId=${currentStore.idToko}&storeName=${encodeURIComponent(currentStore.namaToko)}`);
-    }
+    navigate(`/chat${target}`);
   };
-  
-  // Handle share store
+
   const handleShareStore = async () => {
     const url = window.location.href;
-    
-    if (navigator.share) {
-      try {
+    try {
+      if (navigator.share) {
         await navigator.share({
           title: currentStore?.namaToko || 'Toko',
           text: `Lihat toko ${currentStore?.namaToko || 'ini'} di NusaCart`,
-          url: url,
+          url,
         });
-      } catch {
-        // Fallback to clipboard
-        navigator.clipboard.writeText(url);
-        toast.success('Link toko disalin ke clipboard');
+        return;
       }
-    } else {
-      // Fallback to clipboard
-      navigator.clipboard.writeText(url);
-      toast.success('Link toko disalin ke clipboard');
+      await navigator.clipboard.writeText(url);
+      notify.success('Tautan toko disalin.');
+    } catch (error) {
+      // Pengguna menutup dialog bagikan: bukan kesalahan.
+      if (error?.name === 'AbortError') return;
+      try {
+        await navigator.clipboard.writeText(url);
+        notify.success('Tautan toko disalin.');
+      } catch {
+        notify.error('Tautan toko belum bisa disalin.');
+      }
     }
   };
-  
-  // Format date
-  const formatDate = (dateString) => {
-    return new Date(dateString).toLocaleDateString('id-ID', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric'
-    });
+
+  const clearFilters = () => {
+    setSearchTerm('');
+    setDebouncedSearch('');
+    setSelectedCategory('');
   };
-  
-  // Format address to show only city
-  const formatAddress = (fullAddress) => {
-    if (!fullAddress) return '';
-    const parts = fullAddress.split(',');
-    return parts.length > 1 ? parts[1].trim() : fullAddress;
-  };
-  
-  // Loading state
-  if (tokoLoading) {
+
+  const storeReady = currentStore && String(currentStore.idToko) === String(id);
+
+  if (tokoLoading || (!storeReady && !tokoError)) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+      <div className="flex min-h-screen items-center justify-center bg-gray-50" role="status">
         <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-green-600 mx-auto"></div>
+          <div className="mx-auto h-12 w-12 animate-spin rounded-full border-b-2 border-green-600" />
           <p className="mt-4 text-gray-600">Memuat toko...</p>
         </div>
       </div>
     );
   }
-  
-  // Error state
-  if (tokoError || !currentStore) {
+
+  if (!storeReady) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+      <div className="flex min-h-screen items-center justify-center bg-gray-50 px-4">
         <div className="text-center">
-          <Store className="h-16 w-16 text-gray-400 mx-auto mb-4" />
-          <h2 className="text-2xl font-bold text-gray-900 mb-2">Toko Tidak Ditemukan</h2>
-          <p className="text-gray-600 mb-6">
-            {tokoError || 'Toko yang Anda cari tidak ditemukan atau tidak tersedia.'}
-          </p>
-          <button
-            onClick={() => navigate('/products')}
-            className="bg-green-600 text-white px-6 py-2 rounded-lg hover:bg-green-700 transition-colors"
-          >
-            Lihat Produk Lainnya
-          </button>
+          <Store className="mx-auto mb-4 h-16 w-16 text-gray-400" />
+          <h2 className="mb-2 text-2xl font-bold text-gray-900">Toko Tidak Ditemukan</h2>
+          <p className="mb-6 text-gray-600">{tokoError || 'Toko yang Anda cari tidak ditemukan atau tidak tersedia.'}</p>
+          <div className="flex flex-wrap justify-center gap-3">
+            <button type="button" onClick={loadStore} className="rounded-lg bg-red-600 px-6 py-2 text-white hover:bg-red-700">
+              Coba lagi
+            </button>
+            <Link to="/products" className="rounded-lg bg-green-600 px-6 py-2 text-white transition-colors hover:bg-green-700">
+              Lihat Produk Lainnya
+            </Link>
+          </div>
         </div>
       </div>
     );
   }
-  
+
+  const filtering = Boolean(debouncedSearch || selectedCategory);
+  const description = currentStore.deskripsiToko || '';
+  const currentPage = pagination.currentPage || 0;
+  const totalProducts = pagination.totalElements || 0;
+  const selectedCategoryName = categories.find((c) => String(c.idCategory) === String(selectedCategory))?.namaCategory;
+
   return (
     <div className="min-h-screen bg-gray-50">
-      {/* Store Header */}
       <div className="bg-white shadow-sm">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
           <div className="flex flex-col lg:flex-row lg:items-start lg:space-x-8">
-            {/* Store Avatar */}
             <div className="flex-shrink-0">
-              <div className="w-24 h-24 lg:w-32 lg:h-32 rounded-full bg-gray-200 overflow-hidden">
+              <div className="h-24 w-24 overflow-hidden rounded-full bg-gray-200 lg:h-32 lg:w-32">
                 {currentStore.profilePictureToko ? (
-                  <img
-                    src={assetUrl(currentStore.profilePictureToko)}
-                    alt={currentStore.namaToko}
-                    className="w-full h-full object-cover"
-                  />
+                  <img src={assetUrl(currentStore.profilePictureToko)} alt={currentStore.namaToko} className="h-full w-full object-cover" />
                 ) : (
-                  <div className="w-full h-full flex items-center justify-center">
-                    <Store className="h-12 w-12 lg:h-16 lg:w-16 text-gray-400" />
+                  <div className="flex h-full w-full items-center justify-center">
+                    <Store className="h-12 w-12 text-gray-400 lg:h-16 lg:w-16" />
                   </div>
                 )}
               </div>
             </div>
-            
-            {/* Store Info */}
-            <div className="flex-1 mt-4 lg:mt-0">
-              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between">
+
+            <div className="mt-4 flex-1 lg:mt-0">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                 <div className="flex-1">
-                  <h1 className="text-2xl lg:text-3xl font-bold text-gray-900">
-                    {currentStore.namaToko}
-                  </h1>
-                  
+                  <h1 className="text-2xl font-bold text-gray-900 lg:text-3xl">{currentStore.namaToko}</h1>
+
                   <div className="mt-2 flex flex-wrap items-center gap-4 text-sm text-gray-600">
+                    {currentStore.alamatToko && (
+                      <div className="flex items-center">
+                        <MapPin className="mr-1 h-4 w-4" />
+                        {formatAddress(currentStore.alamatToko)}
+                      </div>
+                    )}
                     <div className="flex items-center">
-                      <MapPin className="h-4 w-4 mr-1" />
-                      {formatAddress(currentStore.alamatToko)}
-                    </div>
-                    <div className="flex items-center">
-                      <Calendar className="h-4 w-4 mr-1" />
+                      <Calendar className="mr-1 h-4 w-4" />
                       Bergabung {formatDate(currentStore.createdAt)}
                     </div>
                     <div className="flex items-center">
-                      <Package className="h-4 w-4 mr-1" />
-                      {products.length} Produk
+                      <Package className="mr-1 h-4 w-4" />
+                      {totalProducts} Produk
                     </div>
                   </div>
-                  
-                  {currentStore.deskripsiToko && (
-                    <p className="mt-3 text-gray-700 leading-relaxed">
-                      {showStoreInfo 
-                        ? currentStore.deskripsiToko 
-                        : `${currentStore.deskripsiToko.substring(0, 150)}${currentStore.deskripsiToko.length > 150 ? '...' : ''}`
-                      }
-                      {currentStore.deskripsiToko.length > 150 && (
+
+                  {description && (
+                    <p className="mt-3 leading-relaxed text-gray-700">
+                      {showFullDescription ? description : `${description.substring(0, 150)}${description.length > 150 ? '...' : ''}`}
+                      {description.length > 150 && (
                         <button
-                          onClick={() => setShowStoreInfo(!showStoreInfo)}
-                          className="ml-2 text-green-600 hover:text-green-700 font-medium"
+                          type="button"
+                          onClick={() => setShowFullDescription(!showFullDescription)}
+                          className="ml-2 font-medium text-green-600 hover:text-green-700"
                         >
-                          {showStoreInfo ? 'Sembunyikan' : 'Selengkapnya'}
+                          {showFullDescription ? 'Sembunyikan' : 'Selengkapnya'}
                         </button>
                       )}
                     </p>
                   )}
                 </div>
-                
-                {/* Action Buttons */}
-                <div className="flex items-center space-x-3 mt-4 sm:mt-0">
+
+                <div className="flex flex-wrap items-center gap-3">
                   <button
+                    type="button"
                     onClick={handleChatWithStore}
-                    className="flex items-center px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors"
+                    className="flex items-center rounded-lg bg-green-600 px-4 py-2 text-white transition-colors hover:bg-green-700"
                   >
-                    <MessageCircle className="h-4 w-4 mr-2" />
-                    Chat
+                    <MessageCircle className="mr-2 h-4 w-4" />
+                    Chat Penjual
                   </button>
                   <button
+                    type="button"
                     onClick={handleShareStore}
-                    className="flex items-center px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+                    className="flex items-center rounded-lg border border-gray-300 px-4 py-2 text-gray-700 transition-colors hover:bg-gray-50"
                   >
-                    <Share2 className="h-4 w-4 mr-2" />
+                    <Share2 className="mr-2 h-4 w-4" />
                     Bagikan
                   </button>
                 </div>
@@ -317,86 +313,93 @@ const TokoPage = () => {
           </div>
         </div>
       </div>
-      
-      {/* Store Contact Info (Collapsible) */}
-      {showStoreInfo && (
-        <div className="bg-white border-t">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+
+      <section aria-label="Kontak toko" className="border-t bg-white">
+        <div className="mx-auto max-w-7xl px-4 py-4 sm:px-6 lg:px-8">
+          <dl className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {currentStore.noTelpToko && (
               <div className="flex items-center text-gray-600">
-                <Phone className="h-4 w-4 mr-3" />
-                <span>{currentStore.noTelpToko}</span>
+                <Phone className="mr-3 h-4 w-4 flex-shrink-0" />
+                <dt className="sr-only">Telepon</dt>
+                <dd>{currentStore.noTelpToko}</dd>
               </div>
+            )}
+            {currentStore.emailToko && (
               <div className="flex items-center text-gray-600">
-                <Mail className="h-4 w-4 mr-3" />
-                <span>{currentStore.emailToko}</span>
+                <Mail className="mr-3 h-4 w-4 flex-shrink-0" />
+                <dt className="sr-only">Email</dt>
+                <dd className="break-all">{currentStore.emailToko}</dd>
               </div>
+            )}
+            {currentStore.alamatToko && (
               <div className="flex items-start text-gray-600 md:col-span-2">
-                <MapPin className="h-4 w-4 mr-3 mt-0.5" />
-                <span>{currentStore.alamatToko}</span>
+                <MapPin className="mr-3 mt-0.5 h-4 w-4 flex-shrink-0" />
+                <dt className="sr-only">Alamat</dt>
+                <dd>{currentStore.alamatToko}</dd>
               </div>
-            </div>
-          </div>
+            )}
+          </dl>
         </div>
-      )}
-      
-      {/* Products Section */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {/* Search and Filter Bar */}
-        <div className="bg-white rounded-lg shadow-sm p-6 mb-6">
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between space-y-4 lg:space-y-0">
-            {/* Search */}
-            <div className="flex-1 max-w-md">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
-                <input
-                  type="text"
-                  placeholder="Cari produk di toko ini..."
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent"
-                />
-              </div>
+      </section>
+
+      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        <div className="mb-6 rounded-lg bg-white p-4 shadow-sm sm:p-6">
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="relative min-w-[200px] max-w-md flex-1">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+              <input
+                type="search"
+                placeholder="Cari produk di toko ini..."
+                aria-label="Cari produk di toko ini"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="w-full rounded-lg border border-gray-300 py-2 pl-10 pr-4 focus:border-transparent focus:ring-2 focus:ring-green-500"
+              />
             </div>
-            
-            {/* Filters and View Options */}
-            <div className="flex items-center space-x-4">
-              {/* Category Filter */}
+
+            <div className="flex flex-wrap items-center gap-3">
               <select
                 value={selectedCategory}
                 onChange={(e) => setSelectedCategory(e.target.value)}
-                className="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent"
+                aria-label="Filter kategori"
+                className="rounded-lg border border-gray-300 px-3 py-2 focus:border-transparent focus:ring-2 focus:ring-green-500"
               >
                 <option value="">Semua Kategori</option>
-                {categories.map(category => (
+                {categories.map((category) => (
                   <option key={category.idCategory} value={category.idCategory}>
                     {category.namaCategory}
                   </option>
                 ))}
               </select>
-              
-              {/* Sort */}
+
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value)}
-                className="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent"
+                aria-label="Urutkan produk"
+                className="rounded-lg border border-gray-300 px-3 py-2 focus:border-transparent focus:ring-2 focus:ring-green-500"
               >
-                <option value="newest">Terbaru</option>
-                <option value="name">Nama A-Z</option>
-                <option value="price-low">Harga Terendah</option>
-                <option value="price-high">Harga Tertinggi</option>
+                {SORT_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
               </select>
-              
-              {/* View Mode */}
-              <div className="flex border border-gray-300 rounded-lg overflow-hidden">
+
+              <div className="flex overflow-hidden rounded-lg border border-gray-300" role="group" aria-label="Tampilan produk">
                 <button
+                  type="button"
                   onClick={() => setViewMode('grid')}
+                  aria-label="Tampilan kisi"
+                  aria-pressed={viewMode === 'grid'}
                   className={`p-2 ${viewMode === 'grid' ? 'bg-green-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
                 >
                   <Grid className="h-4 w-4" />
                 </button>
                 <button
+                  type="button"
                   onClick={() => setViewMode('list')}
+                  aria-label="Tampilan daftar"
+                  aria-pressed={viewMode === 'list'}
                   className={`p-2 ${viewMode === 'list' ? 'bg-green-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
                 >
                   <List className="h-4 w-4" />
@@ -405,174 +408,68 @@ const TokoPage = () => {
             </div>
           </div>
         </div>
-        
-        {/* Products Grid/List */}
+
         {productsLoading ? (
-          <div className="text-center py-12">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-green-600 mx-auto"></div>
+          <div className="py-12 text-center" role="status">
+            <div className="mx-auto h-8 w-8 animate-spin rounded-full border-b-2 border-green-600" />
             <p className="mt-4 text-gray-600">Memuat produk...</p>
           </div>
-        ) : sortedProducts.length === 0 ? (
-          <div className="text-center py-12">
-            <Package className="h-16 w-16 text-gray-400 mx-auto mb-4" />
-            <h3 className="text-xl font-semibold text-gray-900 mb-2">
-              {searchTerm || selectedCategory ? 'Produk Tidak Ditemukan' : 'Belum Ada Produk'}
-            </h3>
+        ) : productsError ? (
+          <ErrorState message={productsError} onRetry={() => loadProducts(currentPage)} />
+        ) : products.length === 0 ? (
+          <div className="py-12 text-center">
+            <Package className="mx-auto mb-4 h-16 w-16 text-gray-400" />
+            <h3 className="mb-2 text-xl font-semibold text-gray-900">{filtering ? 'Produk Tidak Ditemukan' : 'Belum Ada Produk'}</h3>
             <p className="text-gray-600">
-              {searchTerm || selectedCategory 
-                ? 'Coba ubah kata kunci pencarian atau filter kategori.'
-                : 'Toko ini belum memiliki produk yang tersedia.'}
+              {filtering ? 'Coba ubah kata kunci pencarian atau filter kategori.' : 'Toko ini belum memiliki produk yang tersedia.'}
             </p>
-            {(searchTerm || selectedCategory) && (
-              <button
-                onClick={() => {
-                  setSearchTerm('');
-                  setSelectedCategory('');
-                }}
-                className="mt-4 text-green-600 hover:text-green-700 font-medium"
-              >
+            {filtering && (
+              <button type="button" onClick={clearFilters} className="mt-4 font-medium text-green-600 hover:text-green-700">
                 Hapus Filter
               </button>
             )}
           </div>
         ) : (
           <>
-            {/* Results Info */}
-            <div className="flex items-center justify-between mb-6">
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
               <p className="text-gray-600">
-                Menampilkan {sortedProducts.length} dari {products.length} produk
-                {(searchTerm || selectedCategory) && (
-                  <span className="ml-2">
-                    {searchTerm && `untuk "${searchTerm}"`}
-                    {selectedCategory && ` dalam kategori "${categories.find(c => c.idCategory === parseInt(selectedCategory))?.namaCategory}"`}
-                  </span>
-                )}
+                Menampilkan {products.length} dari {totalProducts} produk
+                {debouncedSearch && ` untuk "${debouncedSearch}"`}
+                {selectedCategoryName && ` dalam kategori "${selectedCategoryName}"`}
               </p>
-              
-              {(searchTerm || selectedCategory) && (
-                <button
-                  onClick={() => {
-                    setSearchTerm('');
-                    setSelectedCategory('');
-                  }}
-                  className="flex items-center text-gray-500 hover:text-gray-700"
-                >
-                  <X className="h-4 w-4 mr-1" />
+              {filtering && (
+                <button type="button" onClick={clearFilters} className="flex items-center text-gray-500 hover:text-gray-700">
+                  <X className="mr-1 h-4 w-4" />
                   Hapus Filter
                 </button>
               )}
             </div>
-            
-            {/* Products */}
-            <div className={
-              viewMode === 'grid' 
-                ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6"
-                : "space-y-4"
-            }>
-              {sortedProducts.map(product => (
+
+            <div className={viewMode === 'grid' ? 'grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4' : 'space-y-4'}>
+              {products.map((product) =>
                 viewMode === 'grid' ? (
-                  <ProductCard 
+                  <ProductCard key={product.productId} product={product} />
+                ) : (
+                  <ProductRow
                     key={product.productId}
                     product={product}
-                    onAddToCart={() => product.isActive ? handleAddToCart(product) : null}
-                    onToggleWishlist={() => product.isActive ? handleToggleWishlist(product) : null}
-                    disabled={!product.isActive}
+                    busy={busyId === product.productId}
+                    onToggleWishlist={toggleWishlist}
+                    onAddToCart={addToCart}
                   />
-                ) : (
-                  <div key={product.productId} className={`relative bg-white rounded-lg shadow-sm p-6 flex items-center space-x-6 ${
-                    !product.isActive ? 'opacity-75' : ''
-                  }`}>
-                    {/* Badge untuk produk tidak aktif */}
-                    {!product.isActive && (
-                      <div className="absolute top-3 left-3 z-10">
-                        <div className="bg-gray-800 text-white text-xs font-bold px-3 py-1.5 rounded-full shadow-lg">
-                          Tidak Tersedia
-                        </div>
-                      </div>
-                    )}
-                    
-                    {/* Product Image */}
-                    <div className="flex-shrink-0">
-                      <img loading="lazy"
-                        src={product.imageUrls && product.imageUrls.length > 0
-                          ? assetUrl(product.imageUrls[0])
-                          : "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=400&q=80"}
-                        alt={product.productName}
-                        className="w-20 h-20 object-cover rounded-lg"
-                        onError={(e) => {
-                          console.log(`Failed to load image for product ${product.productId}:`, e.target.src);
-                          e.target.src = "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=400&q=80";
-                        }}
-                        onLoad={() => {
-                          console.log(`Successfully loaded image for product ${product.productId}`);
-                        }}
-                      />
-                    </div>
-                    
-                    {/* Product Info */}
-                    <div className="flex-1 min-w-0">
-                      <Link 
-                        to={product.isActive ? `/product/${product.productId}` : '#'}
-                        className={`text-lg font-semibold transition-colors ${
-                          product.isActive 
-                            ? 'text-gray-900 hover:text-green-600' 
-                            : 'text-gray-600 cursor-not-allowed'
-                        }`}
-                        onClick={(e) => !product.isActive && e.preventDefault()}
-                      >
-                        {product.productName}
-                      </Link>
-                      <p className={`text-sm mt-1 line-clamp-2 ${product.isActive ? 'text-gray-600' : 'text-gray-500'}`}>
-                        {product.description}
-                      </p>
-                      <div className="flex items-center mt-2 space-x-4">
-                        <span className={`text-xl font-bold ${product.isActive ? 'text-green-600' : 'text-gray-500'}`}>
-                          Rp {product.price?.toLocaleString('id-ID')}
-                        </span>
-                        <ProductRating productId={product.productId} />
-                        <span className={`text-sm ${product.isActive ? 'text-gray-500' : 'text-gray-400'}`}>
-                          {product.terjual || 0} terjual
-                        </span>
-                        <span className={`text-sm ${product.isActive ? 'text-gray-500' : 'text-gray-400'}`}>
-                          Stok: {product.stock}
-                        </span>
-                      </div>
-                    </div>
-                    
-                    {/* Actions */}
-                    <div className="flex items-center space-x-2">
-                      <button
-                        onClick={() => product.isActive ? handleToggleWishlist(product) : null}
-                        disabled={!product.isActive}
-                        className={`p-2 rounded-lg transition-colors ${
-                          !product.isActive 
-                            ? 'text-gray-400 cursor-not-allowed'
-                            : product.isWishlisted 
-                              ? 'text-red-600 bg-red-50 hover:bg-red-100' 
-                              : 'text-gray-400 hover:text-red-600 hover:bg-red-50'
-                        }`}
-                      >
-                        <Heart className={`h-5 w-5 ${product.isWishlisted ? 'fill-current' : ''}`} />
-                      </button>
-                      <button
-                        onClick={() => product.isActive ? handleAddToCart(product) : null}
-                        disabled={!product.isActive || product.stock === 0}
-                        className={`flex items-center px-4 py-2 rounded-lg transition-colors ${
-                          !product.isActive 
-                            ? 'bg-gray-300 text-gray-600 cursor-not-allowed'
-                            : product.stock === 0
-                              ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
-                              : 'bg-green-600 text-white hover:bg-green-700'
-                        }`}
-                      >
-                        <ShoppingCart className="h-4 w-4 mr-2" />
-                        {!product.isActive ? 'Tidak Tersedia' : product.stock === 0 ? 'Habis' : 'Keranjang'}
-                      </button>
-                    </div>
-                  </div>
-                )
-              ))}
+                ),
+              )}
             </div>
+
+            <Pagination
+              className="mt-8"
+              page={currentPage}
+              totalPages={pagination.totalPages}
+              onPageChange={(page) => {
+                loadProducts(page);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
           </>
         )}
       </div>
