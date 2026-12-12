@@ -80,6 +80,18 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void lockFailureIs409ConflictNotServerError() throws Exception {
+        for (String kind : new String[] {"lock-timeout", "deadlock", "pessimistic"}) {
+            mockMvc.perform(get("/errors/" + kind))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.status").value("error"))
+                    .andExpect(jsonPath("$.code").value("CONFLICT"))
+                    .andExpect(jsonPath("$.message").value("Pesanan sedang diproses, silakan coba lagi."))
+                    .andExpect(content().string(not(containsString("detail-internal"))));
+        }
+    }
+
+    @Test
     void unexpectedErrorIs500WithErrorIdAndNoInternalMessage() throws Exception {
         mockMvc.perform(get("/errors/boom"))
                 .andExpect(status().isInternalServerError())
@@ -100,6 +112,11 @@ class GlobalExceptionHandlerTest {
                 case "not-found" -> new NotFoundException("Produk tidak ditemukan");
                 case "too-large" -> new org.springframework.web.multipart.MaxUploadSizeExceededException(5L * 1024 * 1024);
                 case "too-many" -> new TooManyRequestsException("Coba lagi nanti");
+                case "lock-timeout" -> new org.springframework.dao.CannotAcquireLockException("detail-internal: 1205");
+                case "deadlock" -> new org.springframework.dao.DeadlockLoserDataAccessException(
+                        "detail-internal: 1213", null);
+                case "pessimistic" -> new org.springframework.dao.PessimisticLockingFailureException(
+                        "detail-internal: lock");
                 default -> new IllegalStateException("detail-internal: koneksi db ke 10.0.0.5 gagal");
             };
         }

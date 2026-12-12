@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.UUID;
 
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
@@ -76,6 +77,13 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ConflictException.class)
     public ResponseEntity<Map<String, Object>> handleConflict(ConflictException ex) {
         return build(HttpStatus.CONFLICT, "CONFLICT", ex.getMessage());
+    }
+
+    // Kunci baris tidak didapat (deadlock/lock wait timeout): transaksi sudah di-rollback, aman diulang.
+    @ExceptionHandler(PessimisticLockingFailureException.class)
+    public ResponseEntity<Map<String, Object>> handleLockFailure(PessimisticLockingFailureException ex) {
+        log.warn("Gagal mendapat kunci baris: {}", ex.getClass().getSimpleName());
+        return build(HttpStatus.CONFLICT, "CONFLICT", "Pesanan sedang diproses, silakan coba lagi.");
     }
 
     @ExceptionHandler(BusinessRuleException.class)

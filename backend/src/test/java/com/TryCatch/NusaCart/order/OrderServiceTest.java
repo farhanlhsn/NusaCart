@@ -35,6 +35,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -48,6 +49,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.TryCatch.NusaCart.config.AppProperties;
@@ -448,9 +450,9 @@ class OrderServiceTest {
 
     @Test
     void concurrentCheckoutsBySameUserRespectPerUserLimit() throws Exception {
-        // Catatan: H2 memakai READ COMMITTED sehingga tes ini tidak bisa membuktikan perilaku snapshot
-        // REPEATABLE READ di MySQL; yang menjamin itu adalah locking read di OrderRepository.lockActiveOrdersWithPromo.
-        // Tes ini menjaga agar batas per pengguna tetap berlaku saat dua checkout pengguna yang sama berjalan paralel.
+        // Catatan: H2 tidak bisa membuktikan perilaku isolasi MySQL. Di MySQL, hitungan per pengguna segar karena
+        // placeOrder berjalan READ COMMITTED (lihat writePathsUseReadCommittedIsolation) dan kunci baris promo
+        // membuat checkout dengan kode yang sama berurutan. Tes ini menjaga perilaku saat dua checkout paralel.
         UserEntity buyer = buyer();
         AddressEntity address = address(buyer);
         PaymentMethodEntity pm = paymentMethod();
@@ -485,6 +487,38 @@ class OrderServiceTest {
         assertThat(succeeded).isEqualTo(1);
         assertThat(usageOf(promo)).isEqualTo(9);
         assertThat(stockOf(product)).isEqualTo(9);
+    }
+
+    /**
+     * Di MySQL (REPEATABLE READ bawaan), locking read pada indeks non-unik memasang gap lock di celah tempat
+     * pesanan baru disisipkan, sehingga checkout paralel bisa deadlock; hitungan biasa juga membaca snapshot
+     * lama. Jalur tulis pesanan karena itu wajib READ COMMITTED. H2 sudah READ COMMITTED secara bawaan,
+     * jadi tes ini memaku anotasinya dan membuktikan transaction manager benar-benar menerapkan isolasi
+     * per transaksi ke koneksi JDBC.
+     */
+    @Test
+    void writePathsUseReadCommittedIsolation() throws Exception {
+        List<java.lang.reflect.Method> writePaths = List.of(
+                OrderService.class.getMethod("placeOrder", OrderCreateDTO.class),
+                OrderService.class.getMethod("markCheckoutPaid", String.class),
+                OrderService.class.getMethod("cancelByBuyer", Long.class, String.class),
+                OrderService.class.getMethod("completeByBuyer", Long.class));
+        for (java.lang.reflect.Method method : writePaths) {
+            org.springframework.transaction.annotation.Transactional tx =
+                    method.getAnnotation(org.springframework.transaction.annotation.Transactional.class);
+            assertThat(tx).as(method.getName()).isNotNull();
+            assertThat(tx.isolation()).as(method.getName())
+                    .isEqualTo(org.springframework.transaction.annotation.Isolation.READ_COMMITTED);
+        }
+
+        TransactionTemplate repeatableRead = new TransactionTemplate(txManager);
+        repeatableRead.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        Integer applied = repeatableRead.execute(s -> jdbcTemplate.execute(
+                (ConnectionCallback<Integer>) java.sql.Connection::getTransactionIsolation));
+        assertThat(applied).isEqualTo(java.sql.Connection.TRANSACTION_REPEATABLE_READ);
+        Integer restored = new TransactionTemplate(txManager).execute(s -> jdbcTemplate.execute(
+                (ConnectionCallback<Integer>) java.sql.Connection::getTransactionIsolation));
+        assertThat(restored).as("isolasi dikembalikan setelah transaksi").isNotEqualTo(applied);
     }
 
     // ---------------------------------------------------------------- aksi pembeli
@@ -825,7 +859,9 @@ class OrderServiceTest {
 
     /** Memajukan status lewat state machine sebagai seller (endpoint seller dibuat di Tugas 7). */
     private void advanceAsSeller(Long orderId, OrderStatus... steps) {
-        new TransactionTemplate(txManager).executeWithoutResult(s -> {
+        TransactionTemplate tx = new TransactionTemplate(txManager);
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        tx.executeWithoutResult(s -> {
             OrderEntity order = orderService.lockForTransition(orderId);
             for (OrderStatus step : steps) {
                 if (step == OrderStatus.SHIPPED) {

@@ -16,6 +16,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -58,6 +59,13 @@ import lombok.RequiredArgsConstructor;
  * Pesanan sisi pembeli: checkout per toko, riwayat, tandai sudah bayar, batal, dan selesai.
  * Perubahan status lewat {@link OrderStateMachine}; pemetaan ke DTO lewat {@link #toResponseDTO(OrderEntity)}.
  * Semua nilai uang dibulatkan ke rupiah bulat.
+ *
+ * <p>Jalur tulis berjalan {@code READ_COMMITTED}. Di MySQL (bawaan REPEATABLE READ), {@code SELECT ... FOR UPDATE}
+ * pada indeks non-unik ({@code checkout_id}) memasang gap lock di celah tempat checkout lain menyisipkan pesanan
+ * baru, dan SELECT biasa membaca snapshot dari awal transaksi. Dengan READ COMMITTED, InnoDB hanya mengunci baris
+ * yang cocok (tanpa gap lock) dan setiap statement membaca data terbaru yang sudah di-commit. Tes H2 tidak bisa
+ * membuktikan perilaku isolasi MySQL ini. Server MySQL harus memakai {@code binlog_format} ROW atau MIXED
+ * (bawaan MySQL 8: ROW), karena READ COMMITTED tidak didukung dengan binlog STATEMENT.
  */
 @Service
 @RequiredArgsConstructor
@@ -85,7 +93,7 @@ public class OrderService {
      * Membuat satu pesanan per toko dengan {@code checkoutId} yang sama. Harga dari DB, stok dan kuota promo
      * dikurangi secara atomik; jika satu langkah gagal, seluruh checkout di-rollback.
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public CheckoutResponseDTO placeOrder(OrderCreateDTO dto) {
         UserEntity buyer = userService.getCurrentUser();
         AddressEntity address = addressRepository.findByAddressIdAndUser(dto.getAddressId(), buyer)
@@ -210,30 +218,19 @@ public class OrderService {
             throw new BusinessRuleException("Promo " + code + " berlaku untuk minimal belanja Rp"
                     + String.format(Locale.forLanguageTag("id-ID"), "%,.0f", discount.getMinPurchase()));
         }
-        // Kuota dipakai dulu: baris promo terkunci sehingga hitungan per pengguna di bawah berurutan dengan
-        // checkout lain untuk kode yang sama. Jika gagal, transaksi rollback dan kuota kembali.
+        // Kuota dipakai dulu: kunci baris promo membuat checkout dengan kode yang sama berurutan. Karena
+        // placeOrder berjalan READ COMMITTED, hitungan per pengguna di bawah (query biasa, tanpa gap lock)
+        // sudah melihat pesanan checkout sebelumnya yang sudah di-commit. Di REPEATABLE READ hitungan ini
+        // akan membaca snapshot lama. Jika gagal, transaksi rollback dan kuota kembali.
         if (discountRepository.decrementUsage(code) == 0) {
             throw new BusinessRuleException("Kuota promo " + code + " sudah habis");
         }
         if (discount.getPerUserLimit() != null
-                && activeCheckoutsWithPromo(buyer, code) >= discount.getPerUserLimit()) {
+                && orderRepository.countActiveCheckoutsWithPromo(buyer, code, OrderStatus.CANCELLED)
+                        >= discount.getPerUserLimit()) {
             throw new BusinessRuleException("Anda sudah mencapai batas pemakaian promo " + code);
         }
         return discount;
-    }
-
-    /**
-     * Jumlah checkout pembeli yang memakai kode promo dan belum batal seluruhnya. Dibaca dengan locking read
-     * (bukan SELECT biasa): di MySQL REPEATABLE READ, SELECT biasa memakai snapshot dari awal transaksi,
-     * sebelum transaksi ini menunggu kunci baris promo, sehingga checkout paralel pengguna yang sama bisa
-     * sama-sama lolos. Locking read selalu membaca baris terbaru yang sudah di-commit.
-     * Tes H2 (READ COMMITTED) tidak bisa membuktikan perilaku isolasi MySQL ini.
-     */
-    private long activeCheckoutsWithPromo(UserEntity buyer, String promoCode) {
-        return orderRepository.lockActiveOrdersWithPromo(buyer, promoCode, OrderStatus.CANCELLED).stream()
-                .map(order -> order.getCheckoutId() != null ? order.getCheckoutId() : "pesanan-lama-" + order.getId())
-                .distinct()
-                .count();
     }
 
     // ------------------------------------------------------------------ baca
@@ -268,7 +265,7 @@ public class OrderService {
      * Pembeli menandai sudah transfer: semua pesanan UNPAID di checkout menjadi WAITING_CONFIRMATION.
      * Status PAID hanya bisa diberikan seller. Pemanggilan ulang tidak mengubah apa pun.
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public CheckoutResponseDTO markCheckoutPaid(String checkoutId) {
         UserEntity buyer = userService.getCurrentUser();
         List<OrderEntity> orders = orderRepository.lockByCheckoutId(checkoutId).stream()
@@ -297,7 +294,7 @@ public class OrderService {
         return toCheckoutResponse(orders, providerFor(orders.get(0).getPaymentMethod()));
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public OrderResponseDTO cancelByBuyer(Long orderId, String reason) {
         UserEntity buyer = userService.getCurrentUser();
         OrderEntity order = ownedBy(lockForTransition(orderId), buyer);
@@ -306,7 +303,7 @@ public class OrderService {
         return toResponseDTO(order);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public OrderResponseDTO completeByBuyer(Long orderId) {
         UserEntity buyer = userService.getCurrentUser();
         OrderEntity order = ownedBy(lockForTransition(orderId), buyer);
@@ -320,8 +317,9 @@ public class OrderService {
      * Mengunci pesanan sebelum transisi status. Semua pesanan dalam checkout yang sama dikunci sekaligus
      * (urut id) agar transisi paralel di checkout itu berurutan dan keputusan pengembalian promo tepat.
      * Urutan kunci sama dengan checkout (promo → pesanan → produk): baris promo dikunci lebih dulu, karena
-     * pembatalan bisa mengembalikan kuota promo, sementara checkout yang memegang kunci promo membaca
-     * pesanan pembeli dengan locking read. Urutan berbeda bisa saling menunggu (deadlock).
+     * pembatalan mengembalikan stok lalu kuota promo, sementara checkout memegang kunci promo lalu mengunci
+     * produk. Urutan berbeda bisa saling menunggu (deadlock).
+     * Transaksi pemanggil wajib {@code @Transactional(isolation = Isolation.READ_COMMITTED)} (lihat Javadoc kelas).
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public OrderEntity lockForTransition(Long orderId) {
