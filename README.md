@@ -1,10 +1,10 @@
 # NusaCart - Platform E-Commerce Indonesia
 
-![NusaCart Logo](Frontend/NusaCart/src/assets/logoFooter.png)
+![NusaCart Logo](Frontend/NusaCart/src/assets/Logo.png)
 
 ## 📋 Deskripsi Proyek
 
-NusaCart adalah platform e-commerce modern yang dirancang khusus untuk pasar Indonesia. Platform ini menyediakan solusi lengkap untuk jual-beli online dengan fitur-fitur canggih seperti sistem chat real-time, verifikasi OTP melalui WhatsApp, manajemen toko, dan sistem pembayaran yang terintegrasi.
+NusaCart adalah platform e-commerce modern yang dirancang khusus untuk pasar Indonesia. Platform ini menyediakan solusi lengkap untuk jual-beli online dengan fitur-fitur canggih seperti chat pembeli-penjual (pembaruan berkala), verifikasi OTP melalui WhatsApp, manajemen toko, dan pembayaran transfer bank manual.
 
 ## 🏗️ Arsitektur Sistem
 
@@ -38,116 +38,117 @@ NusaCart adalah platform e-commerce modern yang dirancang khusus untuk pasar Ind
 - **Phone Number Normalization**: Normalisasi nomor telepon Indonesia ke format internasional
 
 ### 👥 Manajemen Pengguna
-- **Multi-Role System**: USER dan SELLER dengan permission berbeda
+- **Multi-Role System**: USER, SELLER, dan ADMIN (ADMIN ditentukan lewat `ADMIN_EMAILS`) dengan permission berbeda
 - **Profile Management**: Update profil, foto, nomor telepon dengan validasi
 - **Address Management**: CRUD alamat pengiriman dengan alamat utama
 - **Seller Registration**: Upgrade akun user menjadi seller dengan toko
 
 ### 🛍️ E-Commerce Core
 - **Product Management**: CRUD produk dengan multiple images dan kategori
-- **Category System**: Kategori umum dan kategori toko dengan hierarki
+- **Category System**: Kategori umum (enum) dan kategori toko (tanpa hierarki)
 - **Shopping Cart**: Add to cart, update quantity, checkout dengan multiple stores
 - **Wishlist**: Save produk favorit untuk pembelian nanti
-- **Order Management**: Place order, tracking status, payment integration
+- **Order Management**: Checkout multi-toko, riwayat dan pelacakan pesanan, pembayaran transfer manual
 - **Search & Filter**: Pencarian produk dengan filter harga, kategori, stok
 
 ### 🏪 Fitur Seller
 - **Store Management**: Kelola informasi toko, foto, deskripsi
 - **Product Analytics**: Dashboard penjualan dengan Chart.js
-- **Order Processing**: Kelola pesanan masuk, update status pengiriman
-- **Inventory Management**: Kelola stok produk real-time
+- **Order Processing**: Daftar pesanan masuk per toko, konfirmasi pembayaran, kirim, dan batalkan
+- **Inventory Management**: Kelola stok produk (stok dikurangi saat checkout dan dikembalikan saat pesanan batal/kedaluwarsa)
 
 ### 💬 Sistem Komunikasi
-- **Real-time Chat**: Chat antara buyer dan seller
+- **Chat dengan pembaruan berkala**: Chat antara buyer dan seller (polling, bukan WebSocket)
 - **Chat History**: Riwayat percakapan tersimpan
 - **Report System**: Laporkan chat yang tidak pantas
-- **WhatsApp Integration**: Notifikasi OTP dan update order via WhatsApp
+- **WhatsApp Integration**: Hanya untuk pengiriman OTP (belum ada notifikasi status pesanan)
 
 ### 💳 Sistem Pembayaran
-- **Multiple Payment Methods**: Berbagai metode pembayaran (Bank Transfer, E-Wallet, dll)
-- **Payment Status Tracking**: Real-time update status pembayaran
-- **Order Status Management**: Tracking dari order hingga delivered
-- **Discount System**: Sistem promo dan diskon dengan kode
+- **Transfer Bank Manual**: Satu metode pembayaran; rekening tujuan diatur lewat env `PAYMENT_MANUAL_*` (belum ada integrasi payment gateway)
+- **Status Pesanan**: PENDING_PAYMENT -> PAID -> PROCESSING -> SHIPPED -> DELIVERED -> COMPLETED (atau CANCELLED), diatur state machine di backend
+- **Pembatalan Otomatis**: Pesanan yang belum dibayar dibatalkan setelah 24 jam; stok dan kuota promo dikembalikan
+- **Discount System**: Sistem promo dan diskon dengan kode (dikelola ADMIN)
 
 ### 📱 User Experience
 - **Responsive Design**: Optimal di desktop, tablet, dan mobile
 - **Modern UI/UX**: Interface yang clean dan user-friendly
 - **Loading States**: Skeleton loading dan progress indicators
 - **Error Handling**: Comprehensive error handling dengan user-friendly messages
-- **Toast Notifications**: Real-time feedback untuk user actions
+- **Toast Notifications**: Umpan balik untuk aksi pengguna
 
-## 🚀 Instalasi dan Setup
+## 🚀 Menjalankan secara lokal
 
-### Prerequisites
-- Java 21 atau lebih tinggi
-- Node.js 18 atau lebih tinggi
-- MySQL 8.0 atau lebih tinggi
-- Maven 3.6 atau lebih tinggi
+### Prasyarat
+- Java 21, Maven 3.6+ (atau `./mvnw`), Node.js 22, MySQL 8.0+ (atau Docker)
 
-### Backend Setup
+### Konfigurasi (variabel lingkungan)
+Semua rahasia dibaca dari variabel env; tidak ada yang ditulis di `application.properties`.
 
-1. **Clone repository**
-   ```bash
-   git clone <repository-url>
-   cd NusaCart/backend
-   ```
+```bash
+cp .env.example .env     # lalu isi nilainya
+openssl rand -base64 64  # hasilnya untuk JWT_SECRET
+```
 
-2. **Setup Database**
-   ```sql
-   CREATE DATABASE nusacart;
-   ```
+| Variabel | Keterangan |
+|---|---|
+| `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | Koneksi MySQL |
+| `JWT_SECRET` | **Wajib**, minimal 64 byte. Aplikasi menolak start bila kosong/pendek |
+| `WHATSAPP_API_URL`, `WHATSAPP_API_USERNAME`, `WHATSAPP_API_PASSWORD` | Gateway WhatsApp untuk OTP |
+| `ADMIN_EMAILS` | Email ADMIN dipisah koma; peran ADMIN diberikan pada login berikutnya |
+| `CORS_ALLOWED_ORIGINS` | Origin frontend yang diizinkan (dipisah koma) |
+| `COOKIE_SECURE` | Set `true` bila disajikan lewat HTTPS |
+| `UPLOAD_DIR` | Folder penyimpanan unggahan gambar |
+| `PAYMENT_MANUAL_BANK_NAME`, `PAYMENT_MANUAL_ACCOUNT_NUMBER`, `PAYMENT_MANUAL_ACCOUNT_NAME` | Rekening tujuan transfer manual |
+| `SWAGGER_ENABLED` | `true` untuk membuka Swagger UI di `/swagger-ui.html` (default `false`) |
+| `SPRING_PROFILES_ACTIVE` | `dev` untuk log verbose (`show-sql`, DEBUG) |
+| `SERVER_FORWARD_HEADERS_STRATEGY` | `native` bila di balik reverse proxy (lihat Deployment) |
 
-3. **Konfigurasi Database**
-   Edit `src/main/resources/application.properties`:
-   ```properties
-   spring.application.name=NusaCart
-   spring.datasource.url=jdbc:mysql://localhost:3306/nusacart
-   spring.datasource.username=root
-   spring.datasource.password=your_password
-   
-   # Server Configuration
-   server.port=6060
-   
-   # WhatsApp API Configuration
-   whatsapp.api.url=your_whatsapp_api_url
-   whatsapp.api.username=your_username
-   whatsapp.api.password=your_password
-   ```
+### Dengan Docker Compose
+```bash
+cp .env.example .env   # isi DB_PASSWORD, JWT_SECRET, dan rekening transfer
+docker compose up --build
+```
+Aplikasi di `http://localhost:8080`. nginx menyajikan frontend dan meneruskan `/api` dan `/uploads` ke backend (same-origin), sehingga `VITE_API_BASE_URL` dikosongkan.
 
-4. **Install Dependencies & Run**
-   ```bash
-   # Windows
-   .\mvnw clean install
-   .\mvnw spring-boot:run
-   
-   # Linux/Mac
-   ./mvnw clean install
-   ./mvnw spring-boot:run
-   ```
+### Tanpa Docker
+```bash
+# Backend (port 6060); export isi .env lebih dulu: set -a; source .env; set +a
+cd backend && ./mvnw spring-boot:run
 
-### Frontend Setup
+# Frontend (port 5173)
+cd Frontend/NusaCart && npm ci && npm run dev
+```
+Pengembangan frontend memakai `VITE_API_BASE_URL=http://localhost:6060` dari `.env.development`. Detail di [Frontend/NusaCart/README.md](Frontend/NusaCart/README.md).
 
-1. **Navigate to Frontend**
-   ```bash
-   cd NusaCart/Frontend/NusaCart
-   ```
+## 🧪 Menjalankan test
+```bash
+cd backend && mvn -B test
+cd Frontend/NusaCart && npm run lint -- --max-warnings=0 && npm run build && npx vitest run
+```
+Keduanya dijalankan otomatis oleh GitHub Actions (`.github/workflows/ci.yml`).
 
-2. **Install Dependencies**
-   ```bash
-   npm install
-   ```
+## 👑 Peran admin
+Isi `ADMIN_EMAILS` (dipisah koma). Pengguna dengan email tersebut mendapat peran ADMIN pada login berikutnya, dan dapat mengelola promo di `/admin/promos`.
 
-3. **Development Server**
-   ```bash
-   npm run dev
-   ```
-   Aplikasi akan berjalan di `http://localhost:5173`
+## 💸 Alur pembayaran transfer manual
+1. Pembeli checkout; pesanan berstatus PENDING_PAYMENT dan halaman pembayaran menampilkan rekening dari `PAYMENT_MANUAL_*`.
+2. Pembeli transfer, lalu menekan **"Saya Sudah Bayar"**.
+3. Penjual memeriksa mutasi rekening lalu menekan **"Konfirmasi Pembayaran"** di menu Pesanan; status menjadi PAID, lalu diproses dan dikirim.
+4. Pesanan PENDING_PAYMENT yang melewati 24 jam dibatalkan otomatis (stok dan kuota promo dikembalikan).
 
-4. **Build untuk Production**
-   ```bash
-   npm run build
-   npm run preview
-   ```
+## 🌐 Catatan deployment
+- **Zona waktu**: jalankan backend dengan `TZ=Asia/Jakarta` (analitik memakai WIB; waktu pesanan mengikuti zona JVM). Sudah diatur di `backend/Dockerfile` dan compose.
+- **Reverse proxy**: set `SERVER_FORWARD_HEADERS_STRATEGY=native` agar pembatas laju (login/registrasi/OTP) melihat IP klien asli; tanpa itu semua klien berbagi satu ember. Pastikan hanya proxy tepercaya yang dapat menjangkau backend.
+- **MySQL**: `binlog_format` harus `ROW` atau `MIXED` (bawaan MySQL 8 adalah ROW) karena checkout memakai isolasi READ COMMITTED.
+- **Frontend produksi**: bila tidak memakai proxy `/api` dan `/uploads` seperti di compose, build dengan `--build-arg VITE_API_BASE_URL=https://api.contoh.id`. Sesi memakai cookie HttpOnly, SameSite=Lax; set `COOKIE_SECURE=true` di HTTPS dan `CORS_ALLOWED_ORIGINS` sesuai origin frontend.
+- **Unggahan**: simpan di volume persisten (`UPLOAD_DIR`); di Docker Compose berupa volume `uploads-data`.
+- **Skema database**: `spring.jpa.hibernate.ddl-auto=update`, sehingga perubahan skema harus **aditif saja** (tambah kolom/tabel; jangan hapus atau ubah tipe). Adopsi Flyway (belum dikerjakan; butuh dump skema produksi): (1) ambil `mysqldump --no-data` dari produksi, (2) jadikan `V1__baseline.sql`, (3) tambahkan dependensi `flyway-core` dan `flyway-mysql`, set `spring.flyway.baseline-on-migrate=true` dan `spring.flyway.baseline-version=1`, (4) ubah `ddl-auto` menjadi `validate`, (5) tulis perubahan berikutnya sebagai `V2__...sql`.
+
+## 🔑 Keamanan: rotasi rahasia
+Rahasia lama pernah ter-commit di riwayat git (password DB, password gateway WhatsApp, secret JWT). **Semua harus dirotasi** dan dianggap bocor: ganti password DB (dan pakai user DB khusus aplikasi, bukan `root`), password gateway WhatsApp, dan `JWT_SECRET`. Membersihkan riwayat dengan `git filter-repo` bersifat opsional dan keputusan pemilik repo; hal itu **tidak** menggantikan rotasi.
+
+## 📚 Dokumen analisis
+Hasil audit menyeluruh (temuan, klaim README yang dikoreksi, dan roadmap fitur) ada di [`docs/analisis/`](docs/analisis/README.md).
 
 ## 📁 Struktur Proyek
 
@@ -174,17 +175,13 @@ backend/
 │   │   └── ...
 │   ├── dto/                # Data Transfer Objects
 │   ├── repository/         # JPA Repositories
-│   ├── security/           # Security Configuration
-│   │   ├── JwtUtil.java
-│   │   ├── JwtAuthenticationFilter.java
-│   │   └── SecurityConfig.java
-│   ├── config/             # Application Configuration
+│   ├── security/           # JWT filter, RateLimiter, AdminRoleSynchronizer
+│   ├── config/             # SecurityConfig, AppProperties, DataSeeder
 │   ├── exception/          # Custom Exceptions
 │   ├── enums/              # Enumerations
-│   └── utils/              # Utility Classes
-├── src/main/resources/
-│   ├── application.properties
-│   └── static/
+├── src/main/resources/     # application.properties, application-dev.properties
+├── src/test/               # Tes unit dan integrasi
+├── Dockerfile
 └── pom.xml
 ```
 
@@ -197,7 +194,9 @@ Frontend/NusaCart/
 │   │   ├── ProductCard.jsx
 │   │   ├── AddressModal.jsx
 │   │   ├── EditProfile.jsx
+│   │   ├── ui/             # Modal, ConfirmDialog, Button, EmptyState
 │   │   └── ...
+│   ├── features/seller/    # Dashboard seller (produk, kategori, analitik, pesanan, toko)
 │   ├── pages/              # Page Components
 │   │   ├── HomePage.jsx
 │   │   ├── LoginPage.jsx
@@ -216,10 +215,10 @@ Frontend/NusaCart/
 │   │   └── ...
 │   ├── services/           # API Services
 │   │   └── api.js
-│   ├── assets/             # Static Assets
-│   │   ├── Logo.png
-│   │   └── images/
+│   ├── assets/             # Logo.png, NusaCartLogo.svg, dll.
+│   ├── config.js           # API_BASE_URL dari VITE_API_BASE_URL
 │   └── App.jsx
+├── Dockerfile, nginx.conf
 ├── package.json
 ├── vite.config.js
 └── tailwind.config.js
@@ -235,7 +234,7 @@ Frontend/NusaCart/
 - **MySQL Connector**: Database driver
 - **JWT (jjwt)**: Token-based authentication
 - **Lombok**: Reduce boilerplate code
-- **Springdoc OpenAPI**: API documentation
+- **Springdoc OpenAPI**: Dokumentasi API (aktif hanya bila `SWAGGER_ENABLED=true`)
 - **Thumbnailator**: Image processing
 
 ### Frontend Dependencies
@@ -251,17 +250,13 @@ Frontend/NusaCart/
 
 
 ### Database Schema
-Database akan otomatis dibuat menggunakan JPA/Hibernate dengan konfigurasi:
-```properties
-spring.jpa.hibernate.ddl-auto=update
-spring.jpa.show-sql=true
-```
+Tabel dibuat/diperbarui otomatis oleh JPA/Hibernate (`ddl-auto=update`, aditif saja; lihat Catatan deployment).
 
 ### WhatsApp API Integration
 Untuk menggunakan fitur OTP WhatsApp, konfigurasikan:
 1. Daftar WhatsApp Business API
 2. Dapatkan credentials (URL, username, password)
-3. Update `application.properties`
+3. Isi `WHATSAPP_API_URL`, `WHATSAPP_API_USERNAME`, `WHATSAPP_API_PASSWORD` di `.env`
 
 
 ## 📦 Build & Deployment
@@ -269,13 +264,14 @@ Untuk menggunakan fitur OTP WhatsApp, konfigurasikan:
 ### Backend Production Build
 ```bash
 ./mvnw clean package -DskipTests
+# butuh env dari .env (terutama JWT_SECRET)
 java -jar target/NusaCart-0.0.1-SNAPSHOT.jar
 ```
 
 ### Frontend Production Build
 ```bash
 npm run build
-# Files akan tersedia di folder dist/
+# Files akan tersedia di folder dist/ (atur VITE_API_BASE_URL bila API di origin lain)
 ```
 
 ## 🔒 Fitur Keamanan
@@ -285,15 +281,14 @@ npm run build
 - **CORS Configuration**: Proper CORS setup untuk cross-origin requests
 - **Input Validation**: Comprehensive validation di backend dan frontend
 - **SQL Injection Prevention**: JPA/Hibernate prepared statements
-- **XSS Protection**: Input sanitization dan output encoding
+- **XSS**: Perlindungan bergantung pada escaping bawaan React (belum ada sanitasi input di backend)
 - **Phone Number Validation**: Validasi format nomor telepon Indonesia
 
 ## 📱 Responsive Design
 
-- **Mobile First**: Desain prioritas mobile dengan breakpoint responsive
+- **Responsive**: Breakpoint responsif untuk desktop, tablet, dan ponsel
 - **Touch Friendly**: Interface yang optimal untuk touch devices
-- **Performance Optimized**: Lazy loading dan code splitting
-- **PWA Ready**: Service worker dan manifest untuk Progressive Web App
+- **Performance**: Chart.js dipisah ke chunk tersendiri (hanya dimuat dashboard seller)
 
 ## 👥 Tim Pengembang
 

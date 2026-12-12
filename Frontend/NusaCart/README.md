@@ -1,12 +1,35 @@
-# React + Vite
+# NusaCart Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React 18 + Vite + TailwindCSS + Zustand. Backend (Spring Boot) ada di `../../backend`; panduan lengkap di [README root](../../README.md).
 
-Currently, two official plugins are available:
+## Prasyarat
+Node.js 22 dan backend NusaCart berjalan (default `http://localhost:6060`).
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+## Environment
+| Variabel | Keterangan |
+|---|---|
+| `VITE_API_BASE_URL` | Alamat backend tanpa garis miring di akhir. Kosongkan bila frontend dan API satu origin (mis. di balik nginx/reverse proxy). |
 
-## Expanding the ESLint configuration
+`npm run dev` memakai `.env.development` (`http://localhost:6060`). Untuk nilai lain, buat `.env.development.local` atau `.env.production.local` (lihat `.env.example`). Nilai ini tertanam saat build.
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+## Skrip
+```bash
+npm ci               # pasang dependensi sesuai package-lock.json
+npm run dev          # dev server di http://localhost:5173
+npm run build        # build produksi ke dist/
+npm run preview      # pratinjau hasil build
+npm run lint -- --max-warnings=0   # ESLint (CI gagal bila ada peringatan)
+npm test             # vitest run (sekali jalan)
+```
+
+## Tes
+Vitest + Testing Library (jsdom). File tes `*.test.js(x)` berada di samping file yang diuji; setup di `src/test/setup.js`.
+
+## Docker
+```bash
+docker build -t nusacart-frontend --build-arg VITE_API_BASE_URL= .
+```
+Image memakai nginx (port 8080, non-root) dengan fallback SPA (`try_files $uri /index.html`) dan meneruskan `/api/` dan `/uploads/` ke host `backend:6060`. Biasanya dijalankan lewat `docker compose up --build` dari root repositori.
+
+## Struktur singkat
+`src/pages` (halaman dan rute), `src/features/seller` (dashboard seller), `src/components` (komponen bersama, `ui/`), `src/stores` (Zustand), `src/services/api.js` (klien Axios), `src/config.js` (`API_BASE_URL`, `assetUrl`).
