@@ -1,5 +1,6 @@
 package com.TryCatch.NusaCart.service;
 
+import java.sql.Connection;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -12,13 +13,17 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 import com.TryCatch.NusaCart.config.AppProperties;
@@ -28,6 +33,7 @@ import com.TryCatch.NusaCart.dto.OrderCreateDTO;
 import com.TryCatch.NusaCart.dto.OrderItemDTO;
 import com.TryCatch.NusaCart.dto.OrderItemResponseDTO;
 import com.TryCatch.NusaCart.dto.OrderResponseDTO;
+import com.TryCatch.NusaCart.dto.PageResponseDTO;
 import com.TryCatch.NusaCart.dto.PaymentMethodDTO;
 import com.TryCatch.NusaCart.entity.AddressEntity;
 import com.TryCatch.NusaCart.entity.DiscountEntity;
@@ -40,6 +46,7 @@ import com.TryCatch.NusaCart.entity.UserEntity;
 import com.TryCatch.NusaCart.enums.OrderStatus;
 import com.TryCatch.NusaCart.enums.PaymentStatus;
 import com.TryCatch.NusaCart.exception.BusinessRuleException;
+import com.TryCatch.NusaCart.exception.ForbiddenException;
 import com.TryCatch.NusaCart.exception.NotFoundException;
 import com.TryCatch.NusaCart.repository.AddressRepository;
 import com.TryCatch.NusaCart.repository.CartItemRepository;
@@ -56,7 +63,8 @@ import com.TryCatch.NusaCart.service.payment.PaymentProvider;
 import lombok.RequiredArgsConstructor;
 
 /**
- * Pesanan sisi pembeli: checkout per toko, riwayat, tandai sudah bayar, batal, dan selesai.
+ * Pesanan sisi pembeli (checkout per toko, riwayat, tandai sudah bayar, batal, selesai) dan sisi seller
+ * (daftar pesanan toko, konfirmasi bayar, proses, kirim, sampai, batal).
  * Perubahan status lewat {@link OrderStateMachine}; pemetaan ke DTO lewat {@link #toResponseDTO(OrderEntity)}.
  * Semua nilai uang dibulatkan ke rupiah bulat.
  *
@@ -311,7 +319,72 @@ public class OrderService {
         return toResponseDTO(order);
     }
 
-    // ------------------------------------------------------------------ dipakai state machine & Tugas 7
+    // ------------------------------------------------------------------ seller
+
+    /** Pesanan semua toko milik seller yang login, terbaru dulu. {@code status} null berarti semua status. */
+    @Transactional(readOnly = true)
+    public PageResponseDTO<OrderResponseDTO> listSellerOrders(OrderStatus status, Pageable pageable) {
+        UserEntity seller = userService.getCurrentUser();
+        Page<OrderEntity> orders = status == null
+                ? orderRepository.findSellerOrders(seller, pageable)
+                : orderRepository.findSellerOrdersByStatus(seller, status.storedValues(), pageable);
+        return PageResponseDTO.of(orders.map(this::toResponseDTO));
+    }
+
+    /** Transfer pembeli sudah diterima: PENDING_PAYMENT → PAID. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public OrderResponseDTO sellerConfirmPayment(Long orderId) {
+        return transitionAsSeller(orderId, OrderStatus.PAID, order -> { });
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public OrderResponseDTO sellerProcess(Long orderId) {
+        return transitionAsSeller(orderId, OrderStatus.PROCESSING, order -> { });
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public OrderResponseDTO sellerShip(Long orderId, String courier, String trackingNumber) {
+        return transitionAsSeller(orderId, OrderStatus.SHIPPED, order -> {
+            order.setCourier(trimToNull(courier));
+            order.setTrackingNumber(trimToNull(trackingNumber));
+        });
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public OrderResponseDTO sellerDeliver(Long orderId) {
+        return transitionAsSeller(orderId, OrderStatus.DELIVERED, order -> { });
+    }
+
+    /** Batal oleh seller; pesanan yang sudah (atau mungkin sudah) dibayar menjadi REFUND_REQUIRED. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public OrderResponseDTO sellerCancel(Long orderId, String reason) {
+        return transitionAsSeller(orderId, OrderStatus.CANCELLED, order -> order.setCancelReason(trimToNull(reason)));
+    }
+
+    /** Dipanggil dari method seller ber-{@code @Transactional(READ_COMMITTED)}; data pengiriman diisi sebelum transisi. */
+    private OrderResponseDTO transitionAsSeller(Long orderId, OrderStatus to, Consumer<OrderEntity> prepare) {
+        UserEntity seller = userService.getCurrentUser();
+        OrderEntity order = lockForTransition(orderId);
+        if (!isSoldBy(order, seller)) {
+            throw new ForbiddenException("Pesanan ini bukan milik toko Anda");
+        }
+        prepare.accept(order);
+        stateMachine.transition(order, to, Actor.SELLER);
+        return toResponseDTO(order);
+    }
+
+    /** Pesanan dijual oleh toko milik {@code seller} (pesanan lama: toko produk pada item pertama). */
+    public boolean isSoldBy(OrderEntity order, UserEntity seller) {
+        TokoEntity toko = storeOf(order);
+        return toko != null && toko.getSeller() != null && toko.getSeller().getUserId().equals(seller.getUserId());
+    }
+
+    /** {@code user} adalah pembeli pesanan. */
+    public boolean isBoughtBy(OrderEntity order, UserEntity user) {
+        return isOwner(order, user);
+    }
+
+    // ------------------------------------------------------------------ dipakai state machine, seller & tracking
 
     /**
      * Mengunci pesanan sebelum transisi status. Semua pesanan dalam checkout yang sama dikunci sekaligus
@@ -320,9 +393,18 @@ public class OrderService {
      * pembatalan mengembalikan stok lalu kuota promo, sementara checkout memegang kunci promo lalu mengunci
      * produk. Urutan berbeda bisa saling menunggu (deadlock).
      * Transaksi pemanggil wajib {@code @Transactional(isolation = Isolation.READ_COMMITTED)} (lihat Javadoc kelas).
+     * Method ini bergabung ke transaksi itu sehingga tidak bisa menyetel isolasinya sendiri; pemanggil yang lupa
+     * langsung gagal, juga di H2 yang bawaannya sudah READ COMMITTED.
+     *
+     * @throws IllegalStateException jika transaksi pemanggil tidak READ_COMMITTED
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public OrderEntity lockForTransition(Long orderId) {
+        Integer isolation = TransactionSynchronizationManager.getCurrentTransactionIsolationLevel();
+        if (isolation == null || isolation != Connection.TRANSACTION_READ_COMMITTED) {
+            throw new IllegalStateException("lockForTransition wajib dipanggil dalam transaksi "
+                    + "@Transactional(isolation = Isolation.READ_COMMITTED)");
+        }
         orderRepository.findPromoCodeById(orderId).ifPresent(discountRepository::lockByPromoCode);
         Optional<String> checkoutId = orderRepository.findCheckoutIdById(orderId);
         if (checkoutId.isPresent()) {
@@ -522,6 +604,10 @@ public class OrderService {
 
     private static boolean isOwner(OrderEntity order, UserEntity buyer) {
         return order.getUser() != null && order.getUser().getUserId().equals(buyer.getUserId());
+    }
+
+    private static String trimToNull(String value) {
+        return StringUtils.hasText(value) ? value.trim() : null;
     }
 
     private static double lineSubtotal(Double unitPrice, int quantity) {

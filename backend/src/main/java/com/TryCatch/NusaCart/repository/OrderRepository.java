@@ -8,12 +8,15 @@ import com.TryCatch.NusaCart.entity.TokoEntity;
 
 import jakarta.persistence.LockModeType;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -56,6 +59,35 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
             + "WHERE o.user = :user AND o.discount.promoCode = :promoCode AND o.orderStatus <> :cancelled")
     long countActiveCheckoutsWithPromo(@Param("user") UserEntity user, @Param("promoCode") String promoCode,
             @Param("cancelled") OrderStatus cancelled);
+
+    /**
+     * Pesanan toko milik seller. Pesanan lama tanpa toko dimiliki toko produk pada item pertama (id terkecil),
+     * sama seperti {@code OrderService.storeOf}.
+     */
+    String SELLER_ORDERS = "FROM OrderEntity o LEFT JOIN o.toko t WHERE (t.seller = :seller OR (o.toko IS NULL"
+            + " AND EXISTS (SELECT 1 FROM OrderItemEntity i WHERE i.order = o AND i.product.toko.seller = :seller"
+            + " AND i.id = (SELECT MIN(f.id) FROM OrderItemEntity f WHERE f.order = o))))";
+
+    /** Pesanan seller, terbaru dulu. */
+    @Query(value = "SELECT o " + SELLER_ORDERS + " ORDER BY o.createdAt DESC, o.id DESC",
+            countQuery = "SELECT COUNT(o) " + SELLER_ORDERS)
+    Page<OrderEntity> findSellerOrders(@Param("seller") UserEntity seller, Pageable pageable);
+
+    /**
+     * Pesanan seller dengan nilai kolom status mentah di {@code storedStatuses} (lihat
+     * {@link OrderStatus#storedValues()}), agar baris lama seperti {@code CONFIRMED} ikut tersaring sebagai PAID.
+     */
+    @Query(value = "SELECT o " + SELLER_ORDERS + " AND CAST(o.orderStatus AS String) IN :storedStatuses"
+            + " ORDER BY o.createdAt DESC, o.id DESC",
+            countQuery = "SELECT COUNT(o) " + SELLER_ORDERS + " AND CAST(o.orderStatus AS String) IN :storedStatuses")
+    Page<OrderEntity> findSellerOrdersByStatus(@Param("seller") UserEntity seller,
+            @Param("storedStatuses") Collection<String> storedStatuses, Pageable pageable);
+
+    /** Pesanan yang belum dibayar sama sekali dan sudah lewat tenggat bayar. Pesanan lama tanpa tenggat tidak ikut. */
+    @Query("SELECT o.id FROM OrderEntity o WHERE o.orderStatus = com.TryCatch.NusaCart.enums.OrderStatus.PENDING_PAYMENT"
+            + " AND o.paymentStatus = com.TryCatch.NusaCart.enums.PaymentStatus.UNPAID AND o.paymentDeadline < :now"
+            + " ORDER BY o.paymentDeadline, o.id")
+    List<Long> findOverdueUnpaidIds(@Param("now") LocalDateTime now);
 
     // Analytics queries for seller
     @Query("SELECT o FROM OrderEntity o JOIN o.items oi JOIN oi.product p WHERE p.toko = :toko")

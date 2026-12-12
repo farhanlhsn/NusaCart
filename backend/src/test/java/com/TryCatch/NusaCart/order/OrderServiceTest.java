@@ -2,6 +2,7 @@ package com.TryCatch.NusaCart.order;
 
 import static com.TryCatch.NusaCart.auth.AuthTestSupport.createVerifiedUser;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -519,6 +520,29 @@ class OrderServiceTest {
         Integer restored = new TransactionTemplate(txManager).execute(s -> jdbcTemplate.execute(
                 (ConnectionCallback<Integer>) java.sql.Connection::getTransactionIsolation));
         assertThat(restored).as("isolasi dikembalikan setelah transaksi").isNotEqualTo(applied);
+    }
+
+    /** Pemanggil yang lupa READ COMMITTED gagal cepat, bahkan di H2 yang bawaannya sudah READ COMMITTED. */
+    @Test
+    void lockForTransitionRequiresReadCommitted() throws Exception {
+        UserEntity buyer = buyer();
+        Long orderId = placeOk(buyer, address(buyer), paymentMethod(), null, product(store(), 10_000, 5), 1)
+                .path("orderIds").get(0).asLong();
+
+        for (int isolation : new int[] {TransactionDefinition.ISOLATION_DEFAULT,
+                TransactionDefinition.ISOLATION_REPEATABLE_READ}) {
+            TransactionTemplate tx = new TransactionTemplate(txManager);
+            tx.setIsolationLevel(isolation);
+            assertThatThrownBy(() -> tx.executeWithoutResult(s -> orderService.lockForTransition(orderId)))
+                    .as("isolasi %d", isolation)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("READ_COMMITTED");
+        }
+
+        TransactionTemplate readCommitted = new TransactionTemplate(txManager);
+        readCommitted.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        Long locked = readCommitted.execute(s -> orderService.lockForTransition(orderId).getId());
+        assertThat(locked).isEqualTo(orderId);
     }
 
     // ---------------------------------------------------------------- aksi pembeli

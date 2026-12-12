@@ -31,4 +31,10 @@ class ConfigurationTest {
         assertEquals(java.util.List.of("http://localhost:5173"), appProperties.getCors().getAllowedOrigins());
         assertTrue(appProperties.getAdmin().getEmails().isEmpty());
     }
+
+    @Test
+    void orderExpiryJobOnByDefaultButOffInTestProfile() {
+        assertTrue(new AppProperties().getOrder().isExpiryEnabled());
+        assertFalse(appProperties.getOrder().isExpiryEnabled());
+    }
 }

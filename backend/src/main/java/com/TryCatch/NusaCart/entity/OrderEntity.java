@@ -20,6 +20,7 @@ import jakarta.persistence.Index;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToMany;
+import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -49,7 +50,9 @@ public class OrderEntity {
     @ManyToOne(optional = false)
     private UserEntity user;
 
+    /** Urut id: item pertama menentukan toko pesanan lama (lihat {@code OrderService.storeOf}). */
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL)
+    @OrderBy("id ASC")
     private List<OrderItemEntity> items = new ArrayList<>();
 
     /** Toko penjual. Null untuk pesanan lama; gunakan toko produk pada item pertama. */

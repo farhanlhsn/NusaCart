@@ -32,6 +32,19 @@ class StatusConverterTest {
     }
 
     @Test
+    void storedValuesIncludeLegacyAliasesReadAsThatStatus() {
+        assertThat(OrderStatus.PAID.storedValues()).containsExactlyInAnyOrder("PAID", "CONFIRMED");
+        assertThat(OrderStatus.PENDING_PAYMENT.storedValues()).containsExactlyInAnyOrder("PENDING_PAYMENT", "PENDING");
+        assertThat(OrderStatus.CANCELLED.storedValues()).containsExactlyInAnyOrder("CANCELLED", "FAILED");
+        assertThat(OrderStatus.SHIPPED.storedValues()).containsExactly("SHIPPED");
+        for (OrderStatus status : OrderStatus.values()) {
+            for (String stored : status.storedValues()) {
+                assertThat(OrderStatus.fromDb(stored)).as(stored).isEqualTo(status);
+            }
+        }
+    }
+
+    @Test
     void readsCurrentAndLegacyPaymentStatuses() {
         for (PaymentStatus status : PaymentStatus.values()) {
             assertThat(paymentConverter.convertToEntityAttribute(status.name())).isEqualTo(status);

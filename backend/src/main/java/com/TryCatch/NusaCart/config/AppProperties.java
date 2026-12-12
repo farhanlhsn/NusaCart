@@ -51,6 +51,8 @@ public class AppProperties {
     @Setter
     public static class Order {
         private int paymentDeadlineHours = 24;
+        /** Job pembatalan otomatis pesanan tak dibayar (interval: {@code app.order.expiry-check-ms}). */
+        private boolean expiryEnabled = true;
     }
 
     @Getter
