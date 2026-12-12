@@ -45,9 +45,19 @@ public class DiscountEntity {
     @Column(name = "per_user_limit")
     private Integer perUserLimit;
 
-    // Check if the promotion is still valid based on the current date and usage limit.
+    /** Promo dinonaktifkan admin (atau dihapus soft karena sudah dipakai). Null (data lama) = aktif. */
+    @Column(name = "active")
+    @Builder.Default
+    private Boolean active = true;
+
+    /** Null pada baris lama dianggap aktif. */
+    public boolean isEnabled() {
+        return active == null || active;
+    }
+
+    // Promo masih bisa dipakai: aktif, kuota tersisa, dan belum kedaluwarsa.
     public boolean isValid() {
-        return usageLimit > 0 && validUntil.after(new Date());
+        return isEnabled() && usageLimit > 0 && validUntil.after(new Date());
     }
 
 

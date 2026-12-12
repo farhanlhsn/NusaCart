@@ -1,101 +1,107 @@
 package com.TryCatch.NusaCart.service;
 
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import com.TryCatch.NusaCart.dto.DiscountDTO;
 import com.TryCatch.NusaCart.entity.DiscountEntity;
+import com.TryCatch.NusaCart.exception.ConflictException;
+import com.TryCatch.NusaCart.exception.NotFoundException;
 import com.TryCatch.NusaCart.repository.DiscountRepository;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
-import java.util.Map;
-import java.util.HashMap;
-import java.util.List;
-import java.util.stream.Collectors;
-import jakarta.persistence.EntityNotFoundException;
+import com.TryCatch.NusaCart.repository.OrderRepository;
+
+import lombok.RequiredArgsConstructor;
 
 @Service
+@RequiredArgsConstructor
 public class DiscountService {
 
-    @Autowired
-    private DiscountRepository repo;
+    private final DiscountRepository repo;
+    private final OrderRepository orderRepository;
 
+    @Transactional(readOnly = true)
     public DiscountDTO getPromotionByCode(String promoCode) {
-        DiscountEntity promo = repo.findByPromoCode(promoCode).orElseThrow(() -> new EntityNotFoundException("Promo code not found"));
+        return toDto(find(promoCode));
+    }
 
+    @Transactional
+    public DiscountDTO createPromotion(DiscountDTO dto) {
+        String code = dto.getPromoCode().trim();
+        if (repo.existsByPromoCode(code)) {
+            throw new ConflictException("Kode promo " + code + " sudah dipakai");
+        }
+        DiscountEntity promo = DiscountEntity.builder()
+                .promoCode(code)
+                .description(dto.getDescription())
+                .discountPercentage(dto.getDiscountPercentage())
+                .validUntil(dto.getValidUntil())
+                .usageLimit(dto.getUsageLimit())
+                .minPurchase(dto.getMinPurchase())
+                .perUserLimit(dto.getPerUserLimit())
+                .active(dto.getActive() == null || dto.getActive())
+                .build();
+        try {
+            return toDto(repo.saveAndFlush(promo));
+        } catch (org.springframework.dao.DataIntegrityViolationException e) {
+            throw new ConflictException("Kode promo " + code + " sudah dipakai");
+        }
+    }
+
+    @Transactional
+    public DiscountDTO updatePromotion(String promoCode, DiscountDTO dto) {
+        DiscountEntity promo = find(promoCode);
+        promo.updateDiscount(dto.getDiscountPercentage(), dto.getUsageLimit(), dto.getValidUntil());
+        promo.setDescription(dto.getDescription());
+        promo.setMinPurchase(dto.getMinPurchase());
+        promo.setPerUserLimit(dto.getPerUserLimit());
+        if (dto.getActive() != null) {
+            promo.setActive(dto.getActive());
+        }
+        return toDto(repo.save(promo));
+    }
+
+    /** Promo yang masih bisa dipakai (aktif, kuota tersisa, belum kedaluwarsa), yang paling cepat berakhir dulu. */
+    @Transactional(readOnly = true)
+    public List<DiscountDTO> listPublicActive() {
+        return repo.findAll().stream()
+                .filter(DiscountEntity::isValid)
+                .sorted(Comparator.comparing(DiscountEntity::getValidUntil))
+                .map(this::toDto)
+                .toList();
+    }
+
+    /** Promo yang pernah dipakai pesanan hanya dinonaktifkan agar riwayat pesanan tetap utuh. */
+    @Transactional
+    public Map<String, String> deletePromotion(String promoCode) {
+        DiscountEntity promo = find(promoCode);
+        if (orderRepository.existsByDiscountPromoCode(promo.getPromoCode())) {
+            promo.setActive(false);
+            repo.save(promo);
+            return Map.of("message", "Promo sudah pernah dipakai, sehingga dinonaktifkan");
+        }
+        repo.delete(promo);
+        return Map.of("message", "Promo berhasil dihapus");
+    }
+
+    private DiscountEntity find(String promoCode) {
+        return repo.findByPromoCode(promoCode).orElseThrow(() -> new NotFoundException("Kode promo tidak ditemukan"));
+    }
+
+    private DiscountDTO toDto(DiscountEntity promo) {
         return DiscountDTO.builder()
                 .promoCode(promo.getPromoCode())
                 .description(promo.getDescription())
                 .discountPercentage(promo.getDiscountPercentage())
                 .validUntil(promo.getValidUntil())
                 .usageLimit(promo.getUsageLimit())
+                .minPurchase(promo.getMinPurchase())
+                .perUserLimit(promo.getPerUserLimit())
+                .active(promo.isEnabled())
                 .valid(promo.isValid())
                 .build();
-    }
-
-    public Map<String, Object> createPromotion(DiscountDTO dto) {
-        DiscountEntity promo = DiscountEntity.builder()
-                .promoCode(dto.getPromoCode())
-                .description(dto.getDescription())
-                .discountPercentage(dto.getDiscountPercentage())
-                .validUntil(dto.getValidUntil())
-                .usageLimit(dto.getUsageLimit())
-                .build();
-
-        repo.save(promo);
-
-        Map<String, Object> response = new HashMap<>();
-        response.put("message", "Promo code created successfully");
-        response.put("data", promo);
-        return response;
-    }
-
-    public Map<String, Object> updatePromotion(String promoCode, DiscountDTO dto) {
-        DiscountEntity promo = repo.findByPromoCode(promoCode).orElseThrow(() -> new EntityNotFoundException("Promo code not found"));
-
-        promo.updateDiscount(dto.getDiscountPercentage(), dto.getUsageLimit(), dto.getValidUntil());
-        promo.setDescription(dto.getDescription());
-
-        repo.save(promo);
-
-        Map<String, Object> response = new HashMap<>();
-        response.put("message", "Promo code updated successfully");
-        response.put("data", promo);
-        return response;
-    }
-
-    public List<DiscountDTO> getAllPromotions() {
-        List<DiscountEntity> promotions = repo.findAll();
-        return promotions.stream()
-                .map(promo -> DiscountDTO.builder()
-                        .promoCode(promo.getPromoCode())
-                        .description(promo.getDescription())
-                        .discountPercentage(promo.getDiscountPercentage())
-                        .validUntil(promo.getValidUntil())
-                        .usageLimit(promo.getUsageLimit())
-                        .valid(promo.isValid())
-                        .build())
-                .collect(Collectors.toList());
-    }
-
-    public Map<String, String> usePromotion(String promoCode) {
-        Map<String, String> response = new HashMap<>();
-        DiscountEntity promo = repo.findByPromoCode(promoCode).orElseThrow(() -> new EntityNotFoundException("Promo code not found"));
-
-        if (!promo.isValid() || promo.getUsageLimit() <= 0) {
-            throw new IllegalArgumentException("Promo code is not valid or has expired");
-        }
-        promo.setUsageLimit(promo.getUsageLimit() - 1);
-        repo.save(promo);
-        response.put("message", "Promo code is valid");
-        response.put("discountPercentage", String.valueOf(promo.getDiscountPercentage()));
-
-        return response;
-    }
-
-    public Map<String, String> deletePromotion(String promoCode) {
-        Map<String, String> response = new HashMap<>();
-        DiscountEntity promo = repo.findByPromoCode(promoCode).orElseThrow(() -> new EntityNotFoundException("Promo code not found"));
-
-        repo.delete(promo);
-        response.put("message", "Promo code deleted successfully");
-        return response;
     }
 }

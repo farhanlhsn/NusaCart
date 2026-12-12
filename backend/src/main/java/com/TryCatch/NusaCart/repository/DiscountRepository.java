@@ -27,10 +27,11 @@ public interface DiscountRepository extends JpaRepository<DiscountEntity, String
     @Query("SELECT d FROM DiscountEntity d WHERE d.promoCode = :code")
     Optional<DiscountEntity> lockByPromoCode(@Param("code") String code);
 
-    /** Memakai satu kuota secara atomik. Mengembalikan 0 jika kuota habis atau promo kedaluwarsa. */
+    /** Memakai satu kuota secara atomik. Mengembalikan 0 jika kuota habis, promo kedaluwarsa, atau dinonaktifkan. */
     @Modifying
     @Query("UPDATE DiscountEntity d SET d.usageLimit = d.usageLimit - 1 "
-            + "WHERE d.promoCode = :code AND d.usageLimit > 0 AND d.validUntil > CURRENT_TIMESTAMP")
+            + "WHERE d.promoCode = :code AND d.usageLimit > 0 AND d.validUntil > CURRENT_TIMESTAMP "
+            + "AND (d.active IS NULL OR d.active = true)")
     int decrementUsage(@Param("code") String code);
 
     /** Mengembalikan satu kuota (seluruh pesanan checkout dibatalkan). */

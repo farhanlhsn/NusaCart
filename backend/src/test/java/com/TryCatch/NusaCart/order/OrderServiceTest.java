@@ -393,6 +393,8 @@ class OrderServiceTest {
             assertThat(discount).isEqualTo((double) Math.round(subtotal * 0.10));
             assertThat(order.path("total").asDouble()).isEqualTo(subtotal - discount);
             assertThat(order.path("discount").path("promoCode").asText()).isEqualTo(promo.getPromoCode());
+            assertThat(order.path("discount").has("valid")).as("valid/usageLimit tidak ikut di respons pesanan").isFalse();
+            assertThat(order.path("discount").has("usageLimit")).isFalse();
             grandTotal += order.path("total").asDouble();
         }
         // 20.000 - 2.000 + 33.333 - 3.333 (dibulatkan ke rupiah)

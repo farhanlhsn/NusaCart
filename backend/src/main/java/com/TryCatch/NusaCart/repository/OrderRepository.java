@@ -46,6 +46,9 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
     @Query("SELECT o FROM OrderEntity o WHERE o.id = :id")
     Optional<OrderEntity> lockById(@Param("id") Long id);
 
+    /** Apakah ada pesanan (apa pun statusnya) yang memakai kode promo ini. */
+    boolean existsByDiscountPromoCode(String promoCode);
+
     /** Kode promo pesanan; kosong jika pesanan tidak ada atau tanpa promo. */
     @Query("SELECT o.discount.promoCode FROM OrderEntity o WHERE o.id = :id")
     Optional<String> findPromoCodeById(@Param("id") Long id);
