@@ -1,13 +1,12 @@
 package com.TryCatch.NusaCart.auth;
 
 import static com.TryCatch.NusaCart.auth.AuthTestSupport.createVerifiedUser;
+import static com.TryCatch.NusaCart.auth.AuthTestSupport.deliverOutsideTransactions;
 import static com.TryCatch.NusaCart.auth.AuthTestSupport.json;
 import static com.TryCatch.NusaCart.auth.AuthTestSupport.lastCodeSentTo;
 import static com.TryCatch.NusaCart.auth.AuthTestSupport.toE164;
 import static com.TryCatch.NusaCart.auth.AuthTestSupport.uniqueLocalPhone;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -54,7 +53,7 @@ class ProfileOtpFlowTest {
 
     @BeforeEach
     void whatsAppDelivers() {
-        when(whatsAppClient.send(anyString(), anyString())).thenReturn(true);
+        deliverOutsideTransactions(whatsAppClient);
     }
 
     @Test

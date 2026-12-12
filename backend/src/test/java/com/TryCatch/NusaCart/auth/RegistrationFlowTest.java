@@ -1,6 +1,7 @@
 package com.TryCatch.NusaCart.auth;
 
 import static com.TryCatch.NusaCart.auth.AuthTestSupport.createVerifiedUser;
+import static com.TryCatch.NusaCart.auth.AuthTestSupport.deliverOutsideTransactions;
 import static com.TryCatch.NusaCart.auth.AuthTestSupport.json;
 import static com.TryCatch.NusaCart.auth.AuthTestSupport.lastCodeSentTo;
 import static com.TryCatch.NusaCart.auth.AuthTestSupport.read;
@@ -63,7 +64,7 @@ class RegistrationFlowTest {
 
     @BeforeEach
     void whatsAppDelivers() {
-        when(whatsAppClient.send(anyString(), anyString())).thenReturn(true);
+        deliverOutsideTransactions(whatsAppClient);
     }
 
     @Test
@@ -114,7 +115,7 @@ class RegistrationFlowTest {
                 .andExpect(jsonPath("$.code").value("BUSINESS_RULE"));
 
         // Tidak ada sisa token/kode: mendaftar ulang langsung bisa, tanpa terkena jeda 60 detik.
-        when(whatsAppClient.send(anyString(), anyString())).thenReturn(true);
+        deliverOutsideTransactions(whatsAppClient);
         register(email, phone).andExpect(status().isCreated());
     }
 

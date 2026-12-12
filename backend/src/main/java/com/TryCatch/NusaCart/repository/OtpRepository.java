@@ -19,21 +19,37 @@ public interface OtpRepository extends JpaRepository<OtpEntity, Long> {
 
     Optional<OtpEntity> findFirstByPurposeAndCodeHashAndConsumedAtIsNull(OtpPurpose purpose, String codeHash);
 
+    /** Jumlah kode yang diterbitkan untuk subjek ini sejak {@code since}. */
+    long countByPurposeAndSubjectAndCreatedAtAfter(OtpPurpose purpose, String subject, LocalDateTime since);
+
+    /** Jumlah verifikasi salah pada kode yang diterbitkan sejak {@code since}. */
+    @Query("select coalesce(sum(o.failures), 0) from OtpEntity o "
+            + "where o.purpose = :purpose and o.subject = :subject and o.createdAt > :since")
+    long sumFailuresSince(@Param("purpose") OtpPurpose purpose, @Param("subject") String subject,
+                          @Param("since") LocalDateTime since);
+
     /** Mengklaim satu percobaan; 0 berarti batas percobaan sudah habis. */
     @Modifying(flushAutomatically = true)
     @Query("update OtpEntity o set o.attempts = o.attempts + 1 where o.id = :id and o.attempts < :max")
     int incrementAttempts(@Param("id") Long id, @Param("max") int max);
+
+    @Modifying(flushAutomatically = true)
+    @Query("update OtpEntity o set o.failures = o.failures + 1 where o.id = :id")
+    void incrementFailures(@Param("id") Long id);
 
     /** Menandai sudah dipakai; 0 berarti sudah dipakai sebelumnya. */
     @Modifying(flushAutomatically = true)
     @Query("update OtpEntity o set o.consumedAt = :now where o.id = :id and o.consumedAt is null")
     int markConsumed(@Param("id") Long id, @Param("now") LocalDateTime now);
 
+    /** Menonaktifkan semua kode aktif untuk subjek ini; barisnya tetap ada untuk penghitung batas. */
     @Modifying(flushAutomatically = true)
-    @Query("delete from OtpEntity o where o.purpose = :purpose and o.subject = :subject")
-    void deleteByPurposeAndSubject(@Param("purpose") OtpPurpose purpose, @Param("subject") String subject);
+    @Query("update OtpEntity o set o.consumedAt = :now "
+            + "where o.purpose = :purpose and o.subject = :subject and o.consumedAt is null")
+    void markAllConsumed(@Param("purpose") OtpPurpose purpose, @Param("subject") String subject,
+                         @Param("now") LocalDateTime now);
 
     @Modifying(flushAutomatically = true)
-    @Query("delete from OtpEntity o where o.expiresAt < :now")
-    void deleteExpired(@Param("now") LocalDateTime now);
+    @Query("delete from OtpEntity o where o.createdAt < :cutoff")
+    int deleteCreatedBefore(@Param("cutoff") LocalDateTime cutoff);
 }

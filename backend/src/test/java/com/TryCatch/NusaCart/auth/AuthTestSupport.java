@@ -1,9 +1,11 @@
 package com.TryCatch.NusaCart.auth;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.time.LocalDateTime;
 import java.util.HashSet;
@@ -17,6 +19,7 @@ import java.util.regex.Pattern;
 
 import org.mockito.ArgumentCaptor;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.TryCatch.NusaCart.entity.UserEntity;
 import com.TryCatch.NusaCart.enums.UserRole;
@@ -25,7 +28,7 @@ import com.TryCatch.NusaCart.service.notification.WhatsAppClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /** Bantuan bersama untuk tes alur autentikasi. */
-final class AuthTestSupport {
+public final class AuthTestSupport {
 
     private static final Pattern SIX_DIGITS = Pattern.compile("\\b(\\d{6})\\b");
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -33,20 +36,20 @@ final class AuthTestSupport {
     private AuthTestSupport() {
     }
 
-    static String uniqueEmail(String prefix) {
+    public static String uniqueEmail(String prefix) {
         return prefix + "-" + UUID.randomUUID().toString().substring(0, 8) + "@example.com";
     }
 
     /** Nomor HP lokal acak, mis. 081212345678 (tersimpan sebagai 6281212345678). */
-    static String uniqueLocalPhone() {
+    public static String uniqueLocalPhone() {
         return String.format("0812%08d", ThreadLocalRandom.current().nextInt(100_000_000));
     }
 
-    static String toE164(String localPhone) {
+    public static String toE164(String localPhone) {
         return "62" + localPhone.substring(1);
     }
 
-    static UserEntity createVerifiedUser(UserRepository repo, PasswordEncoder encoder, String rawPassword) {
+    public static UserEntity createVerifiedUser(UserRepository repo, PasswordEncoder encoder, String rawPassword) {
         UserEntity user = new UserEntity();
         user.setName("Pengguna Uji");
         user.setEmail(uniqueEmail("user"));
@@ -58,8 +61,21 @@ final class AuthTestSupport {
         return repo.save(user);
     }
 
+    /**
+     * Mock WhatsApp yang berhasil mengirim, tetapi gagal keras jika dipanggil di dalam transaksi DB:
+     * panggilan HTTP ke gateway tidak boleh menahan transaksi/kunci.
+     */
+    public static void deliverOutsideTransactions(WhatsAppClient whatsAppClient) {
+        when(whatsAppClient.send(anyString(), anyString())).thenAnswer(invocation -> {
+            if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                throw new AssertionError("WhatsApp dikirim di dalam transaksi DB");
+            }
+            return true;
+        });
+    }
+
     /** Mengambil OTP 6 digit dari pesan WhatsApp terakhir yang dikirim ke nomor tersebut. */
-    static String lastCodeSentTo(WhatsAppClient whatsAppClient, String phoneE164) {
+    public static String lastCodeSentTo(WhatsAppClient whatsAppClient, String phoneE164) {
         ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
         verify(whatsAppClient, atLeastOnce()).send(eq(phoneE164), message.capture());
         Matcher matcher = SIX_DIGITS.matcher(message.getValue());
@@ -67,7 +83,7 @@ final class AuthTestSupport {
         return matcher.group(1);
     }
 
-    static String json(Object... keyValues) throws Exception {
+    public static String json(Object... keyValues) throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
         for (int i = 0; i < keyValues.length; i += 2) {
             body.put((String) keyValues[i], keyValues[i + 1]);
@@ -75,7 +91,7 @@ final class AuthTestSupport {
         return JSON.writeValueAsString(body);
     }
 
-    static String read(String body, String field) throws Exception {
+    public static String read(String body, String field) throws Exception {
         return JSON.readTree(body).path(field).asText(null);
     }
 }

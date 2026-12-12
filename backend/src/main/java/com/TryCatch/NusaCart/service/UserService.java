@@ -15,6 +15,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.TryCatch.NusaCart.dto.ForgetPasswordDTO;
 import com.TryCatch.NusaCart.dto.ProfileOTPRequestDTO;
@@ -30,6 +31,7 @@ import com.TryCatch.NusaCart.exception.BusinessRuleException;
 import com.TryCatch.NusaCart.exception.ConflictException;
 import com.TryCatch.NusaCart.exception.ForbiddenException;
 import com.TryCatch.NusaCart.exception.NotFoundException;
+import com.TryCatch.NusaCart.exception.TooManyRequestsException;
 import com.TryCatch.NusaCart.repository.RefreshTokenRepository;
 import com.TryCatch.NusaCart.repository.UserRepository;
 import com.TryCatch.NusaCart.service.otp.OtpService;
@@ -69,6 +71,11 @@ public class UserService {
 
     @Autowired
     ObjectMapper objectMapper;
+
+    // Alur OTP sengaja tanpa @Transactional: OtpService.issue/verify menolak dipanggil di dalam
+    // transaksi. Langkah penyimpanan sesudahnya memakai transaksi pendek lewat template ini.
+    @Autowired
+    TransactionTemplate transactionTemplate;
 
     /**
      * Data pendaftar yang belum diverifikasi, disimpan sebagai payload token registrasi.
@@ -243,17 +250,19 @@ public class UserService {
 
     // ---------------------------------------------------------------- Lupa password
 
-    // Sengaja tanpa @Transactional: kegagalan kirim WhatsApp tidak boleh mengubah respons generik.
+    // Respons selalu sama, apa pun yang terjadi: email tak dikenal, WhatsApp gagal, atau batas tercapai.
     public Map<String, String> forgetPassword(ForgetPasswordDTO request) {
         String subject = emailKey(request.getEmail());
-        if (otpService.isResendAllowed(OtpPurpose.PASSWORD_RESET, subject)) {
+        try {
             Optional<UserEntity> user = userRepository.findByEmail(request.getEmail().trim());
             if (user.isPresent()) {
                 sendPasswordResetCode(user.get(), subject);
             } else {
-                // Email tak dikenal mendapat kode tiruan agar jeda dan batas percobaan identik.
+                // Email tak dikenal mendapat kode tiruan agar jeda dan batas per subjek identik.
                 otpService.issueDecoy(OtpPurpose.PASSWORD_RESET, subject);
             }
+        } catch (TooManyRequestsException e) {
+            // Jeda atau batas per subjek tercapai: tidak ada yang dikirim.
         }
         return Map.of("message", FORGET_PASSWORD_MESSAGE);
     }
@@ -293,16 +302,16 @@ public class UserService {
 
     // ---------------------------------------------------------------- Registrasi
 
-    /** Menyimpan pendaftaran sebagai token registrasi, lalu mengirim OTP. Akun dibuat setelah OTP diverifikasi. */
-    @Transactional
+    /**
+     * Mengirim OTP lalu menyimpan pendaftaran sebagai token registrasi. Akun dibuat setelah OTP
+     * diverifikasi. Jika WhatsApp gagal, tidak ada token yang dibuat.
+     */
     public Map<String, String> startRegistration(String name, String email, String passwordHash, String phoneNumber) {
         PendingRegistration pending = new PendingRegistration(null, name, email, passwordHash, phoneNumber);
         String subject = emailKey(email);
-        otpService.assertResendAllowed(OtpPurpose.REGISTRATION, subject);
-
         String payload = toJson(pending);
-        String registrationToken = otpService.issueToken(OtpPurpose.REGISTRATION_TOKEN, subject, payload);
         sendOtp(OtpPurpose.REGISTRATION, subject, payload, phoneNumber);
+        String registrationToken = otpService.issueToken(OtpPurpose.REGISTRATION_TOKEN, subject, payload);
 
         Map<String, String> response = new LinkedHashMap<>();
         response.put("message", "Kode verifikasi telah dikirim ke nomor WhatsApp Anda.");
@@ -320,13 +329,18 @@ public class UserService {
         return otpService.issueToken(OtpPurpose.REGISTRATION_TOKEN, emailKey(user.getEmail()), toJson(pending));
     }
 
-    @Transactional
     public Map<String, String> verifyRegistrationOTP(String email, String verificationCode) {
         String subject = emailKey(email);
         PendingRegistration pending = otpService.verify(OtpPurpose.REGISTRATION, subject, verificationCode)
                 .map(this::pendingFromJson)
                 .orElseThrow(() -> new IllegalArgumentException(INVALID_CODE));
 
+        UserEntity saved = transactionTemplate.execute(status -> activateRegistration(pending, subject));
+        log.info("Registrasi terverifikasi untuk user {}", saved.getUserId());
+        return Map.of("message", "Verifikasi berhasil! Akun Anda telah aktif.");
+    }
+
+    private UserEntity activateRegistration(PendingRegistration pending, String subject) {
         UserEntity user = pending.userId() == null ? newUser(pending) : unverifiedUser(pending.userId());
         ensureEmailAndPhoneAvailable(pending.email(), pending.phoneNumber(), user.getUserId());
         user.setEmail(pending.email());
@@ -334,16 +348,12 @@ public class UserService {
         user.setVerified(true);
         UserEntity saved = userRepository.save(user);
         otpService.invalidate(OtpPurpose.REGISTRATION_TOKEN, subject);
-
-        log.info("Registrasi terverifikasi untuk user {}", saved.getUserId());
-        return Map.of("message", "Verifikasi berhasil! Akun Anda telah aktif.");
+        return saved;
     }
 
-    @Transactional
     public Map<String, String> resendRegistrationOTP(String email, String registrationToken) {
         OtpEntity token = requireRegistrationToken(email, registrationToken);
         PendingRegistration pending = pendingFromJson(token.getPayload());
-        otpService.assertResendAllowed(OtpPurpose.REGISTRATION, token.getSubject());
         sendOtp(OtpPurpose.REGISTRATION, token.getSubject(), token.getPayload(), pending.phoneNumber());
         return Map.of(
                 "message", "Kode verifikasi baru telah dikirim ke nomor WhatsApp Anda.",
@@ -359,7 +369,6 @@ public class UserService {
         return response;
     }
 
-    @Transactional
     public Map<String, String> updatePhoneRegistration(String email, String registrationToken, String newPhoneNumber) {
         OtpEntity token = requireRegistrationToken(email, registrationToken);
         PendingRegistration pending = pendingFromJson(token.getPayload());
@@ -368,17 +377,16 @@ public class UserService {
                 .filter(user -> !Objects.equals(user.getUserId(), pending.userId())).isPresent()) {
             throw new ConflictException("Nomor telepon sudah terdaftar.");
         }
-        otpService.assertResendAllowed(OtpPurpose.REGISTRATION, token.getSubject());
 
+        // Kirim dulu; token diperbarui hanya setelah kode benar-benar terkirim ke nomor baru.
         String payload = toJson(pending.withPhoneNumber(phoneNumber));
-        otpService.updateToken(token, token.getSubject(), payload);
         sendOtp(OtpPurpose.REGISTRATION, token.getSubject(), payload, phoneNumber);
+        otpService.updateToken(token, token.getSubject(), payload);
         return Map.of(
                 "message", "Nomor telepon diperbarui. Kode verifikasi baru telah dikirim ke nomor tersebut.",
                 "maskedPhone", maskPhone(phoneNumber));
     }
 
-    @Transactional
     public Map<String, String> updateEmailRegistration(String oldEmail, String newEmail, String registrationToken) {
         OtpEntity token = requireRegistrationToken(oldEmail, registrationToken);
         PendingRegistration pending = pendingFromJson(token.getPayload());
@@ -390,14 +398,18 @@ public class UserService {
                 .filter(user -> !Objects.equals(user.getUserId(), pending.userId())).isPresent()) {
             throw new ConflictException("Email sudah terdaftar.");
         }
-        otpService.assertResendAllowed(OtpPurpose.REGISTRATION, token.getSubject());
+        // Jeda dan batas subjek lama tetap berlaku; subjek baru diperiksa lagi saat kode diterbitkan.
+        String oldSubject = token.getSubject();
+        otpService.assertResendAllowed(OtpPurpose.REGISTRATION, oldSubject);
 
         String newSubject = emailKey(email);
         String payload = toJson(pending.withEmail(email));
-        otpService.invalidate(OtpPurpose.REGISTRATION, token.getSubject());
-        otpService.updateToken(token, newSubject, payload);
         // Kode selalu ke nomor yang tersimpan di pendaftaran, bukan nomor dari request.
         sendOtp(OtpPurpose.REGISTRATION, newSubject, payload, pending.phoneNumber());
+        transactionTemplate.executeWithoutResult(status -> {
+            otpService.updateToken(token, newSubject, payload);
+            otpService.invalidate(OtpPurpose.REGISTRATION, oldSubject);
+        });
         return Map.of(
                 "message", "Email diperbarui. Kode verifikasi telah dikirim ke nomor WhatsApp Anda.",
                 "email", email);
@@ -488,14 +500,11 @@ public class UserService {
             targetPhoneNumber = newPhoneNumber;
         }
 
-        String subject = profileSubject(user, changeType);
-        otpService.assertResendAllowed(OtpPurpose.PROFILE_CHANGE, subject);
-        sendOtp(OtpPurpose.PROFILE_CHANGE, subject, newPhoneNumber, targetPhoneNumber);
+        sendOtp(OtpPurpose.PROFILE_CHANGE, profileSubject(user, changeType), newPhoneNumber, targetPhoneNumber);
         log.info("OTP perubahan profil ({}) dikirim untuk user {} ke {}",
                 changeType, user.getUserId(), maskPhone(targetPhoneNumber));
     }
 
-    @Transactional
     public UserEntity verifyProfileOTP(ProfileOTPVerifyDTO request) {
         UserEntity user = getCurrentUser();
         String changeType = request.getChangeType();
@@ -506,8 +515,12 @@ public class UserService {
         String newPhoneNumber = otpService.verify(OtpPurpose.PROFILE_CHANGE, profileSubject(user, changeType), code)
                 .orElseThrow(() -> new IllegalArgumentException(INVALID_CODE));
 
-        UserUpdateDTO updateData = request.getUpdateData();
+        return transactionTemplate.execute(
+                status -> applyProfileChange(user, changeType, newPhoneNumber, request.getUpdateData()));
+    }
 
+    private UserEntity applyProfileChange(UserEntity user, String changeType, String newPhoneNumber,
+                                          UserUpdateDTO updateData) {
         // Validate email if changed
         if (!user.getEmail().equals(updateData.getEmail())) {
             Optional<UserEntity> existingUser = userRepository.findByEmail(updateData.getEmail());

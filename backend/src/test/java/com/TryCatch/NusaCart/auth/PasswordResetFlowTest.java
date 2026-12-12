@@ -1,6 +1,7 @@
 package com.TryCatch.NusaCart.auth;
 
 import static com.TryCatch.NusaCart.auth.AuthTestSupport.createVerifiedUser;
+import static com.TryCatch.NusaCart.auth.AuthTestSupport.deliverOutsideTransactions;
 import static com.TryCatch.NusaCart.auth.AuthTestSupport.json;
 import static com.TryCatch.NusaCart.auth.AuthTestSupport.lastCodeSentTo;
 import static com.TryCatch.NusaCart.auth.AuthTestSupport.read;
@@ -16,6 +17,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,6 +27,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -49,12 +54,15 @@ class PasswordResetFlowTest {
     @Autowired
     private PasswordEncoder passwordEncoder;
 
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
     @MockBean
     private WhatsAppClient whatsAppClient;
 
     @BeforeEach
     void whatsAppDelivers() {
-        when(whatsAppClient.send(anyString(), anyString())).thenReturn(true);
+        deliverOutsideTransactions(whatsAppClient);
     }
 
     @Test
@@ -81,6 +89,27 @@ class PasswordResetFlowTest {
         forgetPassword(user.getEmail())
                 .andExpect(status().isOk())
                 .andExpect(result -> assertThat(result.getResponse().getContentAsString()).isEqualTo(expected));
+    }
+
+    @Test
+    void forgetPasswordStaysGenericWhenHourlyCapReached() throws Exception {
+        UserEntity user = createVerifiedUser(userRepository, passwordEncoder, OLD_PASSWORD);
+        String unknown = uniqueEmail("tidak-ada");
+        String expected = null;
+
+        for (int i = 0; i < 6; i++) {
+            expireCooldown(user.getEmail());
+            expireCooldown(unknown);
+            String known = forgetPassword(user.getEmail()).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            String other = forgetPassword(unknown).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            assertThat(other).isEqualTo(known);
+            expected = expected == null ? known : expected;
+            assertThat(known).isEqualTo(expected);
+        }
+        // Permintaan ke-6 dalam satu jam tidak mengirim apa pun.
+        verify(whatsAppClient, times(5)).send(eq(user.getPhoneNumber()), anyString());
     }
 
     @Test
@@ -185,6 +214,12 @@ class PasswordResetFlowTest {
         String resetToken = read(body, "resetToken");
         assertThat(resetToken).isNotBlank();
         return resetToken;
+    }
+
+    /** Mensimulasikan 61 detik berlalu sejak kode terakhir untuk email ini. */
+    private void expireCooldown(String email) {
+        jdbcTemplate.update("update otp_codes set created_at = ? where subject = ?",
+                Timestamp.valueOf(LocalDateTime.now().minusSeconds(61)), email);
     }
 
     private ResultActions forgetPassword(String email) throws Exception {

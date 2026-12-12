@@ -168,7 +168,7 @@ public class AuthService {
         return responseMap;
     }
 
-    @Transactional
+    // Tanpa @Transactional: OTP dikirim lewat WhatsApp, yang tidak boleh terjadi di dalam transaksi DB.
     public Map<String, String> register(UserRegisterDTO request) {
         String phoneNumber = userService.normalizePhoneNumber(request.getPhoneNumber());
         // 409 generik: tidak menyebut apakah email atau nomor yang sudah dipakai

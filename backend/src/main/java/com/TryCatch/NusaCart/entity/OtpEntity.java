@@ -20,14 +20,17 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-/** Kode OTP atau token sekali pakai. Hanya hash SHA-256 yang disimpan, bukan nilai aslinya. */
+/**
+ * Kode OTP atau token sekali pakai. Hanya hash SHA-256 yang disimpan, bukan nilai aslinya.
+ * Baris disimpan 24 jam (lihat OtpService#purgeOldCodes) sebagai riwayat untuk batas per subjek.
+ */
 @Entity
 @Table(name = "otp_codes", indexes = {
-        @Index(name = "idx_otp_purpose_subject", columnList = "purpose, subject"),
+        @Index(name = "idx_otp_purpose_subject_created", columnList = "purpose, subject, created_at"),
         @Index(name = "idx_otp_code_hash", columnList = "code_hash"),
-        @Index(name = "idx_otp_expires_at", columnList = "expires_at")
+        @Index(name = "idx_otp_created_at", columnList = "created_at")
 })
-// attempts/consumed_at diubah lewat query atomik; jangan timpa kolom yang tidak berubah.
+// attempts/failures/consumed_at diubah lewat query atomik; jangan timpa kolom yang tidak berubah.
 @DynamicUpdate
 @Getter
 @Setter
@@ -53,8 +56,13 @@ public class OtpEntity {
     @Column(name = "expires_at", nullable = false)
     private LocalDateTime expiresAt;
 
+    /** Percobaan verifikasi yang sudah diklaim (benar maupun salah); maksimal 5 per kode. */
     @Column(name = "attempts", nullable = false)
     private int attempts;
+
+    /** Percobaan verifikasi yang salah; dijumlahkan per subjek untuk kunci 24 jam. */
+    @Column(name = "failures", nullable = false)
+    private int failures;
 
     @Column(name = "consumed_at")
     private LocalDateTime consumedAt;
