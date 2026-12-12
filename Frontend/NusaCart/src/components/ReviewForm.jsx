@@ -74,7 +74,7 @@ const ReviewForm = ({ productId, initialReview = null, onSuccess = null, onCance
       </div>
 
       {formError && (
-        <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-600">
+        <p role="alert" className="rounded-lg border border-brand-200 bg-brand-50 p-3 text-sm text-brand-600">
           {formError}
         </p>
       )}

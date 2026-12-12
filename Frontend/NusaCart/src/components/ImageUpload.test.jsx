@@ -45,7 +45,7 @@ describe('ImageUpload', () => {
     fireEvent.change(fileInput(container), { target: { files: [big] } });
 
     expect(screen.getByRole('alert')).toHaveTextContent('Ukuran file maksimal 5MB.');
-    expect(screen.getByRole('alert')).toHaveClass('bg-white/90', 'text-red-700');
+    expect(screen.getByRole('alert')).toHaveClass('bg-white/90', 'text-brand-700');
     expect(imageAPI.uploadProfile).not.toHaveBeenCalled();
   });
 });

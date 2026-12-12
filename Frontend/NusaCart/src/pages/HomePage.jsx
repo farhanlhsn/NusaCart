@@ -148,7 +148,7 @@ export default function HomePage() {
                                         </div>
                                     </div>
                                     <div className="absolute -top-4 -right-4 animate-bounce">
-                                        <div className="bg-red-500 text-white px-3 py-1 rounded-full font-bold text-sm">HOT</div>
+                                        <div className="bg-brand-600 text-white px-3 py-1 rounded-full font-bold text-sm">HOT</div>
                                     </div>
                                 </div>
                             </div>

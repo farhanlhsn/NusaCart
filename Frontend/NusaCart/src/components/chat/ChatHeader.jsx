@@ -73,7 +73,7 @@ export default function ChatHeader({ conversation, onBack, onReport }) {
                 setOpen(false);
                 onReport();
               }}
-              className="flex w-full items-center gap-3 px-4 py-2 text-left text-sm text-red-600 hover:bg-red-50"
+              className="flex w-full items-center gap-3 px-4 py-2 text-left text-sm text-brand-600 hover:bg-brand-50"
             >
               <Flag className="h-4 w-4" aria-hidden="true" /> Laporkan Pengguna
             </button>

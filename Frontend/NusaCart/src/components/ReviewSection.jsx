@@ -227,7 +227,7 @@ const ReviewSection = ({ productId }) => {
                                 type="button"
                                 disabled={deleting}
                                 onClick={() => handleDelete(review)}
-                                className="text-red-600 hover:text-red-700 disabled:opacity-50"
+                                className="text-brand-600 hover:text-brand-700 disabled:opacity-50"
                               >
                                 Hapus
                               </button>

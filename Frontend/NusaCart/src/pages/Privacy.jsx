@@ -27,7 +27,7 @@ const Privacy = () => {
                 "Aktivitas Platform: Riwayat pencarian, produk yang dilihat, dan interaksi dengan konten",
                 "Data Teknis: Alamat IP, jenis perangkat, browser, dan informasi lokasi",
                 "Komunikasi: Pesan dengan customer service dan review produk",
-                "Data Keuangan: Informasi rekening bank dan e-wallet (dienkripsi)",
+                "Data Pembayaran: Metode pembayaran yang Anda pilih dan status konfirmasi transfer. NusaCart tidak menyimpan nomor kartu",
                 "Cookies dan Teknologi Pelacakan: Untuk meningkatkan pengalaman pengguna"
             ]
         },
@@ -51,7 +51,7 @@ const Privacy = () => {
             icon: <LuHeart className="w-5 h-5" />,
             content: [
                 "Penjual: Informasi pesanan dan pengiriman untuk memproses transaksi",
-                "Payment Gateway: Data pembayaran untuk memproses transaksi (terenkripsi)",
+                "Penjual: Status pembayaran transfer manual agar penjual dapat mengonfirmasi pesanan Anda",
                 "Jasa Pengiriman: Alamat dan kontak untuk pengiriman produk",
                 "Penyedia Layanan IT: Untuk maintenance sistem dan cloud storage",
                 "Otoritas Hukum: Jika diwajibkan oleh hukum atau proses pengadilan",
@@ -172,7 +172,7 @@ const Privacy = () => {
                         Perlindungan data pribadi Anda adalah prioritas utama kami
                     </p>
                     <div className="mt-4 text-sm text-gray-500">
-                        Terakhir diperbarui: 1 Januari 2025
+                        Terakhir diperbarui: 12 Desember 2026
                     </div>
                 </div>
 
@@ -212,7 +212,7 @@ const Privacy = () => {
                 {/* Privacy Content */}
                 <div className="space-y-8">
                     {sections.map((section) => (
-                        <div key={section.id} id={section.id} className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
+                        <div key={section.id} id={section.id} className="scroll-mt-24 bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
                             <div className="bg-blue-50 px-6 py-4 border-b border-gray-200">
                                 <div className="flex items-center gap-3">
                                     <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center">

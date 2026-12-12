@@ -13,7 +13,7 @@ const EMPTY_FORM = {
   descriptionToko: '',
   profilePictureTokoURL: '',
 };
-const FIELD_CLASS = 'w-full rounded-lg border border-gray-300 p-3 focus:outline-none focus:ring-2 focus:ring-red-200';
+const FIELD_CLASS = 'w-full rounded-lg border border-gray-300 p-3 focus:outline-none focus:ring-2 focus:ring-brand-200';
 
 const SellerRegistrationModal = ({ show, onClose }) => {
   const refreshProfile = useAuthStore((state) => state.refreshProfile);
@@ -54,7 +54,7 @@ const SellerRegistrationModal = ({ show, onClose }) => {
   };
 
   const field = (name) =>
-    fieldErrors[name] ? <p className="mt-1 text-sm text-red-600">{fieldErrors[name]}</p> : null;
+    fieldErrors[name] ? <p className="mt-1 text-sm text-brand-600">{fieldErrors[name]}</p> : null;
 
   return (
     <Modal
@@ -72,7 +72,7 @@ const SellerRegistrationModal = ({ show, onClose }) => {
       }
     >
       {error && (
-        <div className="mb-4 rounded border border-red-400 bg-red-100 px-4 py-3 text-red-700" role="alert">{error}</div>
+        <div className="mb-4 rounded border border-brand-400 bg-brand-100 px-4 py-3 text-brand-700" role="alert">{error}</div>
       )}
       <form id="seller-registration-form" onSubmit={handleSubmit} className="space-y-4">
         <div>

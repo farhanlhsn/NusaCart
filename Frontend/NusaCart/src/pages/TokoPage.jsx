@@ -85,8 +85,8 @@ function ProductRow({ product, busy, onToggleWishlist, onAddToCart }) {
             !active
               ? 'text-gray-400'
               : product.isWishlisted
-                ? 'bg-red-50 text-red-600 hover:bg-red-100'
-                : 'text-gray-400 hover:bg-red-50 hover:text-red-600'
+                ? 'bg-brand-50 text-brand-600 hover:bg-brand-100'
+                : 'text-gray-400 hover:bg-brand-50 hover:text-brand-600'
           }`}
         >
           <Heart className={`h-5 w-5 ${product.isWishlisted ? 'fill-current' : ''}`} />
@@ -217,7 +217,7 @@ const TokoPage = () => {
           <h2 className="mb-2 text-2xl font-bold text-gray-900">Toko Tidak Ditemukan</h2>
           <p className="mb-6 text-gray-600">{tokoError || 'Toko yang Anda cari tidak ditemukan atau tidak tersedia.'}</p>
           <div className="flex flex-wrap justify-center gap-3">
-            <button type="button" onClick={loadStore} className="rounded-lg bg-red-600 px-6 py-2 text-white hover:bg-red-700">
+            <button type="button" onClick={loadStore} className="rounded-lg bg-brand-600 px-6 py-2 text-white hover:bg-brand-700">
               Coba lagi
             </button>
             <Link to="/products" className="rounded-lg bg-green-600 px-6 py-2 text-white transition-colors hover:bg-green-700">

@@ -57,11 +57,11 @@ export default function ProductsPage() {
     <div className="min-h-screen bg-gray-50 px-4 py-8">
       <div className="mx-auto max-w-7xl">
         <nav aria-label="Breadcrumb" className="mb-6 flex items-center space-x-2 text-sm text-gray-600">
-          <Link to="/" className="transition-colors hover:text-red-600">
+          <Link to="/" className="transition-colors hover:text-brand-600">
             Beranda
           </Link>
           <span aria-hidden="true">|</span>
-          <span className="font-medium text-red-600">Produk</span>
+          <span className="font-medium text-brand-600">Produk</span>
         </nav>
 
         <div className="mb-8 flex items-center justify-between gap-4">
@@ -92,7 +92,7 @@ export default function ProductsPage() {
           <div className="lg:w-3/4">
             {loading ? (
               <div className="flex items-center justify-center py-20" role="status">
-                <div className="h-10 w-10 animate-spin rounded-full border-b-2 border-red-500" />
+                <div className="h-10 w-10 animate-spin rounded-full border-b-2 border-brand-600" />
                 <span className="ml-4 text-lg text-gray-600">Memuat produk...</span>
               </div>
             ) : error ? (

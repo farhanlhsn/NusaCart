@@ -128,7 +128,7 @@ function PromoFormModal({ promo, onClose, onSaved }) {
       <input id={`promo-${name}`} name={name} value={form[name]} onChange={handleChange} className={FIELD}
         aria-invalid={Boolean(errors[name])} aria-describedby={errors[name] ? `promo-${name}-error` : undefined} {...props} />
       {hint && <p className="mt-1 text-xs text-gray-500">{hint}</p>}
-      {errors[name] && <p id={`promo-${name}-error`} className="mt-1 text-sm text-red-700">{errors[name]}</p>}
+      {errors[name] && <p id={`promo-${name}-error`} className="mt-1 text-sm text-brand-700">{errors[name]}</p>}
     </div>
   );
 
@@ -145,7 +145,7 @@ function PromoFormModal({ promo, onClose, onSaved }) {
       }
     >
       <form id="promo-form" onSubmit={handleSubmit} noValidate className="space-y-4">
-        {submitError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{submitError}</p>}
+        {submitError && <p role="alert" className="rounded-lg border border-brand-200 bg-brand-50 p-3 text-sm text-brand-800">{submitError}</p>}
         {field('promoCode', 'Kode promo', { disabled: isEdit, maxLength: 50, autoCapitalize: 'characters' })}
         {field('description', 'Deskripsi', { maxLength: 255 })}
         <div className="grid gap-4 sm:grid-cols-2">
@@ -274,7 +274,7 @@ export default function PromoAdminPage() {
           <label htmlFor="promo-lookup" className="sr-only">Cari kode promo</label>
           <input id="promo-lookup" value={lookup} onChange={(e) => setLookup(e.target.value)} placeholder="Cari kode promo"
             aria-describedby={lookupError ? 'promo-lookup-error' : undefined} className={FIELD} />
-          {lookupError && <p id="promo-lookup-error" className="mt-1 text-sm text-red-700">{lookupError}</p>}
+          {lookupError && <p id="promo-lookup-error" className="mt-1 text-sm text-brand-700">{lookupError}</p>}
         </div>
         <Button type="submit" variant="secondary">Cari</Button>
       </form>
@@ -325,7 +325,7 @@ export default function PromoAdminPage() {
                         {promo.active !== false && (
                           <Button size="sm" variant="ghost" disabled={busy} onClick={() => handleDeactivate(promo)}>Nonaktifkan</Button>
                         )}
-                        <Button size="sm" variant="ghost" className="text-red-700" disabled={busy} onClick={() => handleDelete(promo)}>
+                        <Button size="sm" variant="ghost" className="text-brand-700" disabled={busy} onClick={() => handleDelete(promo)}>
                           Hapus
                         </Button>
                       </div>

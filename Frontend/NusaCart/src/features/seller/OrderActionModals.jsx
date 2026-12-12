@@ -7,12 +7,12 @@ const MAX_SHIPPING = 100;
 const MAX_REASON = 500;
 
 function FieldError({ id, message }) {
-  return message ? <p id={id} className="mt-1 text-sm text-red-700">{message}</p> : null;
+  return message ? <p id={id} className="mt-1 text-sm text-brand-700">{message}</p> : null;
 }
 
 function SubmitError({ message }) {
   return message ? (
-    <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{message}</p>
+    <p role="alert" className="rounded-lg border border-brand-200 bg-brand-50 p-3 text-sm text-brand-800">{message}</p>
   ) : null;
 }
 

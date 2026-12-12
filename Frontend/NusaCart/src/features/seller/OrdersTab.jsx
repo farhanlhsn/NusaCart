@@ -134,7 +134,7 @@ function OrderCard({ order, busy, onAction }) {
         )}
         {order.cancelReason && <p className="text-gray-700">Alasan pembatalan: {order.cancelReason}</p>}
         {order.paymentStatus === 'REFUND_REQUIRED' && (
-          <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-red-800">
+          <p className="rounded-lg border border-brand-200 bg-brand-50 p-3 text-brand-800">
             <strong>Perlu pengembalian dana ke pembeli</strong>. Transfer kembali {formatRupiah(order.total)} ke rekening
             pembeli, lalu kabari pembeli lewat chat.
           </p>

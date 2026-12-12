@@ -4,7 +4,7 @@ import { Spinner } from './Spinner';
 const VARIANTS = {
   primary: 'bg-brand-600 text-white hover:bg-brand-700 disabled:bg-brand-300',
   secondary: 'border border-gray-300 bg-white text-gray-800 hover:bg-gray-50 disabled:text-gray-400',
-  danger: 'bg-red-600 text-white hover:bg-red-700 disabled:bg-red-300',
+  danger: 'bg-brand-600 text-white hover:bg-brand-700 disabled:bg-brand-300',
   ghost: 'bg-transparent text-gray-700 hover:bg-gray-100 disabled:text-gray-400',
 };
 

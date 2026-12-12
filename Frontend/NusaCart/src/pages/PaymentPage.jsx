@@ -137,7 +137,7 @@ export default function PaymentPage() {
               <div className="flex justify-between gap-4"><dt className="text-gray-600">Bank</dt><dd className="font-medium">{instructions.bankName}</dd></div>
               <div className="flex justify-between gap-4"><dt className="text-gray-600">Nomor Rekening</dt><dd className="font-mono text-lg font-semibold">{instructions.accountNumber}</dd></div>
               <div className="flex justify-between gap-4"><dt className="text-gray-600">Atas Nama</dt><dd className="font-medium">{instructions.accountName}</dd></div>
-              <div className="flex justify-between gap-4 border-t pt-3"><dt className="text-gray-600">Jumlah Transfer</dt><dd className="text-xl font-bold text-red-600">{formatRupiah(instructions.amount)}</dd></div>
+              <div className="flex justify-between gap-4 border-t pt-3"><dt className="text-gray-600">Jumlah Transfer</dt><dd className="text-xl font-bold text-brand-600">{formatRupiah(instructions.amount)}</dd></div>
             </dl>
             {remaining !== null && (
               <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">

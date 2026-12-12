@@ -41,7 +41,7 @@ export default function ChatArea({ conversation, messages, loading, notice, onBa
       <ChatHeader conversation={conversation} onBack={onBack} onReport={onReport} />
       <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto p-4">
         {loading && messages.length === 0 ? (
-          <div className="flex justify-center p-8 text-red-500"><Spinner className="h-8 w-8" label="Memuat pesan" /></div>
+          <div className="flex justify-center p-8 text-brand-600"><Spinner className="h-8 w-8" label="Memuat pesan" /></div>
         ) : messages.length === 0 ? (
           <p className="p-8 text-center text-sm text-gray-500">Belum ada pesan. Tulis pesan pertama Anda di bawah.</p>
         ) : (

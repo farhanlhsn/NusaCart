@@ -30,7 +30,7 @@ export default function CatalogFilters({ values, onChange, onApply, onReset, cat
           ))}
         </select>
         {categoriesError && (
-          <p className="mt-1 text-xs text-red-600">
+          <p className="mt-1 text-xs text-brand-600">
             Kategori belum bisa dimuat.{' '}
             <button type="button" onClick={onRetryCategories} className="underline">
               Coba lagi
@@ -63,7 +63,7 @@ export default function CatalogFilters({ values, onChange, onApply, onReset, cat
             className={`${FIELD} w-1/2`}
           />
         </div>
-        {rangeError && <p className="mt-1 text-xs text-red-600">{rangeError}</p>}
+        {rangeError && <p className="mt-1 text-xs text-brand-600">{rangeError}</p>}
       </fieldset>
 
       <div className="mb-4">

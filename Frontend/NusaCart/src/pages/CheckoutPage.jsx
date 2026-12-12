@@ -125,11 +125,11 @@ export default function CheckoutPage() {
       <div className="mx-auto max-w-7xl overflow-hidden rounded-2xl bg-white shadow-xl">
         <nav aria-label="Navigasi halaman" className="border-b border-gray-200 px-4 py-4 sm:px-6">
           <div className="flex items-center space-x-2 text-sm text-gray-600">
-            <button onClick={() => navigate('/')} className="transition-colors hover:text-red-600">Beranda</button>
+            <button onClick={() => navigate('/')} className="transition-colors hover:text-brand-600">Beranda</button>
             <span>|</span>
-            <button onClick={() => navigate('/cart')} className="transition-colors hover:text-red-600">Keranjang</button>
+            <button onClick={() => navigate('/cart')} className="transition-colors hover:text-brand-600">Keranjang</button>
             <span>|</span>
-            <span className="font-medium text-red-600">Checkout</span>
+            <span className="font-medium text-brand-600">Checkout</span>
           </div>
         </nav>
 
@@ -145,7 +145,7 @@ export default function CheckoutPage() {
               {addressLoading && addresses.length === 0 ? (
                 <p className="text-gray-600">Memuat alamat...</p>
               ) : addressError ? (
-                <p role="alert" className="text-sm text-red-600">{addressError}</p>
+                <p role="alert" className="text-sm text-brand-600">{addressError}</p>
               ) : selectedAddress ? (
                 <div className="space-y-1">
                   <p className="font-semibold text-gray-800">{selectedAddress.namaPenerima}</p>
@@ -166,7 +166,7 @@ export default function CheckoutPage() {
                 {itemsByStore.map(([storeId, group]) => (
                   <div key={storeId} className="overflow-hidden rounded-xl border border-gray-200">
                     <div className="border-b border-gray-200 bg-gray-50 p-4">
-                      <button onClick={() => navigate(`/toko/${storeId}`)} className="text-lg font-bold text-gray-800 hover:text-red-600">
+                      <button onClick={() => navigate(`/toko/${storeId}`)} className="text-lg font-bold text-gray-800 hover:text-brand-600">
                         {group.store?.name}
                       </button>
                       {group.store?.location && <p className="text-sm text-gray-500">{group.store.location}</p>}
@@ -204,14 +204,14 @@ export default function CheckoutPage() {
               {methodsLoading && activePaymentMethods.length === 0 ? (
                 <p className="text-gray-600">Memuat metode pembayaran...</p>
               ) : methodsError ? (
-                <p role="alert" className="text-sm text-red-600">{methodsError}</p>
+                <p role="alert" className="text-sm text-brand-600">{methodsError}</p>
               ) : activePaymentMethods.length === 0 ? (
                 <p className="text-sm text-gray-600">Belum ada metode pembayaran yang tersedia.</p>
               ) : (
                 <fieldset className="space-y-2">
                   <legend className="sr-only">Pilih metode pembayaran</legend>
                   {activePaymentMethods.map((method) => (
-                    <label key={method.id} className="flex cursor-pointer items-start gap-3 rounded-lg border border-gray-200 p-3 has-[:checked]:border-red-500 has-[:checked]:bg-red-50">
+                    <label key={method.id} className="flex cursor-pointer items-start gap-3 rounded-lg border border-gray-200 p-3 has-[:checked]:border-brand-600 has-[:checked]:bg-brand-50">
                       <input
                         type="radio"
                         name="paymentMethod"
@@ -255,11 +255,11 @@ export default function CheckoutPage() {
                       value={couponCode}
                       onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
                       onKeyDown={(e) => e.key === 'Enter' && applyPromo()}
-                      className="min-w-0 flex-1 rounded-lg border border-gray-300 px-4 py-2 focus:outline-none focus:ring-2 focus:ring-red-500"
+                      className="min-w-0 flex-1 rounded-lg border border-gray-300 px-4 py-2 focus:outline-none focus:ring-2 focus:ring-brand-600"
                     />
                     <Button onClick={applyPromo} disabled={!couponCode.trim()} loading={applyingPromo}>Terapkan</Button>
                   </div>
-                  {promoMessage && <p role="alert" className="mt-2 text-sm text-red-600">{promoMessage}</p>}
+                  {promoMessage && <p role="alert" className="mt-2 text-sm text-brand-600">{promoMessage}</p>}
                 </>
               )}
             </section>

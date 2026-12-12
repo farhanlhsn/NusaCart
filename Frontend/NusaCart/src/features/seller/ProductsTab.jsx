@@ -85,7 +85,7 @@ export default function ProductsTab() {
     <div className="flex gap-2">
       <Button size="sm" variant="secondary" onClick={() => setEditing({ product })}>Ubah</Button>
       {product.isActive && (
-        <Button size="sm" variant="ghost" className="text-red-700" onClick={() => handleDeactivate(product)}>Nonaktifkan</Button>
+        <Button size="sm" variant="ghost" className="text-brand-700" onClick={() => handleDeactivate(product)}>Nonaktifkan</Button>
       )}
     </div>
   );

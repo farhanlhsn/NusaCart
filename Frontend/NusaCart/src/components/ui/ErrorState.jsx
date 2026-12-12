@@ -8,7 +8,7 @@ export default function ErrorState({ title = 'Terjadi Kesalahan', message, onRet
         <button
           type="button"
           onClick={onRetry}
-          className="rounded-lg bg-red-600 px-6 py-2 text-white transition-colors hover:bg-red-700"
+          className="rounded-lg bg-brand-600 px-6 py-2 text-white transition-colors hover:bg-brand-700"
         >
           Coba lagi
         </button>

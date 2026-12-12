@@ -7,7 +7,7 @@ export default function AuthBanner({ error, info, onDismiss }) {
     <div className="fixed left-1/2 top-4 z-50 w-full max-w-md -translate-x-1/2 px-4">
       <div
         role={isError ? 'alert' : 'status'}
-        className={`${isError ? 'bg-red-600' : 'bg-green-600'} animate-toast-in flex items-center justify-between gap-4 rounded-lg px-6 py-4 font-medium text-white shadow-lg`}
+        className={`${isError ? 'bg-brand-600' : 'bg-green-600'} animate-toast-in flex items-center justify-between gap-4 rounded-lg px-6 py-4 font-medium text-white shadow-lg`}
       >
         <span>{message}</span>
         {onDismiss && (

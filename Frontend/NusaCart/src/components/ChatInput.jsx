@@ -35,7 +35,7 @@ const STATUS_COLORS = {
   SHIPPED: 'text-purple-700 bg-purple-50',
   DELIVERED: 'text-green-700 bg-green-50',
   COMPLETED: 'text-green-700 bg-green-50',
-  CANCELLED: 'text-red-700 bg-red-50',
+  CANCELLED: 'text-brand-700 bg-brand-50',
 };
 const statusColor = (status) => STATUS_COLORS[String(status ?? '').toUpperCase()] ?? 'text-gray-600 bg-gray-50';
 
@@ -190,7 +190,7 @@ export default function ChatInput({ onSendMessage, disabled = false, currentConv
               onClick={toggleAttachmentMenu}
               aria-label="Lampirkan pesanan atau produk"
               aria-expanded={showAttachmentMenu}
-              className={`rounded-xl p-3 hover:bg-gray-100 ${selectedAttachment ? 'bg-red-50 text-red-600' : ''}`}
+              className={`rounded-xl p-3 hover:bg-gray-100 ${selectedAttachment ? 'bg-brand-50 text-brand-600' : ''}`}
             >
               <Paperclip className="h-5 w-5 text-gray-600" />
             </button>
@@ -199,7 +199,7 @@ export default function ChatInput({ onSendMessage, disabled = false, currentConv
               <div className="absolute bottom-full left-0 z-50 mb-2 max-h-96 w-[min(24rem,90vw)] overflow-y-auto rounded-xl border border-gray-200 bg-white py-3 shadow-lg">
                 {loadingAttachment ? (
                   <div className="flex items-center justify-center p-4">
-                    <div className="h-6 w-6 animate-spin rounded-full border-b-2 border-red-500" />
+                    <div className="h-6 w-6 animate-spin rounded-full border-b-2 border-brand-600" />
                     <span className="ml-2 text-sm text-gray-600">Memuat data...</span>
                   </div>
                 ) : (
@@ -291,7 +291,7 @@ export default function ChatInput({ onSendMessage, disabled = false, currentConv
           placeholder={selectedAttachment ? 'Tambahkan pesan (opsional)...' : 'Ketik pesan...'}
           aria-label="Pesan"
           maxLength={MAX_LENGTH}
-          className="max-h-32 min-h-[48px] min-w-0 flex-1 resize-none rounded-2xl border border-gray-300 px-4 py-3 shadow-sm focus:border-transparent focus:outline-none focus:ring-2 focus:ring-red-500"
+          className="max-h-32 min-h-[48px] min-w-0 flex-1 resize-none rounded-2xl border border-gray-300 px-4 py-3 shadow-sm focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-600"
           rows={1}
           autoComplete="off"
           spellCheck="false"
@@ -341,7 +341,7 @@ export default function ChatInput({ onSendMessage, disabled = false, currentConv
           aria-label="Kirim pesan"
           disabled={!canSend}
           className={`rounded-full p-3 shadow-lg transition-colors ${
-            canSend ? 'bg-red-600 text-white hover:bg-red-700' : 'cursor-not-allowed bg-gray-200 text-gray-400'
+            canSend ? 'bg-brand-600 text-white hover:bg-brand-700' : 'cursor-not-allowed bg-gray-200 text-gray-400'
           }`}
         >
           <Send className="h-5 w-5" />

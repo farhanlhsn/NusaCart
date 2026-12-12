@@ -43,7 +43,7 @@ function WishlistItem({ item, layout, selected, busy, onSelect, onRemove, onAddT
         <article
             className={`relative bg-white rounded-2xl shadow-lg border-2 transition-shadow hover:shadow-xl ${
                 isList ? "flex flex-wrap sm:flex-nowrap items-center gap-4 p-4" : "flex flex-col"
-            } ${selected ? "border-red-500 ring-2 ring-red-200" : "border-gray-100"} ${active ? "" : "opacity-80"}`}
+            } ${selected ? "border-brand-600 ring-2 ring-brand-200" : "border-gray-100"} ${active ? "" : "opacity-80"}`}
         >
             <label className={`absolute z-10 ${isList ? "top-3 left-3" : "top-4 left-4"} cursor-pointer`}>
                 <input
@@ -53,7 +53,7 @@ function WishlistItem({ item, layout, selected, busy, onSelect, onRemove, onAddT
                     className="sr-only peer"
                     aria-label={`Pilih ${item.productName}`}
                 />
-                <span className="w-6 h-6 rounded-lg border-2 flex items-center justify-center bg-white border-gray-300 shadow-sm peer-checked:bg-red-500 peer-checked:border-red-500 peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-red-400 text-transparent">
+                <span className="w-6 h-6 rounded-lg border-2 flex items-center justify-center bg-white border-gray-300 shadow-sm peer-checked:bg-brand-600 peer-checked:border-brand-600 peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-brand-400 text-transparent">
                     <Check className="w-4 h-4" />
                 </span>
             </label>
@@ -76,7 +76,7 @@ function WishlistItem({ item, layout, selected, busy, onSelect, onRemove, onAddT
 
             <div className={`${isList ? "flex-1 min-w-0 basis-48" : "p-5 flex flex-col flex-1"}`}>
                 <h3 className="font-bold text-lg text-gray-900 line-clamp-2">
-                    <Link to={`/product/${item.productId}`} className="hover:text-red-600 transition-colors">
+                    <Link to={`/product/${item.productId}`} className="hover:text-brand-600 transition-colors">
                         {item.productName}
                     </Link>
                 </h3>
@@ -94,8 +94,8 @@ function WishlistItem({ item, layout, selected, busy, onSelect, onRemove, onAddT
                 </div>
 
                 <div className="flex items-center justify-between gap-2 mb-3">
-                    <span className="text-xl font-bold text-red-600">{formatRupiah(item.price)}</span>
-                    <span className={`px-3 py-1 rounded-full text-sm font-medium ${canBuy ? "bg-green-100 text-green-700" : "bg-red-100 text-red-700"}`}>
+                    <span className="text-xl font-bold text-brand-600">{formatRupiah(item.price)}</span>
+                    <span className={`px-3 py-1 rounded-full text-sm font-medium ${canBuy ? "bg-green-100 text-green-700" : "bg-brand-100 text-brand-700"}`}>
                         {!active ? "Tidak tersedia" : inStock ? "Tersedia" : "Habis"}
                     </span>
                 </div>
@@ -112,7 +112,7 @@ function WishlistItem({ item, layout, selected, busy, onSelect, onRemove, onAddT
                     onClick={() => onRemove(item.productId)}
                     disabled={busy}
                     aria-label={`Hapus ${item.productName} dari wishlist`}
-                    className="w-9 h-9 bg-white rounded-full shadow-md hover:bg-red-50 flex items-center justify-center transition-colors disabled:opacity-50"
+                    className="w-9 h-9 bg-white rounded-full shadow-md hover:bg-brand-50 flex items-center justify-center transition-colors disabled:opacity-50"
                 >
                     <Trash2 className="w-4 h-4 text-gray-600" />
                 </button>
@@ -127,7 +127,7 @@ function AddButton({ canBuy, active, busy, onClick, className = "" }) {
             type="button"
             onClick={onClick}
             disabled={!canBuy || busy}
-            className={`bg-red-600 text-white py-2.5 px-4 rounded-xl font-semibold hover:bg-red-700 disabled:bg-gray-300 disabled:text-gray-600 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2 ${className}`}
+            className={`bg-brand-600 text-white py-2.5 px-4 rounded-xl font-semibold hover:bg-brand-700 disabled:bg-gray-300 disabled:text-gray-600 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2 ${className}`}
         >
             <ShoppingCart className="w-4 h-4" />
             {!active ? "Tidak Tersedia" : canBuy ? "Tambah ke Keranjang" : "Stok Habis"}
@@ -189,7 +189,7 @@ export default function WishlistPage() {
         return (
             <div className="min-h-screen flex items-center justify-center" role="status">
                 <div className="text-center">
-                    <div className="animate-spin rounded-full h-16 w-16 border-b-2 border-red-600 mx-auto mb-4"></div>
+                    <div className="animate-spin rounded-full h-16 w-16 border-b-2 border-brand-600 mx-auto mb-4"></div>
                     <p className="text-gray-600">Memuat wishlist...</p>
                 </div>
             </div>
@@ -212,11 +212,11 @@ export default function WishlistPage() {
                 <div className="max-w-7xl mx-auto">
                     <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
                         <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 bg-red-600 rounded-xl flex items-center justify-center shadow-lg">
+                            <div className="w-10 h-10 bg-brand-600 rounded-xl flex items-center justify-center shadow-lg">
                                 <Heart className="w-6 h-6 text-white" />
                             </div>
                             <h1 className="text-3xl sm:text-4xl font-bold text-gray-900">Wishlist</h1>
-                            <span className="bg-red-100 text-red-700 px-4 py-2 rounded-full text-sm font-bold">
+                            <span className="bg-brand-100 text-brand-700 px-4 py-2 rounded-full text-sm font-bold">
                                 {items.length} produk
                             </span>
                         </div>
@@ -238,7 +238,7 @@ export default function WishlistPage() {
                             title="Wishlist Kosong"
                             description="Belum ada produk yang ditambahkan ke wishlist."
                             action={
-                                <Link to="/products" className="inline-block bg-red-600 text-white px-8 py-3 rounded-xl font-semibold hover:bg-red-700 transition-colors">
+                                <Link to="/products" className="inline-block bg-brand-600 text-white px-8 py-3 rounded-xl font-semibold hover:bg-brand-700 transition-colors">
                                     Mulai Belanja
                                 </Link>
                             }
@@ -255,7 +255,7 @@ export default function WishlistPage() {
                                             aria-label="Cari produk di wishlist"
                                             value={searchQuery}
                                             onChange={(e) => setSearchQuery(e.target.value)}
-                                            className="w-full pl-10 pr-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-red-500 focus:border-transparent"
+                                            className="w-full pl-10 pr-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-brand-600 focus:border-transparent"
                                         />
                                     </div>
 
@@ -263,7 +263,7 @@ export default function WishlistPage() {
                                         value={sortBy}
                                         onChange={(e) => setSortBy(e.target.value)}
                                         aria-label="Urutkan wishlist"
-                                        className="px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-red-500 bg-white"
+                                        className="px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-brand-600 bg-white"
                                     >
                                         {SORT_OPTIONS.map((option) => (
                                             <option key={option.value} value={option.value}>
@@ -275,7 +275,7 @@ export default function WishlistPage() {
                                     <button
                                         type="button"
                                         onClick={() => setSelectedItems(allSelected ? [] : items.map((item) => item.productId))}
-                                        className="text-red-600 hover:text-red-700 font-medium"
+                                        className="text-brand-600 hover:text-brand-700 font-medium"
                                     >
                                         {allSelected ? "Batal Pilih Semua" : "Pilih Semua"}
                                     </button>
@@ -286,7 +286,7 @@ export default function WishlistPage() {
                                             onClick={() => setViewMode("grid")}
                                             aria-label="Tampilan kisi"
                                             aria-pressed={viewMode === "grid"}
-                                            className={`p-2 rounded-md ${viewMode === "grid" ? "bg-red-500 text-white" : "text-gray-600 hover:bg-gray-100"}`}
+                                            className={`p-2 rounded-md ${viewMode === "grid" ? "bg-brand-600 text-white" : "text-gray-600 hover:bg-gray-100"}`}
                                         >
                                             <Grid3X3 className="w-5 h-5" />
                                         </button>
@@ -295,7 +295,7 @@ export default function WishlistPage() {
                                             onClick={() => setViewMode("list")}
                                             aria-label="Tampilan daftar"
                                             aria-pressed={viewMode === "list"}
-                                            className={`p-2 rounded-md ${viewMode === "list" ? "bg-red-500 text-white" : "text-gray-600 hover:bg-gray-100"}`}
+                                            className={`p-2 rounded-md ${viewMode === "list" ? "bg-brand-600 text-white" : "text-gray-600 hover:bg-gray-100"}`}
                                         >
                                             <List className="w-5 h-5" />
                                         </button>
@@ -316,7 +316,7 @@ export default function WishlistPage() {
                                         <button
                                             type="button"
                                             onClick={handleRemoveSelected}
-                                            className="bg-red-600 text-white px-4 py-2 rounded-lg hover:bg-red-700 transition-colors flex items-center gap-2"
+                                            className="bg-brand-600 text-white px-4 py-2 rounded-lg hover:bg-brand-700 transition-colors flex items-center gap-2"
                                         >
                                             <Trash2 className="w-4 h-4" />
                                             Hapus Dipilih

@@ -79,7 +79,7 @@ function StoreForm({ store, onSaved }) {
       <label htmlFor={`store-${name}`} className={LABEL}>{label}</label>
       {input}
       {hint && <p id={`store-${name}-hint`} className="mt-1 text-xs text-gray-500">{hint}</p>}
-      {errors[name] && <p id={`store-${name}-error`} className="mt-1 text-sm text-red-700">{errors[name]}</p>}
+      {errors[name] && <p id={`store-${name}-error`} className="mt-1 text-sm text-brand-700">{errors[name]}</p>}
     </div>
   );
   const describedBy = (name, hint) =>
@@ -97,7 +97,7 @@ function StoreForm({ store, onSaved }) {
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-5 rounded-xl border border-gray-200 bg-white p-4 sm:p-6">
       {submitError && (
-        <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{submitError}</p>
+        <p role="alert" className="rounded-lg border border-brand-200 bg-brand-50 p-3 text-sm text-brand-800">{submitError}</p>
       )}
 
       <div className="flex flex-wrap items-center gap-4">

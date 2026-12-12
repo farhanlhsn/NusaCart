@@ -226,7 +226,7 @@ const EditProfile = () => {
     fieldErrors[name] ? <p className="mt-1 text-sm text-yellow-100">{fieldErrors[name]}</p> : null;
 
   return (
-    <div className="mx-auto max-w-3xl rounded-3xl bg-[#E64646] p-4 shadow-xl sm:p-6">
+    <div className="mx-auto max-w-3xl rounded-3xl bg-brand-500 p-4 shadow-xl sm:p-6">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-2xl font-bold text-white">Edit Profil</h2>
         <ImageUpload
@@ -241,7 +241,7 @@ const EditProfile = () => {
       </div>
 
       {error && (
-        <div className="mb-4 w-full rounded border border-red-400 bg-red-100 px-4 py-3 text-red-700" role="alert">{error}</div>
+        <div className="mb-4 w-full rounded border border-brand-400 bg-brand-100 px-4 py-3 text-brand-700" role="alert">{error}</div>
       )}
 
       <form onSubmit={handleSubmit}>
@@ -308,7 +308,7 @@ const EditProfile = () => {
         {otp && (
           <form id="profile-otp-form" onSubmit={handleVerifyOtp}>
             <p className="mb-4 text-sm text-gray-600">Kode verifikasi 6 digit telah dikirim {OTP_TARGET[otp.changeType]}.</p>
-            {otpError && <p role="alert" className="mb-3 rounded bg-red-50 px-3 py-2 text-sm text-red-700">{otpError}</p>}
+            {otpError && <p role="alert" className="mb-3 rounded bg-brand-50 px-3 py-2 text-sm text-brand-700">{otpError}</p>}
             <label htmlFor="profile-otp-code" className="mb-2 block text-sm text-gray-700">Kode Verifikasi</label>
             <input
               id="profile-otp-code"

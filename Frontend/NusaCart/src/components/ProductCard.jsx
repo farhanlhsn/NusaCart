@@ -45,7 +45,7 @@ const ProductCard = ({ product }) => {
         <p className="truncate text-xs text-gray-600 sm:text-sm">{product.tokoName || product.namaToko || 'Toko'}</p>
 
         <div className="mt-auto space-y-2 pt-3">
-          <p className="text-lg font-bold text-[#E64646] sm:text-xl">{formatRupiah(product.price)}</p>
+          <p className="text-lg font-bold text-brand-500 sm:text-xl">{formatRupiah(product.price)}</p>
           <div className="flex items-center justify-between gap-2">
             {hasRating ? (
               <div className="flex items-center gap-1">

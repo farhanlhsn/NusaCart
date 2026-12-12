@@ -38,7 +38,7 @@ export default function Pagination({ page, totalPages, onPageChange, className =
               aria-label={`Halaman ${p}`}
               aria-current={p === current ? 'page' : undefined}
               className={`${base} ${
-                p === current ? 'border-red-500 bg-red-500 text-white' : 'border-gray-300 hover:bg-gray-50'
+                p === current ? 'border-brand-600 bg-brand-600 text-white' : 'border-gray-300 hover:bg-gray-50'
               }`}
             >
               {p}

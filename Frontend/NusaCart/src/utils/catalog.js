@@ -20,7 +20,7 @@ const CATEGORY_STYLE = {
   PAKAIAN: { icon: '👗', color: 'bg-gradient-to-r from-pink-500 to-rose-500' },
   MAKANAN_MINUMAN: { icon: '🍕', color: 'bg-gradient-to-r from-amber-500 to-orange-500' },
   KESEHATAN_KECANTIKAN: { icon: '💊', color: 'bg-gradient-to-r from-emerald-500 to-green-500' },
-  OLAHRAGA_OUTDOOR: { icon: '⚽', color: 'bg-gradient-to-r from-red-500 to-orange-500' },
+  OLAHRAGA_OUTDOOR: { icon: '⚽', color: 'bg-gradient-to-r from-brand-600 to-orange-500' },
   MAINAN_HOBI: { icon: '🎨', color: 'bg-gradient-to-r from-purple-500 to-indigo-500' },
   RUMAH_TANGGA: { icon: '🏡', color: 'bg-gradient-to-r from-yellow-500 to-amber-500' },
   PERHIASAN_AKSESORIS: { icon: '💍', color: 'bg-gradient-to-r from-pink-400 to-yellow-400' },

@@ -18,7 +18,7 @@ const LINKS = [
 ];
 
 const tabClass = (active) =>
-  `whitespace-nowrap rounded px-4 py-2 text-left ${active ? "font-semibold text-red-500" : "text-gray-500 hover:text-gray-800"}`;
+  `whitespace-nowrap rounded px-4 py-2 text-left ${active ? "font-semibold text-brand-600" : "text-gray-500 hover:text-gray-800"}`;
 
 export default function Profile() {
   const navigate = useNavigate();
@@ -59,14 +59,14 @@ export default function Profile() {
       <div className="overflow-hidden rounded-2xl bg-white shadow-xl">
         <div className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 text-sm sm:mx-6">
           <nav aria-label="Breadcrumb" className="flex items-center space-x-2 text-gray-600">
-            <Link to="/" className="transition-colors hover:text-red-600">Beranda</Link>
+            <Link to="/" className="transition-colors hover:text-brand-600">Beranda</Link>
             <span aria-hidden="true">|</span>
             <span>Akun Saya</span>
             <span aria-hidden="true">|</span>
             <span className="text-black">{activeLabel}</span>
           </nav>
           <div className="text-black">
-            Selamat Datang! <span className="text-red-500">{user?.name || "Pengguna"}</span>
+            Selamat Datang! <span className="text-brand-600">{user?.name || "Pengguna"}</span>
           </div>
         </div>
 
@@ -91,7 +91,7 @@ export default function Profile() {
               {TABS.map((tab) => (
                 <li key={tab.id}>
                   <button type="button" onClick={() => setActiveMenu(tab.id)} aria-current={activeMenu === tab.id ? "page" : undefined}
-                    className={`w-full px-8 text-left ${activeMenu === tab.id ? "font-semibold text-red-500" : "text-gray-400 hover:text-gray-800"}`}>
+                    className={`w-full px-8 text-left ${activeMenu === tab.id ? "font-semibold text-brand-600" : "text-gray-400 hover:text-gray-800"}`}>
                     {tab.label}
                   </button>
                 </li>

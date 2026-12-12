@@ -51,7 +51,7 @@ function CategoryFormModal({ category, storeId, onClose, onSaved }) {
             aria-describedby={error ? 'category-name-error' : undefined}
             className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-200"
           />
-          {error && <p id="category-name-error" role="alert" className="mt-1 text-sm text-red-700">{error}</p>}
+          {error && <p id="category-name-error" role="alert" className="mt-1 text-sm text-brand-700">{error}</p>}
         </div>
         <div className="flex justify-end gap-2 border-t border-gray-100 pt-3">
           <Button variant="secondary" onClick={onClose} disabled={saving}>Batal</Button>
@@ -147,7 +147,7 @@ export default function CategoriesTab() {
               </div>
               <div className="flex gap-2">
                 <Button size="sm" variant="secondary" onClick={() => setEditing({ category })}>Ubah</Button>
-                <Button size="sm" variant="ghost" className="text-red-700" onClick={() => handleDelete(category)}>Hapus</Button>
+                <Button size="sm" variant="ghost" className="text-brand-700" onClick={() => handleDelete(category)}>Hapus</Button>
               </div>
             </li>
           ))}

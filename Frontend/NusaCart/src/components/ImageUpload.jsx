@@ -14,7 +14,7 @@ const SIZES = {
 
 // Badge berlatar putih agar terbaca di atas latar apa pun (mis. kartu merah di Edit Profil).
 const MESSAGE_CLASS = {
-  error: 'text-red-700',
+  error: 'text-brand-700',
   success: 'text-green-800',
   loading: 'text-gray-800',
 };

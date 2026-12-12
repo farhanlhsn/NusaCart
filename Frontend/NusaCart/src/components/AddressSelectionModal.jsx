@@ -56,7 +56,7 @@ export default function AddressSelectionModal({ isOpen, onClose, onSelectAddress
           </>
         }
       >
-        {error && <p role="alert" className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+        {error && <p role="alert" className="mb-3 rounded-lg bg-brand-50 p-3 text-sm text-brand-700">{error}</p>}
         {loading && addresses.length === 0 ? (
           <p className="py-8 text-center text-gray-600">Memuat alamat...</p>
         ) : addresses.length === 0 ? (
@@ -85,7 +85,7 @@ export default function AddressSelectionModal({ isOpen, onClose, onSelectAddress
                       </Button>
                     )}
                     <Button size="sm" variant="ghost" onClick={() => setForm({ address })}>Ubah</Button>
-                    <Button size="sm" variant="ghost" className="ml-auto text-red-600" disabled={busyId === address.addressId} onClick={() => handleDelete(address.addressId)}>
+                    <Button size="sm" variant="ghost" className="ml-auto text-brand-600" disabled={busyId === address.addressId} onClick={() => handleDelete(address.addressId)}>
                       Hapus
                     </Button>
                   </div>

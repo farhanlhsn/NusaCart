@@ -14,7 +14,7 @@ const AREA_FIELDS = [
   { name: 'provinsi', label: 'Provinsi' },
 ];
 
-const INPUT = 'w-full rounded-lg border border-gray-300 p-3 text-sm focus:border-red-500 focus:outline-none focus:ring-1 focus:ring-red-500';
+const INPUT = 'w-full rounded-lg border border-gray-300 p-3 text-sm focus:border-brand-600 focus:outline-none focus:ring-1 focus:ring-brand-600';
 
 const emptyForm = (address) => ({
   namaPenerima: address?.namaPenerima || '',
@@ -90,7 +90,7 @@ export default function AddressModal({ address, onClose, onSaved }) {
       }
     >
       <form id="address-form" onSubmit={handleSubmit} className="space-y-4">
-        {error && <div role="alert" className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+        {error && <div role="alert" className="rounded-lg border border-brand-300 bg-brand-50 px-4 py-3 text-sm text-brand-700">{error}</div>}
         {FIELDS.map(input)}
         <div>
           <label htmlFor="address-jalan" className="mb-1 block text-sm font-medium text-gray-700">Jalan</label>
@@ -99,7 +99,7 @@ export default function AddressModal({ address, onClose, onSaved }) {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">{AREA_FIELDS.map(input)}</div>
         {input({ name: 'kodePos', label: 'Kode Pos' })}
         <div className="flex items-center">
-          <input type="checkbox" id="address-isUtama" name="isUtama" checked={formData.isUtama} onChange={handleChange} className="h-4 w-4 rounded border-gray-300 text-red-600 focus:ring-red-500" />
+          <input type="checkbox" id="address-isUtama" name="isUtama" checked={formData.isUtama} onChange={handleChange} className="h-4 w-4 rounded border-gray-300 text-brand-600 focus:ring-brand-600" />
           <label htmlFor="address-isUtama" className="ml-2 text-sm text-gray-900">Jadikan alamat utama</label>
         </div>
       </form>

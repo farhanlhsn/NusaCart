@@ -51,7 +51,7 @@ export default function UserRegisterPage() {
           <img src={asset} alt="" className="mb-6 w-[280px] sm:w-[400px] md:mb-10 md:w-[500px]" />
         </div>
 
-        <div className="relative flex min-h-[400px] w-full max-w-[500px] flex-col items-center justify-center rounded-3xl bg-[#E64646] px-6 py-8 shadow-xl sm:px-8 md:py-10">
+        <div className="relative flex min-h-[400px] w-full max-w-[500px] flex-col items-center justify-center rounded-3xl bg-brand-500 px-6 py-8 shadow-xl sm:px-8 md:py-10">
           <button
             type="button"
             onClick={() => navigate(-1)}

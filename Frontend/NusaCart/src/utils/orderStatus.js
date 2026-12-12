@@ -31,7 +31,7 @@ const BADGE_COLOR = {
   DELIVERED: 'bg-teal-100 text-teal-800',
   COMPLETED: 'bg-green-100 text-green-800',
   CANCELLED: 'bg-gray-200 text-gray-700',
-  REFUND_REQUIRED: 'bg-red-100 text-red-800',
+  REFUND_REQUIRED: 'bg-brand-100 text-brand-800',
 };
 
 const NEUTRAL = 'bg-gray-100 text-gray-700';

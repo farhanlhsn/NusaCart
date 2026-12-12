@@ -62,7 +62,7 @@ function OrderTracking({ order }) {
       {loading && items.length === 0 ? (
         <div className="flex justify-center py-10 text-sky-600"><Spinner className="h-8 w-8" label="Memuat pelacakan" /></div>
       ) : error && items.length === 0 ? (
-        <p role="alert" className="py-8 text-center text-red-600">{error}</p>
+        <p role="alert" className="py-8 text-center text-brand-600">{error}</p>
       ) : items.length === 0 ? (
         <p className="py-8 text-center text-slate-500">Belum ada informasi pelacakan untuk pesanan ini.</p>
       ) : (
@@ -168,9 +168,9 @@ export default function OrderHistoryPage() {
     <div className="min-h-screen bg-slate-50">
       <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-12 lg:px-8">
         <nav aria-label="Navigasi halaman" className="mb-6 flex items-center space-x-2 text-sm text-slate-500">
-          <button onClick={() => navigate('/')} className="hover:text-red-600">Beranda</button>
+          <button onClick={() => navigate('/')} className="hover:text-brand-600">Beranda</button>
           <span>|</span>
-          <button onClick={() => navigate('/profile')} className="hover:text-red-600">Profil</button>
+          <button onClick={() => navigate('/profile')} className="hover:text-brand-600">Profil</button>
           <span>|</span>
           <span className="font-medium text-slate-700">Riwayat Pesanan</span>
         </nav>
@@ -189,7 +189,7 @@ export default function OrderHistoryPage() {
           />
         ) : (
           <div className="space-y-6">
-            {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+            {error && <p role="alert" className="rounded-lg bg-brand-50 p-3 text-sm text-brand-700">{error}</p>}
             {sortedOrders.map((order) => {
               const busy = busyOrderId === order.id;
               const pendingReviews = order.orderStatus === 'COMPLETED' ? unreviewedItems(order) : [];
@@ -251,7 +251,7 @@ export default function OrderHistoryPage() {
                       <div className="md:text-right">
                         {order.discountAmount > 0 && <p className="text-sm text-emerald-700">Diskon -{formatRupiah(order.discountAmount)}</p>}
                         <p className="text-slate-600">Total Pesanan</p>
-                        <p className="text-2xl font-bold text-red-600">{formatRupiah(order.total)}</p>
+                        <p className="text-2xl font-bold text-brand-600">{formatRupiah(order.total)}</p>
                       </div>
                     </div>
 

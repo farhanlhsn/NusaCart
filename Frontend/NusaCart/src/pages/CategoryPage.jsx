@@ -63,11 +63,11 @@ export default function CategoryPage() {
         <div className="min-h-screen bg-gray-50 py-8 px-4">
             <div className="max-w-7xl mx-auto">
                 <nav aria-label="Breadcrumb" className="flex items-center space-x-2 text-sm text-gray-600 mb-6">
-                    <Link to="/" className="hover:text-red-600 transition-colors">Beranda</Link>
+                    <Link to="/" className="hover:text-brand-600 transition-colors">Beranda</Link>
                     <span aria-hidden="true">|</span>
-                    <Link to="/categories" className="hover:text-red-600 transition-colors">Kategori</Link>
+                    <Link to="/categories" className="hover:text-brand-600 transition-colors">Kategori</Link>
                     <span aria-hidden="true">|</span>
-                    <span className="text-red-600 font-medium">{category.displayName}</span>
+                    <span className="text-brand-600 font-medium">{category.displayName}</span>
                 </nav>
                 <div className="flex items-center gap-4 mb-8">
                     <div className={`w-16 h-16 rounded-full ${color} flex items-center justify-center text-3xl text-white`} aria-hidden="true">

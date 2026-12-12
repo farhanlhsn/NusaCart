@@ -13,7 +13,7 @@ export default function MessageBubble({ message }) {
         {message.text && (
           <div
             className={`rounded-2xl px-4 py-2 shadow-sm ${
-              mine ? 'bg-gradient-to-r from-red-500 to-red-600 text-white' : 'border border-gray-200 bg-white text-gray-900'
+              mine ? 'bg-gradient-to-r from-brand-600 to-brand-600 text-white' : 'border border-gray-200 bg-white text-gray-900'
             }`}
           >
             <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{message.text}</p>

@@ -94,15 +94,15 @@ const ProductDetail = () => {
   return (
     <div className="mx-auto max-w-7xl px-4 py-8">
       <nav aria-label="Breadcrumb" className="mb-6 flex flex-wrap items-center gap-x-2 text-sm text-gray-600">
-        <Link to="/" className="transition-colors hover:text-red-600">
+        <Link to="/" className="transition-colors hover:text-brand-600">
           Beranda
         </Link>
         <span aria-hidden="true">|</span>
-        <Link to="/products" className="transition-colors hover:text-red-600">
+        <Link to="/products" className="transition-colors hover:text-brand-600">
           Produk
         </Link>
         <span aria-hidden="true">|</span>
-        <span className="font-medium text-red-600">{product.productName}</span>
+        <span className="font-medium text-brand-600">{product.productName}</span>
       </nav>
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
@@ -167,7 +167,7 @@ const ProductDetail = () => {
               {active && (
                 <span
                   className={`rounded-full px-2 py-1 text-sm ${
-                    inStock ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
+                    inStock ? 'bg-green-100 text-green-800' : 'bg-brand-100 text-brand-800'
                   }`}
                 >
                   {inStock ? 'Stok tersedia' : 'Stok habis'}
@@ -250,7 +250,7 @@ const ProductDetail = () => {
                 disabled={!active || busy}
                 aria-pressed={wishlisted}
                 onClick={() => toggleWishlist(product)}
-                className={wishlisted ? 'border-red-500 text-red-600' : ''}
+                className={wishlisted ? 'border-brand-600 text-brand-600' : ''}
               >
                 {wishlisted ? '❤️ Di Wishlist' : '♡ Tambah ke Wishlist'}
               </Button>

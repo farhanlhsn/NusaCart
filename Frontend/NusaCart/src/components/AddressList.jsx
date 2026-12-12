@@ -55,7 +55,7 @@ export default function AddressList() {
 
       {loading && addresses.length === 0 && <p className="text-gray-600">Memuat alamat...</p>}
       {error && (
-        <div role="alert" className="mb-4 flex items-center justify-between gap-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">
+        <div role="alert" className="mb-4 flex items-center justify-between gap-3 rounded-lg bg-brand-50 p-3 text-sm text-brand-700">
           <span>{error}</span>
           <Button size="sm" variant="secondary" onClick={fetchAddresses}>Coba Lagi</Button>
         </div>
@@ -81,7 +81,7 @@ export default function AddressList() {
             <div className="flex flex-wrap gap-2 sm:flex-col sm:items-end">
               <div className="flex gap-2">
                 <Button size="sm" variant="ghost" onClick={() => openModal(address)}>Ubah</Button>
-                <Button size="sm" variant="ghost" className="text-red-600" onClick={() => handleDelete(address.addressId)} disabled={busyId === address.addressId}>
+                <Button size="sm" variant="ghost" className="text-brand-600" onClick={() => handleDelete(address.addressId)} disabled={busyId === address.addressId}>
                   Hapus
                 </Button>
               </div>

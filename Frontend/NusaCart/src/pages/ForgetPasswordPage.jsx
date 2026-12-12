@@ -219,7 +219,7 @@ export default function ForgetPasswordPage() {
 
       <img src={logo} alt="NusaCart Logo" className="mb-[62px] w-40 md:w-80" />
       <div className="flex w-full max-w-[1200px] flex-col items-center justify-center rounded-3xl bg-white md:flex-row md:gap-[87px]">
-        <div className="relative flex min-h-[400px] w-full max-w-[500px] flex-col items-center justify-center rounded-3xl bg-[#E64646] px-6 py-8 shadow-xl sm:px-8 md:py-10">
+        <div className="relative flex min-h-[400px] w-full max-w-[500px] flex-col items-center justify-center rounded-3xl bg-brand-500 px-6 py-8 shadow-xl sm:px-8 md:py-10">
           {step !== 4 && (
             <>
               <button

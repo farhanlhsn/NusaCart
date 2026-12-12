@@ -47,7 +47,7 @@ function ReportForm({ reportedUserId, onClose }) {
                 value={item}
                 checked={reason === item}
                 onChange={() => setReason(item)}
-                className="h-4 w-4 border-gray-300 text-red-500 focus:ring-red-500"
+                className="h-4 w-4 border-gray-300 text-brand-600 focus:ring-brand-600"
               />
               <span className="ml-3 text-gray-700">{item}</span>
             </label>
@@ -66,7 +66,7 @@ function ReportForm({ reportedUserId, onClose }) {
           placeholder="Ceritakan masalahnya..."
           maxLength={MAX_DESCRIPTION}
           rows={4}
-          className="w-full resize-none rounded-lg border border-gray-300 bg-gray-50 px-3 py-3 focus:border-red-500 focus:ring-2 focus:ring-red-500"
+          className="w-full resize-none rounded-lg border border-gray-300 bg-gray-50 px-3 py-3 focus:border-brand-600 focus:ring-2 focus:ring-brand-600"
         />
         <div className="mt-1 text-right text-sm text-gray-500">
           {description.length}/{MAX_DESCRIPTION}

@@ -65,7 +65,7 @@ function ImageTile({ label, badge, onRemove, children }) {
 }
 
 function FieldError({ id, message }) {
-  return message ? <p id={id} className="mt-1 text-sm text-red-700">{message}</p> : null;
+  return message ? <p id={id} className="mt-1 text-sm text-brand-700">{message}</p> : null;
 }
 
 /**
@@ -190,7 +190,7 @@ export default function ProductFormModal({ product, storeId, categories, onClose
     >
       <form id="product-form" onSubmit={handleSubmit} noValidate className="space-y-5">
         {submitError && (
-          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{submitError}</p>
+          <p role="alert" className="rounded-lg border border-brand-200 bg-brand-50 p-3 text-sm text-brand-800">{submitError}</p>
         )}
 
         <div>

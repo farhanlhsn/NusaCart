@@ -11,3 +11,11 @@ export function assetUrl(path) {
   if (/^(https?:|data:|blob:)/i.test(path)) return path;
   return `${API_BASE_URL}${path.startsWith('/') ? '' : '/'}${path}`;
 }
+
+/** Kontak resmi NusaCart: dipakai bersama oleh footer dan halaman Kontak agar selalu sama. */
+export const CONTACT = {
+  email: 'halo@nusacart.id',
+  phoneDisplay: '+62 812 3456 7890',
+  phoneDigits: '6281234567890',
+  address: 'Bandung, Indonesia',
+};
