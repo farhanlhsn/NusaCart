@@ -235,6 +235,7 @@ const EditProfile = () => {
           imageType="profile"
           size="medium"
           label="Ganti Foto Profil"
+          labelClassName="text-white"
           className="flex-row-reverse gap-2"
         />
       </div>

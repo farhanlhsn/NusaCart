@@ -19,7 +19,6 @@ const ChatPage = lazy(() => import("./ChatPage"));
 const FAQ = lazy(() => import("./FAQ"));
 const Terms = lazy(() => import("./Terms"));
 const Privacy = lazy(() => import("./Privacy"));
-const SellerDashboard = lazy(() => import("./SellerDashboard"));
 const SearchPage = lazy(() => import("./SearchPage"));
 const ProductsPage = lazy(() => import("./ProductsPage"));
 const OrderHistoryPage = lazy(() => import("./OrderHistoryPage"));
@@ -29,6 +28,14 @@ const PromoListPage = lazy(() => import("./PromoListPage"));
 const CategoryPage = lazy(() => import("./CategoryPage"));
 const CategoriesListPage = lazy(() => import("./CategoriesListPage"));
 const TokoPage = lazy(() => import("./TokoPage"));
+const SellerLayout = lazy(() => import("../features/seller/SellerLayout"));
+const SellerOverview = lazy(() => import("../features/seller/SellerOverview"));
+const OrdersTab = lazy(() => import("../features/seller/OrdersTab"));
+const ProductsTab = lazy(() => import("../features/seller/ProductsTab"));
+const CategoriesTab = lazy(() => import("../features/seller/CategoriesTab"));
+const AnalyticsTab = lazy(() => import("../features/seller/AnalyticsTab"));
+const StoreSettings = lazy(() => import("../features/seller/StoreSettings"));
+const PromoAdminPage = lazy(() => import("./admin/PromoAdminPage"));
 
 export const routes = [
   {
@@ -72,14 +79,25 @@ export const routes = [
             ],
           },
           {
-            path: "seller/*",
-            element: <RequireAuth roles={["SELLER"]}><SellerDashboard /></RequireAuth>,
+            path: "seller",
+            element: <RequireAuth roles={["SELLER"]}><SellerLayout /></RequireAuth>,
+            children: [
+              { index: true, element: <SellerOverview /> },
+              { path: "orders", element: <OrdersTab /> },
+              { path: "products", element: <ProductsTab /> },
+              { path: "categories", element: <CategoriesTab /> },
+              { path: "analytics", element: <AnalyticsTab /> },
+              { path: "store", element: <StoreSettings /> },
+              { path: "*", element: <Navigate to="/seller" replace /> },
+            ],
           },
           {
-            // Halaman admin (mis. /admin/promos) ditambahkan sebagai anak route ini.
             path: "admin",
             element: <RequireAuth roles={["ADMIN"]} />,
-            children: [{ index: true, element: <Navigate to="/" replace /> }],
+            children: [
+              { index: true, element: <Navigate to="/admin/promos" replace /> },
+              { path: "promos", element: <PromoAdminPage /> },
+            ],
           },
         ],
       },

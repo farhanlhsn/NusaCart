@@ -1,82 +1,123 @@
 import { create } from 'zustand';
-import api from '../services/api';
+import { categoryAPI, getErrorMessage, productAPI, sellerOrderAPI, tokoAPI, unwrap } from '../services/api';
+import { readPage } from '../utils/page';
+import { getSessionGeneration } from './sessionGeneration';
 
-const itemsPerPage = 8;
+export const PRODUCT_PAGE_SIZE = 10;
+export const ORDER_PAGE_SIZE = 10;
+/** Kategori toko dimuat sekaligus untuk pilihan di form produk dan menu Kategori. */
+const CATEGORY_LIMIT = 100;
 
+const EMPTY_PAGE = { currentPage: 0, totalPages: 0, totalElements: 0, size: 0 };
+
+// Nomor permintaan terakhir per daftar: respons yang kalah cepat dari permintaan lebih baru diabaikan.
+let productSeq = 0;
+let orderSeq = 0;
+
+/** Data dashboard seller (toko, kategori, produk, pesanan masuk) milik pengguna yang sedang login. */
 const useSellerStore = create((set, get) => ({
   store: null,
-  products: [],
-  loading: false,
-  error: '',
-  currentPage: 1,
-  searchTerm: '',
+  /** idle | loading | ready | missing (belum punya toko) | error */
+  storeStatus: 'idle',
+  storeError: null,
   categories: [],
-  showProductModal: false,
-  editProduct: null,
-  showStoreModal: false,
-  storeImage: '',
-  showCategoryModal: false,
-  newCategoryId: null,
-  totalPages: 1,
+  categoriesError: null,
 
-  setCurrentPage: (page) => set({ currentPage: page }),
-  setSearchTerm: (term) => set({ searchTerm: term }),
-  setShowProductModal: (show) => set({ showProductModal: show }),
-  setEditProduct: (prod) => set({ editProduct: prod }),
-  setShowStoreModal: (show) => set({ showStoreModal: show }),
-  setStoreImage: (img) => set({ storeImage: img }),
-  setShowCategoryModal: (show) => set({ showCategoryModal: show }),
-  setNewCategoryId: (id) => set({ newCategoryId: id }),
-  setCategories: (cats) => set({ categories: Array.isArray(cats) ? cats : [] }),
+  products: [],
+  productPage: EMPTY_PAGE,
+  productsLoading: false,
+  productsError: null,
 
-  fetchStoreAndProducts: async (user, page, searchTerm, resetCategories = true) => {
-    set({ loading: true, error: '' });
+  orders: [],
+  orderPage: EMPTY_PAGE,
+  ordersLoading: false,
+  ordersError: null,
+  /** id pesanan yang sedang diubah statusnya. */
+  busyOrderId: null,
+
+  fetchStore: async () => {
+    const generation = getSessionGeneration();
+    set({ storeStatus: 'loading', storeError: null });
     try {
-      // 1. Ambil toko milik seller
-      const tokoRes = await api.get('/api/toko/my-stores');
-      const toko = tokoRes.data[0];
-      if (!toko) {
-        set({ error: 'Anda belum memiliki toko. Silakan buat toko terlebih dahulu di halaman profil.', loading: false });
-        return;
-      }
-      set({ store: toko, storeImage: toko?.profilePictureToko || '' });
-      // 2. Ambil produk toko
-      let prodUrl = `/api/products/toko/${toko.idToko}?page=${(page||1)-1}&size=${itemsPerPage}`;
-      if (searchTerm) {
-        prodUrl = `/api/products/search?name=${encodeURIComponent(searchTerm)}`;
-      }
-      const prodRes = await api.get(prodUrl);
-      let prods = prodRes.data.content || prodRes.data || [];
-      set({ products: prods, totalPages: prodRes.data.totalPages || 1 });
-      
-      // 3. Ambil kategori hanya jika resetCategories = true
-      if (resetCategories) {
-        const catRes = await api.get(`/api/categories/toko/${toko.idToko}?page=0&size=100`);
-        const categoriesData = catRes.data.content || catRes.data || [];
-        set({ categories: Array.isArray(categoriesData) ? categoriesData : [] });
-      }
-    } catch {
-      set({ error: 'Gagal memuat data seller.', loading: false });
-    } finally {
-      set({ loading: false });
+      const stores = unwrap(await tokoAPI.getMyStores());
+      if (generation !== getSessionGeneration()) return null;
+      const store = Array.isArray(stores) ? stores[0] ?? null : null;
+      set({ store, storeStatus: store ? 'ready' : 'missing' });
+      if (store) await get().refreshCategories();
+      return store;
+    } catch (error) {
+      if (generation !== getSessionGeneration()) return null;
+      set({ storeStatus: 'error', storeError: getErrorMessage(error, 'Data toko belum bisa dimuat. Silakan coba lagi.') });
+      return null;
     }
   },
 
+  setStore: (store) => set({ store }),
+
+  /** Muat ulang kategori toko; bila gagal, daftar lama tetap dipakai dan pesan galat disimpan. */
   refreshCategories: async () => {
-    const { store } = get();
-    if (!store) return;
-    
+    const generation = getSessionGeneration();
     try {
-      const catRes = await api.get(`/api/categories/toko/${store.idToko}?page=0&size=100`);
-      const categoriesData = catRes.data.content || catRes.data || [];
-      console.log('🔄 Refreshing categories from API:', categoriesData);
-      set({ categories: Array.isArray(categoriesData) ? categoriesData : [] });
-    } catch (err) {
-      console.error('Failed to refresh categories:', err);
+      const { items } = readPage(await categoryAPI.getMyCategories(0, CATEGORY_LIMIT));
+      if (generation === getSessionGeneration()) set({ categories: items, categoriesError: null });
+      return items;
+    } catch (error) {
+      if (generation === getSessionGeneration()) {
+        set({ categoriesError: getErrorMessage(error, 'Kategori belum bisa dimuat. Silakan coba lagi.') });
+      }
+      return get().categories;
     }
   },
 
-  clearError: () => set({ error: '' })
+  /** Produk milik seller (aktif dan nonaktif). `search` dicari di server; `page` 0-based. */
+  fetchProducts: async ({ search = '', page = 0 } = {}) => {
+    const generation = getSessionGeneration();
+    const seq = ++productSeq;
+    set({ productsLoading: true, productsError: null });
+    try {
+      const response = await productAPI.my({ search, page, size: PRODUCT_PAGE_SIZE });
+      if (generation !== getSessionGeneration() || seq !== productSeq) return;
+      const { items, pagination } = readPage(response, { page, size: PRODUCT_PAGE_SIZE });
+      set({ products: items, productPage: pagination, productsLoading: false });
+    } catch (error) {
+      if (generation !== getSessionGeneration() || seq !== productSeq) return;
+      set({ productsLoading: false, productsError: getErrorMessage(error, 'Produk belum bisa dimuat. Silakan coba lagi.') });
+    }
+  },
+
+  /** Pesanan masuk untuk toko ini. `status` kosong = semua status; `page` 0-based. */
+  fetchOrders: async ({ status = '', page = 0 } = {}) => {
+    const generation = getSessionGeneration();
+    const seq = ++orderSeq;
+    set({ ordersLoading: true, ordersError: null });
+    try {
+      const response = await sellerOrderAPI.list({ status: status || undefined, page, size: ORDER_PAGE_SIZE });
+      if (generation !== getSessionGeneration() || seq !== orderSeq) return;
+      const { items, pagination } = readPage(response, { page, size: ORDER_PAGE_SIZE });
+      set({ orders: items, orderPage: pagination, ordersLoading: false });
+    } catch (error) {
+      if (generation !== getSessionGeneration() || seq !== orderSeq) return;
+      set({ ordersLoading: false, ordersError: getErrorMessage(error, 'Pesanan belum bisa dimuat. Silakan coba lagi.') });
+    }
+  },
+
+  /**
+   * Jalankan aksi seller (`confirmPayment`, `process`, `ship`, `deliver`, `cancel`) lalu ganti pesanan di daftar
+   * dengan versi terbaru dari server. Melempar error dengan pesan backend.
+   */
+  runOrderAction: async (orderId, action, ...args) => {
+    const generation = getSessionGeneration();
+    set({ busyOrderId: orderId });
+    try {
+      const updated = unwrap(await sellerOrderAPI[action](orderId, ...args));
+      if (generation === getSessionGeneration() && updated?.id) {
+        set((state) => ({ orders: state.orders.map((o) => (o.id === updated.id ? updated : o)) }));
+      }
+      return updated;
+    } finally {
+      if (generation === getSessionGeneration()) set({ busyOrderId: null });
+    }
+  },
 }));
 
-export default useSellerStore; 
+export default useSellerStore;

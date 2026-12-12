@@ -11,7 +11,7 @@ import {
 } from "@heroicons/react/24/outline";
 import "./navbar.css";
 import useAuthStore from "../stores/authStore";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { assetUrl } from '../config';
 
 export default function Navbar() {
@@ -20,6 +20,7 @@ export default function Navbar() {
   const [isScrolled, setIsScrolled] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const navigate = useNavigate();
+  const isAdmin = Boolean(user?.roles?.includes("ADMIN"));
   // Handle scroll effect
   useEffect(() => {
     const handleScroll = () => {
@@ -50,6 +51,7 @@ export default function Navbar() {
               <a href="/" className="menu-item">Beranda</a>
               <a href="/kontak" className="menu-item">Kontak</a>
               <a href="/about" className="menu-item">Tentang</a>
+              {isAdmin && <Link to="/admin/promos" className="menu-item">Admin Promo</Link>}
             </div>
           </div>
 
@@ -139,6 +141,9 @@ export default function Navbar() {
               <a href="#" className="mobile-menu-item">Beranda</a>
               <a href="#" className="mobile-menu-item">Kontak</a>
               <a href="#" className="mobile-menu-item">Tentang</a>
+              {isAdmin && (
+                <Link to="/admin/promos" className="mobile-menu-item" onClick={() => setIsMenuOpen(false)}>Admin Promo</Link>
+              )}
             </div>
             {/* Icons */}
             <div className="mobile-icons-grid">

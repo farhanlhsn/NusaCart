@@ -11,7 +11,6 @@ import useTrackingStore from './trackingStore';
 import useProductStore from './productStore';
 import useCategoryStore from './categoryStore';
 import useTokoStore from './tokoStore';
-import useDiscountStore from './discountStore';
 import api from '../services/api';
 
 describe('resetUserScopedStores', () => {
@@ -59,7 +58,6 @@ describe('resetUserScopedStores', () => {
     });
     useCategoryStore.setState({ myCategories: [{ idCategory: 1 }] });
     useTokoStore.setState({ myStores: [{ idToko: 4 }] });
-    useDiscountStore.setState({ appliedDiscount: { code: 'HEMAT', valid: true } });
 
     resetUserScopedStores();
 
@@ -69,7 +67,6 @@ describe('resetUserScopedStores', () => {
     expect(useProductStore.getState().activeProducts[0].isWishlisted).toBe(false);
     expect(useCategoryStore.getState().myCategories).toEqual([]);
     expect(useTokoStore.getState().myStores).toEqual([]);
-    expect(useDiscountStore.getState().appliedDiscount).toBeNull();
   });
 });
 

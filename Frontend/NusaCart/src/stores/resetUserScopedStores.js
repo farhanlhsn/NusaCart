@@ -9,7 +9,6 @@ import useTrackingStore from './trackingStore';
 import useProductStore from './productStore';
 import useCategoryStore from './categoryStore';
 import useTokoStore from './tokoStore';
-import useDiscountStore from './discountStore';
 import { bumpSessionGeneration } from './sessionGeneration';
 
 /**
@@ -54,5 +53,4 @@ function resetUserFieldsInSharedStores() {
   });
   useCategoryStore.setState({ myCategories: [] });
   useTokoStore.setState({ myStores: [] });
-  useDiscountStore.setState({ appliedDiscount: null, discountValidation: null });
 }
