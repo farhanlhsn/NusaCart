@@ -37,6 +37,14 @@ public class DiscountEntity {
     @Min(value = 0)
     private int usageLimit;
 
+    /** Minimal subtotal seluruh checkout agar promo berlaku. Null = tanpa minimal. */
+    @Column(name = "min_purchase")
+    private Double minPurchase;
+
+    /** Batas checkout (yang belum batal) per pengguna untuk kode ini. Null = tanpa batas. */
+    @Column(name = "per_user_limit")
+    private Integer perUserLimit;
+
     // Check if the promotion is still valid based on the current date and usage limit.
     public boolean isValid() {
         return usageLimit > 0 && validUntil.after(new Date());

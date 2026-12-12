@@ -18,7 +18,7 @@ public class TrackingController {
 
     @PostMapping("/{orderId}")
     public ResponseEntity<Map<String, String>> addTracking(
-            @PathVariable Integer orderId,
+            @PathVariable Long orderId,
             @RequestBody Map<String, String> request
     ) {
         String status = request.get("status");
@@ -29,7 +29,7 @@ public class TrackingController {
     }
 
     @GetMapping("/{orderId}")
-    public ResponseEntity<List<TrackingDTO>> getTrackingByOrder(@PathVariable Integer orderId) {
+    public ResponseEntity<List<TrackingDTO>> getTrackingByOrder(@PathVariable Long orderId) {
         List<TrackingDTO> trackings = trackingService.getTrackingByOrderId(orderId);
         return ResponseEntity.ok(trackings);
     }

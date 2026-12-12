@@ -1,0 +1,38 @@
+package com.TryCatch.NusaCart.config;
+
+import org.springframework.boot.CommandLineRunner;
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.TryCatch.NusaCart.entity.PaymentMethodEntity;
+import com.TryCatch.NusaCart.repository.PaymentMethodRepository;
+import com.TryCatch.NusaCart.service.payment.ManualTransferProvider;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+
+/** Data referensi minimum untuk instalasi baru: checkout butuh minimal satu metode pembayaran aktif. */
+@Component
+@Profile("!test")
+@RequiredArgsConstructor
+@Slf4j
+public class DataSeeder implements CommandLineRunner {
+
+    private final PaymentMethodRepository paymentMethodRepository;
+
+    @Override
+    @Transactional
+    public void run(String... args) {
+        if (paymentMethodRepository.count() > 0) {
+            return;
+        }
+        paymentMethodRepository.save(PaymentMethodEntity.builder()
+                .name("Transfer Bank")
+                .description("Transfer manual ke rekening NusaCart; pembayaran dikonfirmasi penjual")
+                .type(ManualTransferProvider.CODE)
+                .isActive(true)
+                .build());
+        log.info("Metode pembayaran awal 'Transfer Bank' dibuat");
+    }
+}

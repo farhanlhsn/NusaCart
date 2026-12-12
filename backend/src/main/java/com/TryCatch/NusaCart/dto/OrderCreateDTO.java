@@ -1,18 +1,27 @@
 package com.TryCatch.NusaCart.dto;
 
-import jakarta.validation.constraints.NotBlank;
-import lombok.Data;
-
 import java.util.List;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import lombok.Data;
+
+/** Body {@code POST /api/orders}. Harga dan total selalu dihitung server dari data produk. */
 @Data
 public class OrderCreateDTO {
 
-    @NotBlank(message = "Address is required")
-    private String address;
-
-    private List<OrderItemDTO> items;
+    @NotNull(message = "Alamat pengiriman wajib dipilih")
     private Integer addressId;
+
+    @NotNull(message = "Metode pembayaran wajib dipilih")
     private Integer paymentMethodId;
+
+    @Size(max = 50, message = "Kode promo terlalu panjang")
     private String promoCode;
+
+    @NotEmpty(message = "Pesanan harus berisi minimal satu produk")
+    @Size(max = 100, message = "Maksimal 100 baris produk per checkout")
+    private List<@Valid OrderItemDTO> items;
 }

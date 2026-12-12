@@ -2,6 +2,8 @@ package com.TryCatch.NusaCart.service;
 
 import com.TryCatch.NusaCart.dto.*;
 import com.TryCatch.NusaCart.entity.*;
+import com.TryCatch.NusaCart.enums.OrderStatus;
+import com.TryCatch.NusaCart.enums.PaymentStatus;
 import com.TryCatch.NusaCart.repository.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -53,7 +55,7 @@ public class SalesAnalyticsService {
         
         List<OrderEntity> orders = orderRepository.findOrdersByTokoAndDateRange(toko, start, end);
         List<OrderEntity> paidOrders = orders.stream()
-                .filter(o -> "PAID".equals(o.getPaymentStatus()))
+                .filter(o -> o.getPaymentStatus() == PaymentStatus.PAID)
                 .collect(Collectors.toList());
         
         Double totalRevenue = orderRepository.sumTotalRevenueByTokoAndDateRange(toko, start, end);
@@ -67,9 +69,9 @@ public class SalesAnalyticsService {
         
         Double averageOrderValue = paidOrders.isEmpty() ? 0.0 : totalRevenue / paidOrders.size();
         
-        Long pendingOrders = orderRepository.countOrdersByTokoAndStatus(toko, "PROCESSING");
-        Long completedOrders = orderRepository.countOrdersByTokoAndStatus(toko, "DELIVERED");
-        Long cancelledOrders = orderRepository.countOrdersByTokoAndStatus(toko, "CANCELLED");
+        Long pendingOrders = orderRepository.countOrdersByTokoAndStatus(toko, OrderStatus.PROCESSING);
+        Long completedOrders = orderRepository.countOrdersByTokoAndStatus(toko, OrderStatus.DELIVERED);
+        Long cancelledOrders = orderRepository.countOrdersByTokoAndStatus(toko, OrderStatus.CANCELLED);
         
         // Calculate growth rate (compare with previous period)
         Double growthRate = calculateGrowthRate(toko, start, end);
@@ -135,13 +137,13 @@ public class SalesAnalyticsService {
         
         if (status != null && !status.isEmpty()) {
             orders = orders.stream()
-                    .filter(o -> status.equals(o.getOrderStatus()))
+                    .filter(o -> o.getOrderStatus() != null && status.equals(o.getOrderStatus().name()))
                     .collect(Collectors.toList());
         }
         
         if (paymentStatus != null && !paymentStatus.isEmpty()) {
             orders = orders.stream()
-                    .filter(o -> paymentStatus.equals(o.getPaymentStatus()))
+                    .filter(o -> o.getPaymentStatus() != null && paymentStatus.equals(o.getPaymentStatus().name()))
                     .collect(Collectors.toList());
         }
         
@@ -151,7 +153,7 @@ public class SalesAnalyticsService {
     private SalesAnalyticsDTO.SalesSummaryDTO buildSummary(TokoEntity toko, LocalDateTime start, LocalDateTime end) {
         List<OrderEntity> orders = orderRepository.findOrdersByTokoAndDateRange(toko, start, end);
         List<OrderEntity> paidOrders = orders.stream()
-                .filter(o -> "PAID".equals(o.getPaymentStatus()))
+                .filter(o -> o.getPaymentStatus() == PaymentStatus.PAID)
                 .collect(Collectors.toList());
         
         Double totalRevenue = paidOrders.stream().mapToDouble(OrderEntity::getTotal).sum();
@@ -176,7 +178,7 @@ public class SalesAnalyticsService {
 
     private List<SalesAnalyticsDTO.DailySalesDTO> buildDailySales(List<OrderEntity> orders) {
         Map<String, List<OrderEntity>> dailyOrders = orders.stream()
-                .filter(o -> "PAID".equals(o.getPaymentStatus()))
+                .filter(o -> o.getPaymentStatus() == PaymentStatus.PAID)
                 .collect(Collectors.groupingBy(o -> o.getCreatedAt().toLocalDate().toString()));
         
         return dailyOrders.entrySet().stream()
@@ -201,7 +203,7 @@ public class SalesAnalyticsService {
 
     private List<SalesAnalyticsDTO.ProductSalesDTO> buildTopProducts(List<OrderEntity> orders) {
         Map<ProductEntity, List<OrderItemEntity>> productSales = orders.stream()
-                .filter(o -> "PAID".equals(o.getPaymentStatus()))
+                .filter(o -> o.getPaymentStatus() == PaymentStatus.PAID)
                 .flatMap(o -> o.getItems().stream())
                 .collect(Collectors.groupingBy(OrderItemEntity::getProduct));
         
@@ -229,7 +231,7 @@ public class SalesAnalyticsService {
 
     private List<SalesAnalyticsDTO.CategorySalesDTO> buildCategorySales(List<OrderEntity> orders) {
         Map<String, List<OrderItemEntity>> categorySales = orders.stream()
-                .filter(o -> "PAID".equals(o.getPaymentStatus()))
+                .filter(o -> o.getPaymentStatus() == PaymentStatus.PAID)
                 .flatMap(o -> o.getItems().stream())
                 .collect(Collectors.groupingBy(item -> {
                     CategoryEntity category = item.getProduct().getCategory();
@@ -256,7 +258,7 @@ public class SalesAnalyticsService {
 
     private List<SalesAnalyticsDTO.MonthlySalesDTO> buildMonthlySales(List<OrderEntity> orders) {
         Map<String, List<OrderEntity>> monthlySales = orders.stream()
-                .filter(o -> "PAID".equals(o.getPaymentStatus()))
+                .filter(o -> o.getPaymentStatus() == PaymentStatus.PAID)
                 .collect(Collectors.groupingBy(o -> 
                         o.getCreatedAt().format(DateTimeFormatter.ofPattern("yyyy-MM"))));
         
@@ -285,7 +287,7 @@ public class SalesAnalyticsService {
         
         return orders.stream()
                 .collect(Collectors.groupingBy(
-                        OrderEntity::getOrderStatus,
+                        o -> o.getOrderStatus().name(),
                         Collectors.counting()
                 ));
     }
@@ -295,14 +297,14 @@ public class SalesAnalyticsService {
         
         return orders.stream()
                 .collect(Collectors.groupingBy(
-                        OrderEntity::getPaymentStatus,
+                        o -> o.getPaymentStatus().name(),
                         Collectors.counting()
                 ));
     }
 
     private SalesAnalyticsDTO.RevenueAnalyticsDTO buildRevenueAnalytics(List<OrderEntity> orders) {
         List<OrderEntity> paidOrders = orders.stream()
-                .filter(o -> "PAID".equals(o.getPaymentStatus()))
+                .filter(o -> o.getPaymentStatus() == PaymentStatus.PAID)
                 .collect(Collectors.toList());
         
         if (paidOrders.isEmpty()) {

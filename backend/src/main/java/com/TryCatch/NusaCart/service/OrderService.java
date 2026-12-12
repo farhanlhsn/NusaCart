@@ -1,172 +1,513 @@
 package com.TryCatch.NusaCart.service;
 
-import com.TryCatch.NusaCart.dto.*;
-import com.TryCatch.NusaCart.entity.*;
-import com.TryCatch.NusaCart.repository.*;
-import jakarta.transaction.Transactional;
-import lombok.RequiredArgsConstructor;
-import org.springframework.stereotype.Service;
-import jakarta.persistence.EntityNotFoundException;
-
 import java.time.LocalDateTime;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.TreeMap;
+import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import com.TryCatch.NusaCart.config.AppProperties;
+import com.TryCatch.NusaCart.dto.CheckoutResponseDTO;
+import com.TryCatch.NusaCart.dto.DiscountDTO;
+import com.TryCatch.NusaCart.dto.OrderCreateDTO;
+import com.TryCatch.NusaCart.dto.OrderItemDTO;
+import com.TryCatch.NusaCart.dto.OrderItemResponseDTO;
+import com.TryCatch.NusaCart.dto.OrderResponseDTO;
+import com.TryCatch.NusaCart.dto.PaymentMethodDTO;
+import com.TryCatch.NusaCart.entity.AddressEntity;
+import com.TryCatch.NusaCart.entity.DiscountEntity;
+import com.TryCatch.NusaCart.entity.OrderEntity;
+import com.TryCatch.NusaCart.entity.OrderItemEntity;
+import com.TryCatch.NusaCart.entity.PaymentMethodEntity;
+import com.TryCatch.NusaCart.entity.ProductEntity;
+import com.TryCatch.NusaCart.entity.TokoEntity;
+import com.TryCatch.NusaCart.entity.UserEntity;
+import com.TryCatch.NusaCart.enums.OrderStatus;
+import com.TryCatch.NusaCart.enums.PaymentStatus;
+import com.TryCatch.NusaCart.exception.BusinessRuleException;
+import com.TryCatch.NusaCart.exception.NotFoundException;
+import com.TryCatch.NusaCart.repository.AddressRepository;
+import com.TryCatch.NusaCart.repository.CartItemRepository;
+import com.TryCatch.NusaCart.repository.CartRepository;
+import com.TryCatch.NusaCart.repository.DiscountRepository;
+import com.TryCatch.NusaCart.repository.OrderRepository;
+import com.TryCatch.NusaCart.repository.PaymentMethodRepository;
+import com.TryCatch.NusaCart.repository.ProductRepository;
+import com.TryCatch.NusaCart.service.order.OrderStateMachine;
+import com.TryCatch.NusaCart.service.order.OrderStateMachine.Actor;
+import com.TryCatch.NusaCart.service.payment.PaymentProvider;
+
+import lombok.RequiredArgsConstructor;
+
+/**
+ * Pesanan sisi pembeli: checkout per toko, riwayat, tandai sudah bayar, batal, dan selesai.
+ * Perubahan status lewat {@link OrderStateMachine}; pemetaan ke DTO lewat {@link #toResponseDTO(OrderEntity)}.
+ * Semua nilai uang dibulatkan ke rupiah bulat.
+ */
 @Service
 @RequiredArgsConstructor
-@Transactional
 public class OrderService {
+
+    private static final String ORDER_NOT_FOUND = "Pesanan tidak ditemukan";
+    private static final String CHECKOUT_NOT_FOUND = "Checkout tidak ditemukan";
 
     private final OrderRepository orderRepository;
     private final AddressRepository addressRepository;
-    private final UserRepository userRepository;
     private final ProductRepository productRepository;
     private final PaymentMethodRepository paymentMethodRepository;
     private final DiscountRepository discountRepository;
     private final CartRepository cartRepository;
     private final CartItemRepository cartItemRepository;
     private final UserService userService;
+    private final OrderStateMachine stateMachine;
+    private final List<PaymentProvider> paymentProviders;
+    private final AppProperties appProperties;
 
-    public Map<String, String> placeOrder(OrderCreateDTO dto) {
-        Integer userID = userService.getCurrentUser().getUserId();
-        UserEntity user = userRepository.findByUserId(userID).orElseThrow();
+    // ------------------------------------------------------------------ checkout
 
-        // 🛡️ Ensure address belongs to this user
-        AddressEntity address = addressRepository.findById(dto.getAddressId())
-                .filter(a -> a.getUser().getUserId().equals(userID))
-                .orElseThrow(() -> new IllegalArgumentException("Invalid address for this user"));
-
+    /**
+     * Membuat satu pesanan per toko dengan {@code checkoutId} yang sama. Harga dari DB, stok dan kuota promo
+     * dikurangi secara atomik; jika satu langkah gagal, seluruh checkout di-rollback.
+     */
+    @Transactional
+    public CheckoutResponseDTO placeOrder(OrderCreateDTO dto) {
+        UserEntity buyer = userService.getCurrentUser();
+        AddressEntity address = addressRepository.findByAddressIdAndUser(dto.getAddressId(), buyer)
+                .orElseThrow(() -> new NotFoundException("Alamat pengiriman tidak ditemukan"));
         PaymentMethodEntity paymentMethod = paymentMethodRepository.findById(dto.getPaymentMethodId())
-                .filter(PaymentMethodEntity::getIsActive)
-                .orElseThrow(() -> new IllegalArgumentException("Invalid or inactive payment method"));
+                .filter(method -> Boolean.TRUE.equals(method.getIsActive()))
+                .orElseThrow(() -> new BusinessRuleException("Metode pembayaran tidak tersedia"));
+        PaymentProvider provider = providerFor(paymentMethod);
 
-        OrderEntity order = new OrderEntity();
-        order.setUser(user);
-        order.setCreatedAt(LocalDateTime.now());
-        order.setAddress(address);
-        order.setPaymentMethod(paymentMethod);
-        order.setPaymentStatus("PAID");
-        order.setOrderStatus("PROCESSING");
+        Map<Integer, Integer> quantities = mergeQuantities(dto.getItems());
+        Map<Integer, ProductEntity> products = loadPurchasableProducts(quantities.keySet(), buyer);
+        double checkoutSubtotal = quantities.entrySet().stream()
+                .mapToDouble(e -> lineSubtotal(products.get(e.getKey()).getPrice(), e.getValue()))
+                .sum();
 
-        List<OrderItemEntity> items = dto.getItems().stream().map(itemDto -> {
-            ProductEntity product = productRepository.findById(itemDto.getProductId()).orElseThrow();
-
-            if (product.getStock() < itemDto.getQuantity()) {
-                throw new IllegalArgumentException("Not enough stock for product: " + product.getProductName());
+        // Urutan kunci tetap (promo, lalu produk menurut id) agar checkout bersamaan tidak saling deadlock.
+        DiscountEntity discount = claimPromo(dto.getPromoCode(), buyer, checkoutSubtotal);
+        quantities.forEach((productId, quantity) -> {
+            if (productRepository.decrementStock(productId, quantity) == 0) {
+                throw new BusinessRuleException("Stok " + products.get(productId).getProductName() + " tidak mencukupi");
             }
+        });
 
-            product.setStock(product.getStock() - itemDto.getQuantity());
-            productRepository.save(product);
+        String checkoutId = UUID.randomUUID().toString();
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime deadline = now.plusHours(appProperties.getOrder().getPaymentDeadlineHours());
+        String addressSnapshot = formatAddress(address);
 
-            OrderItemEntity item = new OrderItemEntity();
-            item.setProduct(product);
-            item.setQuantity(itemDto.getQuantity());
-            item.setPrice(product.getPrice() * itemDto.getQuantity());
-            item.setOrder(order);
-            return item;
-        }).collect(Collectors.toList());
-
-        order.setItems(items);
-
-        double total = items.stream().mapToDouble(OrderItemEntity::getPrice).sum();
-        // promo code logic
-        if (dto.getPromoCode() != null && !dto.getPromoCode().isEmpty()) {
-            DiscountEntity discount = discountRepository.findByPromoCode(dto.getPromoCode())
-                    .filter(DiscountEntity::isValid)
-                    .orElseThrow(() -> new EntityNotFoundException("Promo code not found or expired"));
-
-            if (discount.getUsageLimit() <= 0) {
-                throw new IllegalArgumentException("Promo code usage limit reached");
-            }
-            double discountAmount = total * (discount.getDiscountPercentage() / 100.0);
-            total -= discountAmount;
-
-            discount.setUsageLimit(discount.getUsageLimit() - 1);
-            discountRepository.save(discount);
-
+        Map<Integer, List<ProductEntity>> productsByStore = products.values().stream()
+                .collect(Collectors.groupingBy(p -> p.getToko().getIdToko(), LinkedHashMap::new, Collectors.toList()));
+        List<OrderEntity> orders = new ArrayList<>();
+        for (List<ProductEntity> storeProducts : productsByStore.values()) {
+            OrderEntity order = new OrderEntity();
+            order.setUser(buyer);
+            order.setToko(storeProducts.get(0).getToko());
+            order.setCheckoutId(checkoutId);
+            order.setCreatedAt(now);
+            order.setPaymentDeadline(deadline);
+            order.setAddress(address);
+            order.setAddressSnapshot(addressSnapshot);
+            order.setPaymentMethod(paymentMethod);
+            order.setPaymentStatus(PaymentStatus.UNPAID);
+            order.setOrderStatus(OrderStatus.PENDING_PAYMENT);
             order.setDiscount(discount);
-        }
-        //Cart deletion logic
-        order.setTotal(total);
-        orderRepository.save(order);        
-        CartEntity userCart = cartRepository.findByUser(user).orElse(null);
-        if (userCart != null) {
-        for (OrderItemEntity item : items) {
-            cartItemRepository.deleteByCartAndProduct(userCart, item.getProduct());
-        }
-    }
 
-
-        Map<String, String> response = new HashMap<>();
-        response.put("message", "Order placed successfully");
-        return response;
-    }
-
-    public List<OrderResponseDTO> getOrders() {
-        Integer userID = userService.getCurrentUser().getUserId();
-        UserEntity user = userRepository.findByUserId(userID).orElseThrow();
-
-        return orderRepository.findByUser(user).stream().map(order -> {
-            OrderResponseDTO dto = new OrderResponseDTO();
-            dto.setId(order.getId());
-            dto.setCreatedAt(order.getCreatedAt());
-            dto.setTotal(order.getTotal());
-
-            AddressEntity addr = order.getAddress();
-            dto.setAddress(String.format("%s, %s, %s, %s, %s, %s (%s)",
-                    addr.getJalan(),
-                    addr.getKelurahan(),
-                    addr.getKecamatan(),
-                    addr.getKotaKabupaten(),
-                    addr.getProvinsi(),
-                    addr.getKodePos(),
-                    addr.getPhoneNumber()
-            ));
-
-            PaymentMethodDTO paymentMethodDTO = PaymentMethodDTO.builder()
-                    .id(order.getPaymentMethod().getId())
-                    .name(order.getPaymentMethod().getName())
-                    .description(order.getPaymentMethod().getDescription())
-                    .iconUrl(order.getPaymentMethod().getIconUrl())
-                    .isActive(order.getPaymentMethod().getIsActive())
-                    .type(order.getPaymentMethod().getType())
-                    .build();
-            dto.setPaymentMethod(paymentMethodDTO);
-            dto.setPaymentStatus(order.getPaymentStatus());
-            dto.setOrderStatus(order.getOrderStatus());
-
-            // Add discount information if available
-            if (order.getDiscount() != null) {
-                DiscountDTO discountDTO = DiscountDTO.builder()
-                        .promoCode(order.getDiscount().getPromoCode())
-                        .description(order.getDiscount().getDescription())
-                        .discountPercentage(order.getDiscount().getDiscountPercentage())
-                        .validUntil(order.getDiscount().getValidUntil())
-                        .usageLimit(order.getDiscount().getUsageLimit())
-                        .valid(order.getDiscount().isValid())
-                        .build();
-                dto.setDiscount(discountDTO);
+            double subtotal = 0;
+            for (ProductEntity product : storeProducts) {
+                int quantity = quantities.get(product.getProductId());
+                OrderItemEntity item = new OrderItemEntity();
+                item.setOrder(order);
+                item.setProduct(product);
+                item.setQuantity(quantity);
+                item.setUnitPrice(product.getPrice());
+                item.setPrice(lineSubtotal(product.getPrice(), quantity));
+                order.getItems().add(item);
+                subtotal += item.getPrice();
             }
+            double discountAmount = discount == null ? 0 : rupiah(subtotal * discount.getDiscountPercentage() / 100.0);
+            order.setSubtotal(subtotal);
+            order.setDiscountAmount(discountAmount);
+            order.setTotal(subtotal - discountAmount);
+            orders.add(order);
+        }
+        orderRepository.saveAll(orders);
+        orders.forEach(order -> stateMachine.record(order, "Pesanan dibuat, menunggu pembayaran"));
 
-            List<OrderItemResponseDTO> itemDTOs = order.getItems().stream().map(item -> {
-                OrderItemResponseDTO itemDto = new OrderItemResponseDTO();
-                itemDto.setProductId(item.getProduct().getProductId());
-                itemDto.setProductName(item.getProduct().getProductName());
-                itemDto.setQuantity(item.getQuantity());
-                itemDto.setPrice(item.getPrice());
-                itemDto.setStoreId(item.getProduct().getToko().getIdToko());
-                itemDto.setStoreName(item.getProduct().getToko().getNamaToko());
-                
-                // Set first image URL only
-                if (item.getProduct().getImageUrls() != null && !item.getProduct().getImageUrls().isEmpty()) {
-                    itemDto.setImageUrl(item.getProduct().getImageUrls().get(0));
-                }
-                
-                return itemDto;
-            }).collect(Collectors.toList());
+        cartRepository.findByUser(buyer).ifPresent(cart ->
+                products.values().forEach(product -> cartItemRepository.deleteByCartAndProduct(cart, product)));
 
-            dto.setItems(itemDTOs);
-            return dto;
-        }).collect(Collectors.toList());
+        return toCheckoutResponse(orders, provider);
+    }
+
+    /** Menggabungkan baris produk yang sama; urut menurut productId (urutan penguncian baris stok). */
+    private static Map<Integer, Integer> mergeQuantities(List<OrderItemDTO> items) {
+        if (items == null || items.isEmpty()) {
+            throw new IllegalArgumentException("Pesanan harus berisi minimal satu produk");
+        }
+        Map<Integer, Integer> merged = new TreeMap<>();
+        for (OrderItemDTO item : items) {
+            if (item.getProductId() == null || item.getQuantity() == null || item.getQuantity() < 1) {
+                throw new IllegalArgumentException("Produk dan jumlah (minimal 1) wajib diisi");
+            }
+            long total = (long) merged.getOrDefault(item.getProductId(), 0) + item.getQuantity();
+            if (total > Integer.MAX_VALUE) {
+                throw new BusinessRuleException("Jumlah produk terlalu besar");
+            }
+            merged.put(item.getProductId(), (int) total);
+        }
+        return merged;
+    }
+
+    private Map<Integer, ProductEntity> loadPurchasableProducts(Collection<Integer> productIds, UserEntity buyer) {
+        Map<Integer, ProductEntity> products = productRepository.findAllById(productIds).stream()
+                .collect(Collectors.toMap(ProductEntity::getProductId, Function.identity()));
+        Map<Integer, ProductEntity> ordered = new LinkedHashMap<>();
+        for (Integer productId : productIds) {
+            ProductEntity product = products.get(productId);
+            if (product == null) {
+                throw new NotFoundException("Produk tidak ditemukan");
+            }
+            if (!Boolean.TRUE.equals(product.getIsActive())) {
+                throw new BusinessRuleException("Produk " + product.getProductName() + " sudah tidak tersedia");
+            }
+            if (product.getToko().getSeller().getUserId().equals(buyer.getUserId())) {
+                throw new BusinessRuleException("Anda tidak bisa membeli produk dari toko sendiri");
+            }
+            ordered.put(productId, product);
+        }
+        return ordered;
+    }
+
+    /** Validasi promo sekali per checkout lalu memakai satu kuotanya. Null jika tanpa kode promo. */
+    private DiscountEntity claimPromo(String promoCode, UserEntity buyer, double checkoutSubtotal) {
+        if (!StringUtils.hasText(promoCode)) {
+            return null;
+        }
+        DiscountEntity discount = discountRepository.findByPromoCode(promoCode.trim())
+                .filter(DiscountEntity::isValid)
+                .orElseThrow(() -> new BusinessRuleException("Kode promo tidak valid atau sudah tidak berlaku"));
+        String code = discount.getPromoCode();
+        if (discount.getMinPurchase() != null && checkoutSubtotal < discount.getMinPurchase()) {
+            throw new BusinessRuleException("Promo " + code + " berlaku untuk minimal belanja Rp"
+                    + String.format(Locale.forLanguageTag("id-ID"), "%,.0f", discount.getMinPurchase()));
+        }
+        // Kuota dipakai dulu: baris promo terkunci sehingga hitungan per pengguna di bawah tidak balapan
+        // dengan checkout lain untuk kode yang sama. Jika gagal, transaksi rollback dan kuota kembali.
+        if (discountRepository.decrementUsage(code) == 0) {
+            throw new BusinessRuleException("Kuota promo " + code + " sudah habis");
+        }
+        if (discount.getPerUserLimit() != null
+                && orderRepository.countActiveCheckoutsWithPromo(buyer, code, OrderStatus.CANCELLED)
+                        >= discount.getPerUserLimit()) {
+            throw new BusinessRuleException("Anda sudah mencapai batas pemakaian promo " + code);
+        }
+        return discount;
+    }
+
+    // ------------------------------------------------------------------ baca
+
+    @Transactional(readOnly = true)
+    public List<OrderResponseDTO> getOrders() {
+        UserEntity buyer = userService.getCurrentUser();
+        return orderRepository.findByUserOrderByCreatedAtDesc(buyer).stream().map(this::toResponseDTO).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public OrderResponseDTO getOrder(Long orderId) {
+        UserEntity buyer = userService.getCurrentUser();
+        OrderEntity order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new NotFoundException(ORDER_NOT_FOUND));
+        return toResponseDTO(ownedBy(order, buyer));
+    }
+
+    @Transactional(readOnly = true)
+    public CheckoutResponseDTO getCheckout(String checkoutId) {
+        UserEntity buyer = userService.getCurrentUser();
+        List<OrderEntity> orders = orderRepository.findByCheckoutIdAndUser(checkoutId, buyer);
+        if (orders.isEmpty()) {
+            throw new NotFoundException(CHECKOUT_NOT_FOUND);
+        }
+        return toCheckoutResponse(orders, providerFor(orders.get(0).getPaymentMethod()));
+    }
+
+    // ------------------------------------------------------------------ aksi pembeli
+
+    /**
+     * Pembeli menandai sudah transfer: semua pesanan UNPAID di checkout menjadi WAITING_CONFIRMATION.
+     * Status PAID hanya bisa diberikan seller. Pemanggilan ulang tidak mengubah apa pun.
+     */
+    @Transactional
+    public CheckoutResponseDTO markCheckoutPaid(String checkoutId) {
+        UserEntity buyer = userService.getCurrentUser();
+        List<OrderEntity> orders = orderRepository.lockByCheckoutId(checkoutId).stream()
+                .filter(order -> isOwner(order, buyer))
+                .toList();
+        if (orders.isEmpty()) {
+            throw new NotFoundException(CHECKOUT_NOT_FOUND);
+        }
+        List<OrderEntity> unpaid = orders.stream()
+                .filter(o -> o.getOrderStatus() == OrderStatus.PENDING_PAYMENT && o.getPaymentStatus() == PaymentStatus.UNPAID)
+                .toList();
+        boolean alreadyMarked = orders.stream().anyMatch(o -> o.getOrderStatus() == OrderStatus.PENDING_PAYMENT
+                && o.getPaymentStatus() == PaymentStatus.WAITING_CONFIRMATION);
+        if (unpaid.isEmpty() && !alreadyMarked) {
+            throw new BusinessRuleException("Tidak ada pesanan yang menunggu pembayaran pada checkout ini");
+        }
+        LocalDateTime now = LocalDateTime.now();
+        if (unpaid.stream().anyMatch(o -> o.getPaymentDeadline() != null && now.isAfter(o.getPaymentDeadline()))) {
+            throw new BusinessRuleException("Batas waktu pembayaran sudah lewat");
+        }
+        for (OrderEntity order : unpaid) {
+            order.setPaymentStatus(PaymentStatus.WAITING_CONFIRMATION);
+            order.setBuyerMarkedPaidAt(now);
+            stateMachine.record(order, "Pembeli menandai pesanan sudah dibayar, menunggu konfirmasi penjual");
+        }
+        return toCheckoutResponse(orders, providerFor(orders.get(0).getPaymentMethod()));
+    }
+
+    @Transactional
+    public OrderResponseDTO cancelByBuyer(Long orderId, String reason) {
+        UserEntity buyer = userService.getCurrentUser();
+        OrderEntity order = ownedBy(lockForTransition(orderId), buyer);
+        order.setCancelReason(StringUtils.hasText(reason) ? reason.trim() : null);
+        stateMachine.transition(order, OrderStatus.CANCELLED, Actor.BUYER);
+        return toResponseDTO(order);
+    }
+
+    @Transactional
+    public OrderResponseDTO completeByBuyer(Long orderId) {
+        UserEntity buyer = userService.getCurrentUser();
+        OrderEntity order = ownedBy(lockForTransition(orderId), buyer);
+        stateMachine.transition(order, OrderStatus.COMPLETED, Actor.BUYER);
+        return toResponseDTO(order);
+    }
+
+    // ------------------------------------------------------------------ dipakai state machine & Tugas 7
+
+    /**
+     * Mengunci pesanan sebelum transisi status. Semua pesanan dalam checkout yang sama dikunci sekaligus
+     * (urut id) agar transisi paralel di checkout itu berurutan dan keputusan pengembalian promo tepat.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public OrderEntity lockForTransition(Long orderId) {
+        Optional<String> checkoutId = orderRepository.findCheckoutIdById(orderId);
+        if (checkoutId.isPresent()) {
+            return orderRepository.lockByCheckoutId(checkoutId.get()).stream()
+                    .filter(order -> order.getId().equals(orderId))
+                    .findFirst()
+                    .orElseThrow(() -> new NotFoundException(ORDER_NOT_FOUND));
+        }
+        return orderRepository.lockById(orderId).orElseThrow(() -> new NotFoundException(ORDER_NOT_FOUND));
+    }
+
+    /**
+     * Mengembalikan stok setiap item pesanan yang dibatalkan. Kuota promo dikembalikan sekali per checkout,
+     * yaitu saat pesanan terakhir yang masih aktif di checkout itu dibatalkan. Pesanan lama tanpa
+     * {@code checkoutId} memakai satu kuota per pesanan.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void restoreInventory(OrderEntity order) {
+        order.getItems().stream()
+                .filter(item -> item.getQuantity() != null && item.getQuantity() > 0)
+                .sorted(Comparator.comparing((OrderItemEntity item) -> item.getProduct().getProductId()))
+                .forEach(item -> productRepository.incrementStock(item.getProduct().getProductId(), item.getQuantity()));
+
+        DiscountEntity discount = order.getDiscount();
+        if (discount != null && wholeCheckoutCancelled(order)) {
+            discountRepository.incrementUsage(discount.getPromoCode());
+        }
+    }
+
+    private boolean wholeCheckoutCancelled(OrderEntity order) {
+        if (order.getCheckoutId() == null) {
+            return order.getOrderStatus() == OrderStatus.CANCELLED;
+        }
+        return orderRepository.findByCheckoutId(order.getCheckoutId()).stream()
+                .allMatch(o -> o.getOrderStatus() == OrderStatus.CANCELLED);
+    }
+
+    /** Toko penjual pesanan; untuk pesanan lama tanpa toko, toko produk pada item pertama. */
+    public TokoEntity storeOf(OrderEntity order) {
+        if (order.getToko() != null) {
+            return order.getToko();
+        }
+        return order.getItems().stream()
+                .map(OrderItemEntity::getProduct)
+                .filter(Objects::nonNull)
+                .map(ProductEntity::getToko)
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElse(null);
+    }
+
+    // ------------------------------------------------------------------ pemetaan
+
+    public OrderResponseDTO toResponseDTO(OrderEntity order) {
+        OrderResponseDTO dto = new OrderResponseDTO();
+        dto.setId(order.getId());
+        dto.setCheckoutId(order.getCheckoutId());
+        dto.setCreatedAt(order.getCreatedAt());
+        dto.setPaymentDeadline(order.getPaymentDeadline());
+
+        List<OrderItemResponseDTO> items = order.getItems().stream().map(this::toItemDTO).toList();
+        dto.setItems(items);
+        double itemsSubtotal = items.stream()
+                .map(OrderItemResponseDTO::getSubtotal)
+                .filter(Objects::nonNull)
+                .mapToDouble(Double::doubleValue)
+                .sum();
+        double subtotal = order.getSubtotal() != null ? order.getSubtotal() : itemsSubtotal;
+        dto.setSubtotal(subtotal);
+        if (order.getDiscountAmount() != null) {
+            dto.setDiscountAmount(order.getDiscountAmount());
+        } else {
+            // Pesanan lama hanya menyimpan total setelah diskon.
+            dto.setDiscountAmount(order.getTotal() == null ? 0.0 : Math.max(0.0, rupiah(subtotal - order.getTotal())));
+        }
+        dto.setTotal(order.getTotal());
+
+        dto.setAddress(order.getAddressSnapshot() != null ? order.getAddressSnapshot() : formatAddress(order.getAddress()));
+        dto.setPaymentMethod(toPaymentMethodDTO(order.getPaymentMethod()));
+        dto.setPaymentStatus(order.getPaymentStatus());
+        dto.setOrderStatus(order.getOrderStatus());
+        TokoEntity toko = storeOf(order);
+        if (toko != null) {
+            dto.setStoreId(toko.getIdToko());
+            dto.setStoreName(toko.getNamaToko());
+        }
+        dto.setBuyerName(order.getUser() != null ? order.getUser().getName() : null);
+        dto.setCourier(order.getCourier());
+        dto.setTrackingNumber(order.getTrackingNumber());
+        dto.setCancelReason(order.getCancelReason());
+
+        DiscountEntity discount = order.getDiscount();
+        if (discount != null) {
+            dto.setDiscount(DiscountDTO.builder()
+                    .promoCode(discount.getPromoCode())
+                    .description(discount.getDescription())
+                    .discountPercentage(discount.getDiscountPercentage())
+                    .validUntil(discount.getValidUntil())
+                    .build());
+        }
+        return dto;
+    }
+
+    private OrderItemResponseDTO toItemDTO(OrderItemEntity item) {
+        OrderItemResponseDTO dto = new OrderItemResponseDTO();
+        ProductEntity product = item.getProduct();
+        Double unitPrice = unitPriceOf(item);
+        Double subtotal = item.getPrice();
+        if (subtotal == null && unitPrice != null && item.getQuantity() != null) {
+            subtotal = rupiah(unitPrice * item.getQuantity());
+        }
+        dto.setProductId(product.getProductId());
+        dto.setProductName(product.getProductName());
+        dto.setQuantity(item.getQuantity());
+        dto.setUnitPrice(unitPrice);
+        dto.setPrice(unitPrice);
+        dto.setSubtotal(subtotal);
+        if (product.getToko() != null) {
+            dto.setStoreId(product.getToko().getIdToko());
+            dto.setStoreName(product.getToko().getNamaToko());
+        }
+        if (product.getImageUrls() != null && !product.getImageUrls().isEmpty()) {
+            dto.setImageUrl(product.getImageUrls().get(0));
+        }
+        return dto;
+    }
+
+    /** Baris lama menyimpan subtotal baris di {@code price} tanpa harga satuan. */
+    private static Double unitPriceOf(OrderItemEntity item) {
+        if (item.getUnitPrice() != null) {
+            return item.getUnitPrice();
+        }
+        if (item.getPrice() == null) {
+            return null;
+        }
+        Integer quantity = item.getQuantity();
+        return quantity == null || quantity == 0 ? item.getPrice() : item.getPrice() / quantity;
+    }
+
+    private CheckoutResponseDTO toCheckoutResponse(List<OrderEntity> orders, PaymentProvider provider) {
+        List<OrderEntity> sorted = orders.stream().sorted(Comparator.comparing(OrderEntity::getId)).toList();
+        OrderEntity first = sorted.get(0);
+        return CheckoutResponseDTO.builder()
+                .checkoutId(first.getCheckoutId())
+                .orderIds(sorted.stream().map(OrderEntity::getId).toList())
+                .grandTotal(sorted.stream().map(OrderEntity::getTotal).filter(Objects::nonNull)
+                        .mapToDouble(Double::doubleValue).sum())
+                .paymentDeadline(first.getPaymentDeadline())
+                .paymentMethod(toPaymentMethodDTO(first.getPaymentMethod()))
+                .paymentInstructions(provider.instructionsFor(sorted))
+                .orders(sorted.stream().map(this::toResponseDTO).toList())
+                .build();
+    }
+
+    private PaymentProvider providerFor(PaymentMethodEntity method) {
+        return paymentProviders.stream()
+                .filter(provider -> provider.code().equalsIgnoreCase(method.getType()))
+                .findFirst()
+                .orElseThrow(() -> new BusinessRuleException(
+                        "Metode pembayaran " + method.getName() + " belum didukung. Silakan pilih transfer bank."));
+    }
+
+    private static PaymentMethodDTO toPaymentMethodDTO(PaymentMethodEntity method) {
+        if (method == null) {
+            return null;
+        }
+        return PaymentMethodDTO.builder()
+                .id(method.getId())
+                .name(method.getName())
+                .description(method.getDescription())
+                .iconUrl(method.getIconUrl())
+                .isActive(method.getIsActive())
+                .type(method.getType())
+                .build();
+    }
+
+    private static String formatAddress(AddressEntity address) {
+        if (address == null) {
+            return null;
+        }
+        return String.format("%s (%s), %s, %s, %s, %s, %s %s",
+                address.getNamaPenerima(), address.getPhoneNumber(), address.getJalan(), address.getKelurahan(),
+                address.getKecamatan(), address.getKotaKabupaten(), address.getProvinsi(), address.getKodePos());
+    }
+
+    // Pesanan lain (atau pesanan yang tidak ada) sama-sama 404 agar keberadaannya tidak bocor.
+    private static OrderEntity ownedBy(OrderEntity order, UserEntity buyer) {
+        if (!isOwner(order, buyer)) {
+            throw new NotFoundException(ORDER_NOT_FOUND);
+        }
+        return order;
+    }
+
+    private static boolean isOwner(OrderEntity order, UserEntity buyer) {
+        return order.getUser() != null && order.getUser().getUserId().equals(buyer.getUserId());
+    }
+
+    private static double lineSubtotal(Double unitPrice, int quantity) {
+        return rupiah(unitPrice * quantity);
+    }
+
+    private static double rupiah(double amount) {
+        return Math.round(amount);
     }
 }

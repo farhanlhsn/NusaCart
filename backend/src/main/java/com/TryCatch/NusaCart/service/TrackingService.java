@@ -21,7 +21,7 @@ public class TrackingService {
     private final TrackingRepository trackingRepository;
     private final OrderRepository orderRepository;
 
-    public void addTracking(Integer orderId, String status, String description) {
+    public void addTracking(Long orderId, String status, String description) {
         OrderEntity order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new IllegalArgumentException("Order not found"));
 
@@ -35,7 +35,7 @@ public class TrackingService {
         trackingRepository.save(tracking);
     }
 
-    public List<TrackingDTO> getTrackingByOrderId(Integer orderId) {
+    public List<TrackingDTO> getTrackingByOrderId(Long orderId) {
         OrderEntity order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new IllegalArgumentException("Order not found"));
 

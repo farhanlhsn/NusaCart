@@ -6,6 +6,7 @@ import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -22,6 +23,22 @@ public interface ProductRepository extends JpaRepository<ProductEntity, Integer>
 
     @Query("select count(p) > 0 from ProductEntity p join p.imageUrls u where u = :url")
     boolean existsByImageUrl(@Param("url") String url);
+
+    /**
+     * Mengurangi stok secara atomik. Mengembalikan 0 jika stok kurang atau produk nonaktif;
+     * baris dikunci sampai transaksi selesai sehingga checkout bersamaan tidak bisa oversell.
+     * Catatan: ProductEntity yang sudah dimuat di transaksi yang sama tidak ikut diperbarui, jadi jangan
+     * {@code save()} entity itu sesudahnya (stok lama akan menimpa hasil update ini).
+     */
+    @Modifying
+    @Query("UPDATE ProductEntity p SET p.stock = p.stock - :qty "
+            + "WHERE p.productId = :id AND p.stock >= :qty AND p.isActive = true")
+    int decrementStock(@Param("id") Integer id, @Param("qty") int qty);
+
+    /** Mengembalikan stok (pembatalan pesanan), termasuk untuk produk yang sudah nonaktif. */
+    @Modifying
+    @Query("UPDATE ProductEntity p SET p.stock = p.stock + :qty WHERE p.productId = :id")
+    int incrementStock(@Param("id") Integer id, @Param("qty") int qty);
     
     List<ProductEntity> findByToko(TokoEntity toko);
     

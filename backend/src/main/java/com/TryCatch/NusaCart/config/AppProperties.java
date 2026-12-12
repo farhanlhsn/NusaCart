@@ -20,6 +20,7 @@ public class AppProperties {
     private Cookie cookie = new Cookie();
     private Upload upload = new Upload();
     private Order order = new Order();
+    private Payment payment = new Payment();
     private RateLimit rateLimit = new RateLimit();
 
     @Getter
@@ -50,6 +51,21 @@ public class AppProperties {
     @Setter
     public static class Order {
         private int paymentDeadlineHours = 24;
+    }
+
+    @Getter
+    @Setter
+    public static class Payment {
+        private Manual manual = new Manual();
+    }
+
+    /** Rekening tujuan transfer manual. Default sengaja berupa placeholder: wajib diatur lewat env. */
+    @Getter
+    @Setter
+    public static class Manual {
+        private String bankName = "ATUR_DI_ENV";
+        private String accountNumber = "ATUR_DI_ENV";
+        private String accountName = "ATUR_DI_ENV";
     }
 
     @Getter
