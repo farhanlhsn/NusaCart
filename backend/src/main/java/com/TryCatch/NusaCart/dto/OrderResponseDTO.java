@@ -15,6 +15,8 @@ public class OrderResponseDTO {
     private String checkoutId;
     private LocalDateTime createdAt;
     private LocalDateTime paymentDeadline;
+    /** Kapan pembeli menandai sudah transfer; null jika belum. */
+    private LocalDateTime buyerMarkedPaidAt;
     private Double subtotal;
     private Double discountAmount;
     private Double total;

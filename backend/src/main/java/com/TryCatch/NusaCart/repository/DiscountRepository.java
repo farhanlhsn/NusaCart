@@ -3,12 +3,15 @@ package com.TryCatch.NusaCart.repository;
 import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import com.TryCatch.NusaCart.entity.DiscountEntity;
+
+import jakarta.persistence.LockModeType;
 
 @Repository
 public interface DiscountRepository extends JpaRepository<DiscountEntity, String> {
@@ -18,6 +21,11 @@ public interface DiscountRepository extends JpaRepository<DiscountEntity, String
 
     // Cek apakah promo dengan kode tertentu tersedia
     boolean existsByPromoCode(String promoCode);
+
+    /** Mengunci baris promo (urutan kunci: promo → pesanan → produk). */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT d FROM DiscountEntity d WHERE d.promoCode = :code")
+    Optional<DiscountEntity> lockByPromoCode(@Param("code") String code);
 
     /** Memakai satu kuota secara atomik. Mengembalikan 0 jika kuota habis atau promo kedaluwarsa. */
     @Modifying

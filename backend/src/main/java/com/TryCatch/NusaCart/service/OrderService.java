@@ -49,6 +49,7 @@ import com.TryCatch.NusaCart.repository.PaymentMethodRepository;
 import com.TryCatch.NusaCart.repository.ProductRepository;
 import com.TryCatch.NusaCart.service.order.OrderStateMachine;
 import com.TryCatch.NusaCart.service.order.OrderStateMachine.Actor;
+import com.TryCatch.NusaCart.service.payment.ManualTransferProvider;
 import com.TryCatch.NusaCart.service.payment.PaymentProvider;
 
 import lombok.RequiredArgsConstructor;
@@ -75,6 +76,7 @@ public class OrderService {
     private final UserService userService;
     private final OrderStateMachine stateMachine;
     private final List<PaymentProvider> paymentProviders;
+    private final ManualTransferProvider manualTransferProvider;
     private final AppProperties appProperties;
 
     // ------------------------------------------------------------------ checkout
@@ -208,17 +210,30 @@ public class OrderService {
             throw new BusinessRuleException("Promo " + code + " berlaku untuk minimal belanja Rp"
                     + String.format(Locale.forLanguageTag("id-ID"), "%,.0f", discount.getMinPurchase()));
         }
-        // Kuota dipakai dulu: baris promo terkunci sehingga hitungan per pengguna di bawah tidak balapan
-        // dengan checkout lain untuk kode yang sama. Jika gagal, transaksi rollback dan kuota kembali.
+        // Kuota dipakai dulu: baris promo terkunci sehingga hitungan per pengguna di bawah berurutan dengan
+        // checkout lain untuk kode yang sama. Jika gagal, transaksi rollback dan kuota kembali.
         if (discountRepository.decrementUsage(code) == 0) {
             throw new BusinessRuleException("Kuota promo " + code + " sudah habis");
         }
         if (discount.getPerUserLimit() != null
-                && orderRepository.countActiveCheckoutsWithPromo(buyer, code, OrderStatus.CANCELLED)
-                        >= discount.getPerUserLimit()) {
+                && activeCheckoutsWithPromo(buyer, code) >= discount.getPerUserLimit()) {
             throw new BusinessRuleException("Anda sudah mencapai batas pemakaian promo " + code);
         }
         return discount;
+    }
+
+    /**
+     * Jumlah checkout pembeli yang memakai kode promo dan belum batal seluruhnya. Dibaca dengan locking read
+     * (bukan SELECT biasa): di MySQL REPEATABLE READ, SELECT biasa memakai snapshot dari awal transaksi,
+     * sebelum transaksi ini menunggu kunci baris promo, sehingga checkout paralel pengguna yang sama bisa
+     * sama-sama lolos. Locking read selalu membaca baris terbaru yang sudah di-commit.
+     * Tes H2 (READ COMMITTED) tidak bisa membuktikan perilaku isolasi MySQL ini.
+     */
+    private long activeCheckoutsWithPromo(UserEntity buyer, String promoCode) {
+        return orderRepository.lockActiveOrdersWithPromo(buyer, promoCode, OrderStatus.CANCELLED).stream()
+                .map(order -> order.getCheckoutId() != null ? order.getCheckoutId() : "pesanan-lama-" + order.getId())
+                .distinct()
+                .count();
     }
 
     // ------------------------------------------------------------------ baca
@@ -304,9 +319,13 @@ public class OrderService {
     /**
      * Mengunci pesanan sebelum transisi status. Semua pesanan dalam checkout yang sama dikunci sekaligus
      * (urut id) agar transisi paralel di checkout itu berurutan dan keputusan pengembalian promo tepat.
+     * Urutan kunci sama dengan checkout (promo → pesanan → produk): baris promo dikunci lebih dulu, karena
+     * pembatalan bisa mengembalikan kuota promo, sementara checkout yang memegang kunci promo membaca
+     * pesanan pembeli dengan locking read. Urutan berbeda bisa saling menunggu (deadlock).
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public OrderEntity lockForTransition(Long orderId) {
+        orderRepository.findPromoCodeById(orderId).ifPresent(discountRepository::lockByPromoCode);
         Optional<String> checkoutId = orderRepository.findCheckoutIdById(orderId);
         if (checkoutId.isPresent()) {
             return orderRepository.lockByCheckoutId(checkoutId.get()).stream()
@@ -365,6 +384,7 @@ public class OrderService {
         dto.setCheckoutId(order.getCheckoutId());
         dto.setCreatedAt(order.getCreatedAt());
         dto.setPaymentDeadline(order.getPaymentDeadline());
+        dto.setBuyerMarkedPaidAt(order.getBuyerMarkedPaidAt());
 
         List<OrderItemResponseDTO> items = order.getItems().stream().map(this::toItemDTO).toList();
         dto.setItems(items);
@@ -460,12 +480,15 @@ public class OrderService {
                 .build();
     }
 
+    /**
+     * Penyedia untuk tipe metode pembayaran. Tipe tanpa penyedia (mis. metode lama di DB produksi) memakai
+     * transfer manual: satu-satunya cara bayar yang didukung, agar checkout dan halaman bayar tidak gagal.
+     */
     private PaymentProvider providerFor(PaymentMethodEntity method) {
         return paymentProviders.stream()
                 .filter(provider -> provider.code().equalsIgnoreCase(method.getType()))
                 .findFirst()
-                .orElseThrow(() -> new BusinessRuleException(
-                        "Metode pembayaran " + method.getName() + " belum didukung. Silakan pilih transfer bank."));
+                .orElse(manualTransferProvider);
     }
 
     private static PaymentMethodDTO toPaymentMethodDTO(PaymentMethodEntity method) {

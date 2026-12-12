@@ -43,13 +43,18 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
     @Query("SELECT o FROM OrderEntity o WHERE o.id = :id")
     Optional<OrderEntity> lockById(@Param("id") Long id);
 
+    /** Kode promo pesanan; kosong jika pesanan tidak ada atau tanpa promo. */
+    @Query("SELECT o.discount.promoCode FROM OrderEntity o WHERE o.id = :id")
+    Optional<String> findPromoCodeById(@Param("id") Long id);
+
     /**
-     * Jumlah checkout user yang memakai kode promo dan belum batal seluruhnya. Pesanan lama tanpa
-     * {@code checkoutId} dihitung per pesanan.
+     * Pesanan pembeli yang memakai kode promo dan belum batal, dibaca dengan locking read
+     * (FOR SHARE/FOR UPDATE) agar melihat baris terbaru yang sudah di-commit, bukan snapshot transaksi.
      */
-    @Query("SELECT COUNT(DISTINCT COALESCE(o.checkoutId, CAST(o.id AS String))) FROM OrderEntity o "
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("SELECT o FROM OrderEntity o "
             + "WHERE o.user = :user AND o.discount.promoCode = :promoCode AND o.orderStatus <> :cancelled")
-    long countActiveCheckoutsWithPromo(@Param("user") UserEntity user, @Param("promoCode") String promoCode,
+    List<OrderEntity> lockActiveOrdersWithPromo(@Param("user") UserEntity user, @Param("promoCode") String promoCode,
             @Param("cancelled") OrderStatus cancelled);
 
     // Analytics queries for seller

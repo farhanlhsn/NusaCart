@@ -37,6 +37,12 @@ public class OrderStateMachine {
 
     public enum Actor { BUYER, SELLER, SYSTEM }
 
+    static final String PAYMENT_UNDER_VERIFICATION =
+            "Pembayaran sedang diverifikasi penjual. Hubungi penjual untuk membatalkan pesanan.";
+
+    /** Panjang kolom {@code tracking.description} (VARCHAR 255; skema lama tidak diubah). */
+    private static final int DESCRIPTION_MAX_LENGTH = 255;
+
     private record Rule(OrderStatus from, OrderStatus to, Set<Actor> actors) {
     }
 
@@ -67,6 +73,8 @@ public class OrderStateMachine {
     /**
      * Memindahkan pesanan ke {@code to} dan menjalankan efek samping status: waktu bayar/kirim/selesai,
      * status pembayaran, pengembalian stok & kuota promo saat batal, dan satu baris tracking.
+     * Selain tabel status, pembeli hanya bisa membatalkan pesanan {@code PENDING_PAYMENT} yang masih
+     * {@code UNPAID} (Ruling R10).
      *
      * @throws BusinessRuleException jika transisi tidak sah untuk aktor ini atau data pengiriman belum lengkap
      */
@@ -75,6 +83,12 @@ public class OrderStateMachine {
         OrderStatus from = order.getOrderStatus();
         if (!isAllowed(from, to, actor)) {
             throw new BusinessRuleException(rejection(from, to, actor));
+        }
+        if (actor == Actor.BUYER && to == CANCELLED && from == PENDING_PAYMENT
+                && order.getPaymentStatus() != PaymentStatus.UNPAID) {
+            throw new BusinessRuleException(order.getPaymentStatus() == PaymentStatus.WAITING_CONFIRMATION
+                    ? PAYMENT_UNDER_VERIFICATION
+                    : rejection(from, to, actor));
         }
         if (to == SHIPPED && (!StringUtils.hasText(order.getCourier()) || !StringUtils.hasText(order.getTrackingNumber()))) {
             throw new BusinessRuleException("Kurir dan nomor resi wajib diisi untuk mengirim pesanan");
@@ -88,8 +102,10 @@ public class OrderStateMachine {
             }
             case SHIPPED -> order.setShippedAt(now);
             case COMPLETED -> order.setCompletedAt(now);
-            case CANCELLED -> order.setPaymentStatus(
-                    from == PENDING_PAYMENT ? PaymentStatus.CANCELLED : PaymentStatus.REFUND_REQUIRED);
+            // Pembeli yang sudah menandai bayar mungkin sudah transfer: perlu refund, bukan sekadar batal.
+            case CANCELLED -> order.setPaymentStatus(from == PENDING_PAYMENT && order.getBuyerMarkedPaidAt() == null
+                    ? PaymentStatus.CANCELLED
+                    : PaymentStatus.REFUND_REQUIRED);
             default -> {
                 // PROCESSING, DELIVERED: tidak ada efek samping selain status dan tracking.
             }
@@ -101,15 +117,29 @@ public class OrderStateMachine {
         record(order, describe(order, to, actor));
     }
 
-    /** Menulis satu baris tracking dengan status pesanan saat ini. */
+    /**
+     * Menulis satu baris tracking dengan status pesanan saat ini. Deskripsi dipotong agar muat di kolom
+     * {@code tracking.description} (VARCHAR 255); teks lengkap (mis. alasan batal) tetap di pesanan.
+     */
     @Transactional(propagation = Propagation.MANDATORY)
     public void record(OrderEntity order, String description) {
         trackingRepository.save(TrackingEntity.builder()
                 .order(order)
                 .status(order.getOrderStatus().name())
-                .description(description)
+                .description(fitDescription(description))
                 .updatedAt(LocalDateTime.now())
                 .build());
+    }
+
+    private static String fitDescription(String description) {
+        if (description == null || description.length() <= DESCRIPTION_MAX_LENGTH) {
+            return description;
+        }
+        int end = DESCRIPTION_MAX_LENGTH - 1;
+        if (Character.isHighSurrogate(description.charAt(end - 1))) {
+            end--;
+        }
+        return description.substring(0, end) + "\u2026";
     }
 
     private static String describe(OrderEntity order, OrderStatus to, Actor actor) {

@@ -5,8 +5,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
+import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
@@ -27,10 +29,27 @@ import com.TryCatch.NusaCart.service.order.OrderStateMachine.Actor;
 /** Tabel transisi di kontrak API, termasuk baris untuk seller dan job kedaluwarsa (dipakai Tugas 7). */
 class OrderStateMachineTest {
 
-    /** Satu-satunya transisi yang sah, ditulis ulang dari tabel kontrak: "DARI>KE:AKTOR". */
-    private static final Set<String> CONTRACT = Set.of(
+    /**
+     * Satu-satunya transisi yang sah selama pesanan belum ditandai bayar ({@code UNPAID}), ditulis ulang
+     * dari tabel kontrak: "DARI>KE:AKTOR".
+     */
+    private static final Set<String> CONTRACT_UNPAID = Set.of(
             "PENDING_PAYMENT>PAID:SELLER",
             "PENDING_PAYMENT>CANCELLED:BUYER",
+            "PENDING_PAYMENT>CANCELLED:SELLER",
+            "PENDING_PAYMENT>CANCELLED:SYSTEM",
+            "PAID>PROCESSING:SELLER",
+            "PAID>CANCELLED:BUYER",
+            "PAID>CANCELLED:SELLER",
+            "PROCESSING>SHIPPED:SELLER",
+            "PROCESSING>CANCELLED:SELLER",
+            "SHIPPED>DELIVERED:SELLER",
+            "SHIPPED>COMPLETED:BUYER",
+            "DELIVERED>COMPLETED:BUYER");
+
+    /** Ruling R10: saat pembayaran sedang diverifikasi, pembeli tidak bisa membatalkan pesanan PENDING_PAYMENT. */
+    private static final Set<String> CONTRACT_WAITING_CONFIRMATION = Set.of(
+            "PENDING_PAYMENT>PAID:SELLER",
             "PENDING_PAYMENT>CANCELLED:SELLER",
             "PENDING_PAYMENT>CANCELLED:SYSTEM",
             "PAID>PROCESSING:SELLER",
@@ -68,25 +87,81 @@ class OrderStateMachineTest {
 
     @Test
     void transitionTableMatchesContract() {
+        assertThat(allowedTransitions(PaymentStatus.UNPAID)).containsExactlyInAnyOrderElementsOf(CONTRACT_UNPAID);
+        assertThat(allowedTransitions(PaymentStatus.WAITING_CONFIRMATION))
+                .containsExactlyInAnyOrderElementsOf(CONTRACT_WAITING_CONFIRMATION);
+        assertThat(OrderStateMachine.isAllowed(OrderStatus.PAID, OrderStatus.PROCESSING, Actor.SELLER)).isTrue();
+        assertThat(OrderStateMachine.isAllowed(OrderStatus.PROCESSING, OrderStatus.CANCELLED, Actor.BUYER)).isFalse();
+    }
+
+    private Set<String> allowedTransitions(PaymentStatus paymentStatus) {
         Set<String> allowed = new HashSet<>();
         for (OrderStatus from : OrderStatus.values()) {
             for (OrderStatus to : OrderStatus.values()) {
                 for (Actor actor : Actor.values()) {
-                    OrderEntity order = order(from, PaymentStatus.UNPAID);
+                    OrderEntity order = order(from, paymentStatus);
                     try {
                         machine.transition(order, to, actor);
                         allowed.add(from + ">" + to + ":" + actor);
                         assertThat(order.getOrderStatus()).isEqualTo(to);
                     } catch (BusinessRuleException e) {
                         assertThat(order.getOrderStatus()).as("status tidak berubah saat ditolak").isEqualTo(from);
+                        assertThat(order.getPaymentStatus()).isEqualTo(paymentStatus);
                         assertThat(e.getMessage()).isNotBlank();
                     }
                 }
             }
         }
-        assertThat(allowed).containsExactlyInAnyOrderElementsOf(CONTRACT);
-        assertThat(OrderStateMachine.isAllowed(OrderStatus.PAID, OrderStatus.PROCESSING, Actor.SELLER)).isTrue();
-        assertThat(OrderStateMachine.isAllowed(OrderStatus.PROCESSING, OrderStatus.CANCELLED, Actor.BUYER)).isFalse();
+        return allowed;
+    }
+
+    @Test
+    void buyerCannotCancelWhileWaitingConfirmation() {
+        OrderEntity order = order(OrderStatus.PENDING_PAYMENT, PaymentStatus.WAITING_CONFIRMATION);
+        order.setBuyerMarkedPaidAt(LocalDateTime.now());
+
+        assertThatThrownBy(() -> machine.transition(order, OrderStatus.CANCELLED, Actor.BUYER))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage("Pembayaran sedang diverifikasi penjual. Hubungi penjual untuk membatalkan pesanan.");
+        assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+        verify(orderService, never()).restoreInventory(any());
+        verify(trackingRepository, never()).save(any());
+    }
+
+    @Test
+    void sellerCancelAfterBuyerMarkedPaidSetsRefundRequired() {
+        for (Actor actor : new Actor[] {Actor.SELLER, Actor.SYSTEM}) {
+            OrderEntity order = order(OrderStatus.PENDING_PAYMENT, PaymentStatus.WAITING_CONFIRMATION);
+            order.setBuyerMarkedPaidAt(LocalDateTime.now().minusHours(1));
+
+            machine.transition(order, OrderStatus.CANCELLED, actor);
+
+            assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.CANCELLED);
+            assertThat(order.getPaymentStatus()).as("pembeli mungkin sudah transfer").isEqualTo(PaymentStatus.REFUND_REQUIRED);
+            verify(orderService).restoreInventory(order);
+        }
+    }
+
+    @Test
+    void trackingDescriptionFitsColumn() {
+        OrderEntity order = order(OrderStatus.PAID, PaymentStatus.PAID);
+        order.setCancelReason("x".repeat(500));
+        machine.transition(order, OrderStatus.CANCELLED, Actor.SELLER);
+
+        ArgumentCaptor<TrackingEntity> tracking = ArgumentCaptor.forClass(TrackingEntity.class);
+        verify(trackingRepository).save(tracking.capture());
+        assertThat(tracking.getValue().getDescription())
+                .startsWith("Dibatalkan oleh penjual: xxx")
+                .hasSizeLessThanOrEqualTo(255);
+        assertThat(order.getCancelReason()).as("alasan lengkap tetap di pesanan").hasSize(500);
+
+        // Karakter di luar BMP tidak boleh terpotong di tengah pasangan surrogate.
+        machine.record(order, "y".repeat(253) + "\uD83D\uDE00\uD83D\uDE00");
+        verify(trackingRepository, times(2)).save(tracking.capture());
+        String cut = tracking.getValue().getDescription();
+        assertThat(cut).hasSizeLessThanOrEqualTo(255);
+        assertThat(cut.codePoints().noneMatch(cp -> cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE))
+                .as("tidak ada surrogate yatim").isTrue();
     }
 
     @Test

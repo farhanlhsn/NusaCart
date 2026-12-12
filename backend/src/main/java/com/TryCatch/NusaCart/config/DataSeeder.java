@@ -1,5 +1,8 @@
 package com.TryCatch.NusaCart.config;
 
+import java.util.List;
+import java.util.Optional;
+
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
@@ -12,7 +15,11 @@ import com.TryCatch.NusaCart.service.payment.ManualTransferProvider;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
-/** Data referensi minimum untuk instalasi baru: checkout butuh minimal satu metode pembayaran aktif. */
+/**
+ * Data referensi minimum: checkout butuh metode pembayaran aktif bertipe {@code BANK_TRANSFER}.
+ * Dicek per tipe (bukan "tabel kosong") agar DB produksi yang hanya berisi tipe lain juga terisi.
+ * Idempoten: tidak membuat duplikat, dan metode transfer bank yang nonaktif diaktifkan kembali.
+ */
 @Component
 @Profile("!test")
 @RequiredArgsConstructor
@@ -24,7 +31,18 @@ public class DataSeeder implements CommandLineRunner {
     @Override
     @Transactional
     public void run(String... args) {
-        if (paymentMethodRepository.count() > 0) {
+        List<PaymentMethodEntity> bankTransfers = paymentMethodRepository.findAll().stream()
+                .filter(method -> ManualTransferProvider.CODE.equalsIgnoreCase(method.getType()))
+                .toList();
+        if (bankTransfers.stream().anyMatch(method -> Boolean.TRUE.equals(method.getIsActive()))) {
+            return;
+        }
+        Optional<PaymentMethodEntity> inactive = bankTransfers.stream().findFirst();
+        if (inactive.isPresent()) {
+            PaymentMethodEntity method = inactive.get();
+            method.setIsActive(true);
+            paymentMethodRepository.save(method);
+            log.info("Metode pembayaran transfer bank (id {}) diaktifkan kembali", method.getId());
             return;
         }
         paymentMethodRepository.save(PaymentMethodEntity.builder()
@@ -33,6 +51,6 @@ public class DataSeeder implements CommandLineRunner {
                 .type(ManualTransferProvider.CODE)
                 .isActive(true)
                 .build());
-        log.info("Metode pembayaran awal 'Transfer Bank' dibuat");
+        log.info("Metode pembayaran 'Transfer Bank' dibuat");
     }
 }

@@ -50,6 +50,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.TryCatch.NusaCart.config.AppProperties;
 import com.TryCatch.NusaCart.dto.OrderCreateDTO;
 import com.TryCatch.NusaCart.dto.OrderItemDTO;
 import com.TryCatch.NusaCart.entity.AddressEntity;
@@ -111,6 +112,7 @@ class OrderServiceTest {
     @Autowired private PasswordEncoder passwordEncoder;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private PlatformTransactionManager txManager;
+    @Autowired private AppProperties appProperties;
     @MockBean private WhatsAppClient whatsAppClient;
 
     // ---------------------------------------------------------------- validasi & harga
@@ -443,6 +445,48 @@ class OrderServiceTest {
         placeOk(buyer, address, pm, promo.getPromoCode(), product, 1);
     }
 
+
+    @Test
+    void concurrentCheckoutsBySameUserRespectPerUserLimit() throws Exception {
+        // Catatan: H2 memakai READ COMMITTED sehingga tes ini tidak bisa membuktikan perilaku snapshot
+        // REPEATABLE READ di MySQL; yang menjamin itu adalah locking read di OrderRepository.lockActiveOrdersWithPromo.
+        // Tes ini menjaga agar batas per pengguna tetap berlaku saat dua checkout pengguna yang sama berjalan paralel.
+        UserEntity buyer = buyer();
+        AddressEntity address = address(buyer);
+        PaymentMethodEntity pm = paymentMethod();
+        ProductEntity product = product(store(), 10_000, 10);
+        DiscountEntity promo = promo(10, 10, null, 1);
+        CyclicBarrier start = new CyclicBarrier(2);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        int succeeded = 0;
+        try {
+            List<Future<Boolean>> results = new ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                results.add(pool.submit(() -> {
+                    start.await(10, TimeUnit.SECONDS);
+                    OrderCreateDTO dto = dto(address, pm, product.getProductId(), 1);
+                    dto.setPromoCode(promo.getPromoCode());
+                    try {
+                        asUser(buyer, () -> orderService.placeOrder(dto));
+                        return true;
+                    } catch (BusinessRuleException e) {
+                        return false;
+                    }
+                }));
+            }
+            for (Future<Boolean> result : results) {
+                if (result.get(30, TimeUnit.SECONDS)) {
+                    succeeded++;
+                }
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(succeeded).isEqualTo(1);
+        assertThat(usageOf(promo)).isEqualTo(9);
+        assertThat(stockOf(product)).isEqualTo(9);
+    }
+
     // ---------------------------------------------------------------- aksi pembeli
 
     @Test
@@ -466,6 +510,80 @@ class OrderServiceTest {
         cancel(buyer, orderId).andExpect(status().isUnprocessableEntity());
         assertThat(stockOf(product)).as("stok tidak dikembalikan dua kali").isEqualTo(5);
         cancel(buyer(), orderId).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void cancelWithLongReasonSucceeds() throws Exception {
+        UserEntity buyer = buyer();
+        ProductEntity product = product(store(), 10_000, 5);
+        Long orderId = placeOk(buyer, address(buyer), paymentMethod(), null, product, 1)
+                .path("orderIds").get(0).asLong();
+        String reason = "a".repeat(500);
+
+        mockMvc.perform(put("/api/orders/" + orderId + "/cancel").with(as(buyer))
+                        .contentType(MediaType.APPLICATION_JSON).content(json(Map.of("reason", reason))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.orderStatus").value("CANCELLED"))
+                .andExpect(jsonPath("$.cancelReason").value(reason));
+
+        assertThat(orderRepository.findById(orderId).orElseThrow().getCancelReason()).isEqualTo(reason);
+        assertThat(stockOf(product)).isEqualTo(5);
+        mockMvc.perform(put("/api/orders/" + orderId + "/cancel").with(as(buyer))
+                        .contentType(MediaType.APPLICATION_JSON).content(json(Map.of("reason", reason + "b"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.reason").isString());
+    }
+
+    @Test
+    void buyerCannotCancelWhileWaitingConfirmation() throws Exception {
+        UserEntity buyer = buyer();
+        ProductEntity product = product(store(), 10_000, 5);
+        JsonNode placed = placeOk(buyer, address(buyer), paymentMethod(), null, product, 1);
+        Long orderId = placed.path("orderIds").get(0).asLong();
+        mockMvc.perform(put("/api/orders/checkout/" + placed.path("checkoutId").asText() + "/mark-paid").with(as(buyer)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.orders[0].buyerMarkedPaidAt").isString());
+
+        cancel(buyer, orderId)
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("BUSINESS_RULE"))
+                .andExpect(jsonPath("$.message")
+                        .value("Pembayaran sedang diverifikasi penjual. Hubungi penjual untuk membatalkan pesanan."));
+        OrderEntity order = orderRepository.findById(orderId).orElseThrow();
+        assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+        assertThat(order.getPaymentStatus()).isEqualTo(PaymentStatus.WAITING_CONFIRMATION);
+        assertThat(stockOf(product)).isEqualTo(4);
+
+        // Seller tetap bisa membatalkan; pembeli mungkin sudah transfer sehingga perlu refund.
+        advanceAsSeller(orderId, OrderStatus.CANCELLED);
+        mockMvc.perform(get("/api/orders/" + orderId).with(as(buyer)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.orderStatus").value("CANCELLED"))
+                .andExpect(jsonPath("$.paymentStatus").value("REFUND_REQUIRED"));
+        assertThat(stockOf(product)).isEqualTo(5);
+    }
+
+    @Test
+    void nonBankTransferMethodFallsBackToManualTransfer() throws Exception {
+        UserEntity buyer = buyer();
+        ProductEntity product = product(store(), 12_000, 5);
+        PaymentMethodEntity wallet = paymentMethod("E_WALLET");
+        AppProperties.Manual account = appProperties.getPayment().getManual();
+
+        JsonNode placed = placeOk(buyer, address(buyer), wallet, null, product, 1);
+        assertThat(placed.path("paymentMethod").path("type").asText()).isEqualTo("E_WALLET");
+        assertThat(placed.path("paymentInstructions").path("bankName").asText()).isEqualTo(account.getBankName());
+        assertThat(placed.path("paymentInstructions").path("amount").asDouble()).isEqualTo(12_000);
+        String checkoutId = placed.path("checkoutId").asText();
+
+        // Pesanan lama/eksisting dengan tipe lain: GET checkout dan mark-paid tetap jalan.
+        mockMvc.perform(get("/api/orders/checkout/" + checkoutId).with(as(buyer)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paymentInstructions.accountNumber").value(account.getAccountNumber()));
+        mockMvc.perform(put("/api/orders/checkout/" + checkoutId + "/mark-paid").with(as(buyer)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paymentInstructions.accountName").value(account.getAccountName()))
+                .andExpect(jsonPath("$.orders[0].paymentStatus").value("WAITING_CONFIRMATION"));
     }
 
     @Test
@@ -669,8 +787,12 @@ class OrderServiceTest {
     }
 
     private PaymentMethodEntity paymentMethod() {
+        return paymentMethod("BANK_TRANSFER");
+    }
+
+    private PaymentMethodEntity paymentMethod(String type) {
         return paymentMethodRepository.save(PaymentMethodEntity.builder()
-                .name("Transfer Bank").type("BANK_TRANSFER").isActive(true).build());
+                .name("Metode " + type).type(type).isActive(true).build());
     }
 
     private DiscountEntity promo(double percentage, int usageLimit, Double minPurchase, Integer perUserLimit) {
