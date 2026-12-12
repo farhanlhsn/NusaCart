@@ -199,4 +199,37 @@ describe('sinkronisasi antar tab', () => {
     window.dispatchEvent(new StorageEvent('storage', { key: 'userLoginStatus', newValue: '{rusak' }));
     expect(useAuthStore.getState().isAuthenticated).toBe(true);
   });
+
+  it('peran dari tab lain menang atas `role` lama di memori', () => {
+    useAuthStore.setState({ isAuthenticated: true, user: { userId: 7, name: 'Sari', email: 'sari@contoh.id', role: ['USER'], roles: ['USER'] } });
+    emitStorage({ isAuthenticated: true, user: { userId: 7, name: 'Sari', roles: ['USER', 'SELLER'], profilePicture: null } });
+    expect(useAuthStore.getState().user.roles).toEqual(['USER', 'SELLER']);
+    expect(useAuthStore.getState().user.email).toBe('sari@contoh.id');
+  });
+
+  it('tab usang yang memanggil updateUser tidak menulis balik peran lama', () => {
+    useAuthStore.setState({ isAuthenticated: true, user: { userId: 7, name: 'Sari', role: ['USER'], roles: ['USER'] } });
+    emitStorage({ isAuthenticated: true, user: { userId: 7, name: 'Sari', roles: ['USER', 'SELLER'], profilePicture: null } });
+    useAuthStore.getState().updateUser({ name: 'Sari Baru' });
+    expect(persisted().state.user.roles).toEqual(['USER', 'SELLER']);
+    expect(persisted().state.user.name).toBe('Sari Baru');
+  });
+});
+
+describe('refreshProfile saat sesi berubah', () => {
+  it('respons profil yang tiba setelah logout tidak mengisi ulang akun lama', async () => {
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    api.defaults.adapter = async (config) => {
+      await gate;
+      return { data: profile, status: 200, statusText: 'OK', headers: {}, config, request: {} };
+    };
+    useAuthStore.setState({ isAuthenticated: true, user: { userId: 7, name: 'Sari', roles: ['USER'] } });
+    const pending = useAuthStore.getState().refreshProfile();
+    useAuthStore.getState().clearSession();
+    release();
+    await pending;
+    expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: false, user: null });
+    expect(persisted().state.user).toBeNull();
+  });
 });

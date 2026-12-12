@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware';
 import { authAPI, configureAuthHandlers, markSessionFresh, refreshSession, userAPI } from '../services/api';
 import { notify } from '../lib/notify';
 import resetUserScopedStores from './resetUserScopedStores';
+import { getSessionGeneration } from './sessionGeneration';
 
 /** Peran dari backend (`role` berupa Set → array) dinormalkan menjadi array string. */
 function normalizeRoles(roles) {
@@ -101,7 +102,10 @@ const useAuthStore = create(
 
       /** Muat ulang profil lengkap dari backend. Objek `user` hanya diganti bila isinya berubah. */
       refreshProfile: async (config) => {
+        const generation = getSessionGeneration();
         const response = await userAPI.getProfile(config);
+        // Respons yang tiba setelah logout atau ganti akun tidak boleh mengisi ulang (dan menyimpan) akun sebelumnya.
+        if (generation !== getSessionGeneration() || !get().isAuthenticated) return;
         const user = toSessionUser(response.data);
         if (!sameUser(user, get().user)) set({ user });
       },
@@ -174,7 +178,8 @@ export function applyExternalAuthChange(rawValue) {
     });
     return;
   }
-  const merged = toSessionUser({ ...user, ...persistedState.user });
+  // `role` di memori (dari profil backend) akan menang atas `roles`; peran dari state persist terbaru harus dipakai.
+  const merged = toSessionUser({ ...user, ...persistedState.user, role: persistedState.user.roles ?? persistedState.user.role });
   if (!sameUser(merged, user)) useAuthStore.setState({ user: merged });
 }
 

@@ -66,7 +66,7 @@ export default function Profile() {
             <span className="text-black">{activeLabel}</span>
           </nav>
           <div className="text-black">
-            Selamat Datang! <span className="text-red-500">{user?.name || "User"}</span>
+            Selamat Datang! <span className="text-red-500">{user?.name || "Pengguna"}</span>
           </div>
         </div>
 
@@ -108,7 +108,7 @@ export default function Profile() {
             <div className="space-y-3">
               {sellerButton}
               <Button size="lg" variant="secondary" onClick={handleLogout} loading={isLoggingOut} className="w-full">
-                {isLoggingOut ? "Keluar..." : "Logout"}
+                {isLoggingOut ? "Keluar..." : "Keluar"}
               </Button>
             </div>
           </aside>
@@ -119,7 +119,7 @@ export default function Profile() {
             <div className="mt-6 flex flex-col gap-3 sm:flex-row lg:hidden">
               {sellerButton}
               <Button size="lg" variant="secondary" onClick={handleLogout} loading={isLoggingOut} className="w-full">
-                {isLoggingOut ? "Keluar..." : "Logout"}
+                {isLoggingOut ? "Keluar..." : "Keluar"}
               </Button>
             </div>
           </main>
