@@ -126,7 +126,29 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
     @Query("SELECT COUNT(o) FROM OrderEntity o JOIN o.items oi JOIN oi.product p WHERE p.toko = :toko AND o.orderStatus = :status")
     Long countOrdersByTokoAndStatus(@Param("toko") TokoEntity toko, @Param("status") OrderStatus status);
 
-    // Query untuk menghitung jumlah produk yang terjual berdasarkan productId
-    @Query("SELECT COALESCE(SUM(oi.quantity), 0) FROM OrderEntity o JOIN o.items oi WHERE oi.product.productId = :productId AND o.paymentStatus = com.TryCatch.NusaCart.enums.PaymentStatus.PAID")
-    Long countSoldQuantityByProductId(@Param("productId") Integer productId);
+    /** Status pesanan yang dihitung sebagai "terjual" di katalog. */
+    List<OrderStatus> SOLD_STATUSES = List.of(OrderStatus.PAID, OrderStatus.PROCESSING, OrderStatus.SHIPPED,
+            OrderStatus.DELIVERED, OrderStatus.COMPLETED);
+
+    /**
+     * Jumlah unit terjual per produk dalam satu query: {@code [productId, jumlah]}, hanya untuk produk yang
+     * pernah terjual. Dihitung dari pesanan berstatus {@link #SOLD_STATUSES}, termasuk nilai lama seperti
+     * {@code CONFIRMED}.
+     */
+    default List<Object[]> soldCountFor(Collection<Integer> productIds) {
+        if (productIds.isEmpty()) {
+            return List.of();
+        }
+        return sumQuantityByProduct(productIds,
+                SOLD_STATUSES.stream().flatMap(status -> status.storedValues().stream()).toList());
+    }
+
+    @Query("SELECT i.product.productId, SUM(i.quantity) FROM OrderItemEntity i "
+            + "WHERE i.product.productId IN :productIds AND CAST(i.order.orderStatus AS String) IN :storedStatuses "
+            + "GROUP BY i.product.productId")
+    List<Object[]> sumQuantityByProduct(@Param("productIds") Collection<Integer> productIds,
+            @Param("storedStatuses") Collection<String> storedStatuses);
+
+    /** Apakah ada pesanan (apa pun statusnya) dari toko ini. */
+    boolean existsByToko(TokoEntity toko);
 }

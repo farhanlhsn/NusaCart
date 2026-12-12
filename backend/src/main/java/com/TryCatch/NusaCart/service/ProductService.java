@@ -3,360 +3,189 @@ package com.TryCatch.NusaCart.service;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
-import java.util.stream.Collectors;
+import java.util.Set;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import com.TryCatch.NusaCart.dto.PageResponseDTO;
 import com.TryCatch.NusaCart.dto.ProductCreateDTO;
 import com.TryCatch.NusaCart.dto.ProductDTO;
 import com.TryCatch.NusaCart.dto.ProductUpdateDTO;
 import com.TryCatch.NusaCart.entity.CategoryEntity;
 import com.TryCatch.NusaCart.entity.ProductEntity;
 import com.TryCatch.NusaCart.entity.TokoEntity;
-import com.TryCatch.NusaCart.entity.UserEntity;
 import com.TryCatch.NusaCart.enums.GeneralCategory;
+import com.TryCatch.NusaCart.exception.ConflictException;
+import com.TryCatch.NusaCart.exception.ForbiddenException;
+import com.TryCatch.NusaCart.exception.NotFoundException;
 import com.TryCatch.NusaCart.repository.CategoryRepository;
-import com.TryCatch.NusaCart.repository.ProductRepository;
-import com.TryCatch.NusaCart.repository.TokoRepository;
 import com.TryCatch.NusaCart.repository.OrderRepository;
+import com.TryCatch.NusaCart.repository.ProductRepository;
+import com.TryCatch.NusaCart.repository.ReviewRepository;
+import com.TryCatch.NusaCart.repository.ReviewRepository.RatingSummary;
+import com.TryCatch.NusaCart.repository.TokoRepository;
+import com.TryCatch.NusaCart.security.CurrentUser;
 
-import jakarta.persistence.EntityNotFoundException;
-import jakarta.transaction.Transactional;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
+/**
+ * Katalog produk. Listing publik hanya berisi produk aktif; produk dihapus dengan soft delete
+ * ({@code isActive=false}) karena pesanan mereferensikannya. Data turunan (terjual, rating, wishlist) diambil
+ * dengan satu query agregat per halaman.
+ */
 @Service
 @Slf4j
+@RequiredArgsConstructor
 public class ProductService {
 
-    @Autowired
-    private ProductRepository productRepository;
-    
-    @Autowired
-    private TokoRepository tokoRepository;
-    
-    @Autowired
-    private CategoryRepository categoryRepository;
-    
-    @Autowired
-    private UserService userService;
-    
-    @Autowired
-    private ImageUploadService imageUploadService;
+    public static final int MAX_IMAGES = 5;
 
-    @Autowired
-    private ImageReferenceService imageReferenceService;
-    
-    @Autowired
-    private WishlistService wishlistService;
-    
-    @Autowired
-    private OrderRepository orderRepository;
-    
-    public ProductService(ProductRepository productRepository, TokoRepository tokoRepository, 
-                         CategoryRepository categoryRepository, UserService userService) {
-        this.productRepository = productRepository;
-        this.tokoRepository = tokoRepository;
-        this.categoryRepository = categoryRepository;
-        this.userService = userService;
+    /** Nilai {@code sortBy} yang diterima → properti entity. */
+    private static final Map<String, String> SORT_FIELDS = Map.of(
+            "price", "price",
+            "name", "productName",
+            "productname", "productName",
+            "stock", "stock",
+            "created", "createdAt",
+            "createdat", "createdAt");
+
+    private final ProductRepository productRepository;
+    private final TokoRepository tokoRepository;
+    private final CategoryRepository categoryRepository;
+    private final OrderRepository orderRepository;
+    private final ReviewRepository reviewRepository;
+    private final WishlistService wishlistService;
+    private final ImageUploadService imageUploadService;
+    private final ImageReferenceService imageReferenceService;
+
+    /** Filter listing; semua opsional (null = tidak difilter). */
+    public record ProductFilter(Integer categoryId, Integer tokoId, Integer sellerId, Double minPrice,
+            Double maxPrice, Integer minStock, String productName, GeneralCategory generalCategory) {
+
+        public static ProductFilter none() {
+            return new ProductFilter(null, null, null, null, null, null, null, null);
+        }
+
+        public static ProductFilter byToko(Integer tokoId) {
+            return new ProductFilter(null, tokoId, null, null, null, null, null, null);
+        }
+
+        public static ProductFilter byCategory(Integer categoryId) {
+            return new ProductFilter(categoryId, null, null, null, null, null, null, null);
+        }
+
+        public static ProductFilter bySeller(Integer sellerId) {
+            return new ProductFilter(null, null, sellerId, null, null, null, null, null);
+        }
+
+        public static ProductFilter byName(String productName) {
+            return new ProductFilter(null, null, null, null, null, null, productName, null);
+        }
     }
-    
-    // Helper method untuk membuat ProductDTO dengan data terjual
-    private ProductDTO createProductDTOWithSoldQuantity(ProductEntity product) {
-        ProductDTO productDTO = new ProductDTO(product);
-        Long soldQuantity = orderRepository.countSoldQuantityByProductId(product.getProductId());
-        productDTO.setTerjual(soldQuantity != null ? soldQuantity : 0L);
-        return productDTO;
-    }
-    
-    // Get all products
-    public List<ProductDTO> getAllProducts() {
-        log.info("Getting all products");
-        return productRepository.findAll()
-                .stream()
-                .map(this::createProductDTOWithSoldQuantity)
-                .collect(Collectors.toList());
-    }
-    
-    // Get paginated products
-    public Map<String, Object> getPaginatedProducts(int page, int size) {
-        log.info("Getting paginated products with page: {} and size: {}", page, size);
-        
-        // Get all products
-        List<ProductEntity> allProducts = productRepository.findAll();
-        
-        // Calculate total count
-        long totalCount = allProducts.size();
-        
-        // Apply pagination manually
-        List<ProductDTO> paginatedProducts = allProducts.stream()
-                .skip(page * size)
-                .limit(size)
-                .map(this::createProductDTOWithSoldQuantity)
-                .collect(Collectors.toList());
-        
-        // Calculate total pages
-        int totalPages = (int) Math.ceil((double) totalCount / size);
-        
-        // Create response
-        Map<String, Object> response = new HashMap<>();
-        response.put("content", paginatedProducts);
-        response.put("currentPage", page);
-        response.put("totalItems", totalCount);
-        response.put("totalPages", totalPages);
-        response.put("size", size);
-        
-        return response;
-    }
-    
-    // Get paginated products with filters using database-level filtering
-    public Map<String, Object> getPaginatedProductsWithFilters(int page, int size, Integer categoryId, Integer tokoId, 
-            Double minPrice, Double maxPrice, Integer minStock, String productName, GeneralCategory generalCategory, String sortBy, String sortDirection, Boolean activeOnly) {
-        
-        log.info("Getting paginated products with filters - page: {}, size: {}, categoryId: {}, tokoId: {}, minPrice: {}, maxPrice: {}, minStock: {}, productName: {}, generalCategory: {}, sortBy: {}, sortDirection: {}, activeOnly: {}", 
-                page, size, categoryId, tokoId, minPrice, maxPrice, minStock, productName, generalCategory, sortBy, sortDirection, activeOnly);
-        
-        // Create Pageable with sorting
-        Pageable pageable = createPageableWithSort(page, size, sortBy, sortDirection);
-        
-        // Get filtered products from database
-        Page<ProductEntity> productPage = productRepository.findProductsWithFilters(
-                categoryId, tokoId, minPrice, maxPrice, minStock, productName, generalCategory, activeOnly, pageable);
-        
-        // Convert to DTOs dengan data terjual
-        List<ProductDTO> productDTOs = productPage.getContent().stream()
-                .map(this::createProductDTOWithSoldQuantity)
-                .collect(Collectors.toList());
-        
-        // Create response
-        Map<String, Object> response = new HashMap<>();
-        response.put("content", productDTOs);
-        response.put("currentPage", page);
-        response.put("totalItems", productPage.getTotalElements());
-        response.put("totalPages", productPage.getTotalPages());
-        response.put("size", size);
-        // Create filters map that can handle null values
-        Map<String, Object> filters = new HashMap<>();
-        filters.put("categoryId", categoryId);
-        filters.put("tokoId", tokoId);
-        filters.put("minPrice", minPrice);
-        filters.put("maxPrice", maxPrice);
-        filters.put("minStock", minStock);
-        filters.put("productName", productName);
-        filters.put("sortBy", sortBy);
-        filters.put("sortDirection", sortDirection);
-        filters.put("activeOnly", activeOnly);
-        response.put("filters", filters);
-        
-        return response;
-    }
-    
-    // Helper method to create Pageable with sorting
-    private Pageable createPageableWithSort(int page, int size, String sortBy, String sortDirection) {
-        Sort sort;
-        
-        if (sortBy != null && !sortBy.trim().isEmpty()) {
-            Sort.Direction direction = (sortDirection != null && sortDirection.equalsIgnoreCase("desc")) 
-                    ? Sort.Direction.DESC : Sort.Direction.ASC;
-            
-            switch (sortBy.toLowerCase()) {
-                case "price":
-                    sort = Sort.by(direction, "price");
-                    break;
-                case "name":
-                    sort = Sort.by(direction, "productName");
-                    break;
-                case "stock":
-                    sort = Sort.by(direction, "stock");
-                    break;
-                case "created":
-                case "createdat":
-                    sort = Sort.by(direction, "createdAt");
-                    break;
-                default:
-                    // Default sort by creation date (newest first)
-                    sort = Sort.by(Sort.Direction.DESC, "createdAt");
-                    break;
-            }
+
+    /**
+     * Urutan listing. {@code sortBy} kosong = terbaru dulu; {@code name} dan {@code productName} sama. Nilai lain
+     * ditolak (400). Arah default untuk {@code sortBy} yang diisi adalah naik.
+     */
+    public static Sort sort(String sortBy, String sortDirection) {
+        Sort.Direction direction = Sort.Direction.ASC;
+        if (sortDirection != null && !sortDirection.isBlank()) {
+            direction = switch (sortDirection.trim().toLowerCase(Locale.ROOT)) {
+                case "asc" -> Sort.Direction.ASC;
+                case "desc" -> Sort.Direction.DESC;
+                default -> throw new IllegalArgumentException("Arah urutan harus 'asc' atau 'desc'");
+            };
+        }
+        Sort.Order order;
+        if (sortBy == null || sortBy.isBlank()) {
+            order = Sort.Order.desc("createdAt");
         } else {
-            // Default sort by creation date (newest first)
-            sort = Sort.by(Sort.Direction.DESC, "createdAt");
-        }
-        
-        return PageRequest.of(page, size, sort);
-    }
-    
-    // Get product by ID
-    public ProductDTO getProductById(Integer productId) {
-        log.info("Getting product with ID: {}", productId);
-        ProductEntity product = productRepository.findByProductId(productId)
-                .orElseThrow(() -> new EntityNotFoundException("Produk tidak ditemukan dengan ID: " + productId));
-        
-        ProductDTO productDTO = createProductDTOWithSoldQuantity(product);
-        
-        // Check if product is in user's wishlist
-        try {
-            UserEntity currentUser = userService.getCurrentUser();
-            if (currentUser != null) {
-                boolean isWishlisted = wishlistService.isProductInUserWishlist(productId, currentUser);
-                productDTO.setIsWishlisted(isWishlisted);
-            } else {
-                productDTO.setIsWishlisted(false);
+            String property = SORT_FIELDS.get(sortBy.trim().toLowerCase(Locale.ROOT));
+            if (property == null) {
+                throw new IllegalArgumentException("Urutan tidak dikenal: " + sortBy);
             }
-        } catch (Exception e) {
-            log.warn("Could not check wishlist status for product {}: {}", productId, e.getMessage());
-            productDTO.setIsWishlisted(false);
+            order = new Sort.Order(direction, property);
+            if (property.equals("productName")) {
+                order = order.ignoreCase();
+            }
         }
-        
-        return productDTO;
+        // productId sebagai penentu urutan agar halaman stabil saat nilai urutan sama.
+        return Sort.by(order, new Sort.Order(order.getDirection(), "productId"));
     }
-    
-    // Get products by toko ID
-    public List<ProductDTO> getProductsByTokoId(Integer idToko) {
-        log.info("Getting products for toko with ID: {}", idToko);
-        
-        // Check if toko exists
-        TokoEntity toko = tokoRepository.findByIdToko(idToko)
-                .orElseThrow(() -> new EntityNotFoundException("Toko tidak ditemukan dengan ID: " + idToko));
-        
-        return productRepository.findByToko(toko)
-                .stream()
-                .map(this::createProductDTOWithSoldQuantity)
-                .collect(Collectors.toList());
-    }
-    
-    // Get paginated products by toko ID
-    public Map<String, Object> getPaginatedProductsByTokoId(Integer idToko, int page, int size) {
-        log.info("Getting paginated products for toko with ID: {} (page: {}, size: {})", idToko, page, size);
-        
-        // Check if toko exists
-        TokoEntity toko = tokoRepository.findByIdToko(idToko)
-                .orElseThrow(() -> new EntityNotFoundException("Toko tidak ditemukan dengan ID: " + idToko));
-        
-        // Get all products for this toko
-        List<ProductEntity> allProducts = productRepository.findByToko(toko);
-        
-        // Calculate total count
-        long totalCount = allProducts.size();
-        
-        // Apply pagination manually
-        List<ProductDTO> paginatedProducts = allProducts.stream()
-                .skip(page * size)
-                .limit(size)
-                .map(this::createProductDTOWithSoldQuantity)
-                .collect(Collectors.toList());
-        
-        // Calculate total pages
-        int totalPages = (int) Math.ceil((double) totalCount / size);
-        
-        // Create response
-        Map<String, Object> response = new HashMap<>();
-        response.put("content", paginatedProducts);
-        response.put("currentPage", page);
-        response.put("totalItems", totalCount);
-        response.put("totalPages", totalPages);
-        response.put("size", size);
-        
-        return response;
-    }
-    
-    // Get products by category ID
-    public List<ProductDTO> getProductsByCategoryId(Integer idCategory) {
-        log.info("Getting products for category with ID: {}", idCategory);
-        
-        // Check if category exists
-        CategoryEntity category = categoryRepository.findByIdCategory(idCategory)
-                .orElseThrow(() -> new EntityNotFoundException("Kategori tidak ditemukan dengan ID: " + idCategory));
-        
-        return productRepository.findByCategory(category)
-                .stream()
-                .map(this::createProductDTOWithSoldQuantity)
-                .collect(Collectors.toList());
-    }
-    
-    // Search products by name
-    public List<ProductDTO> searchProductsByName(String productName) {
-        log.info("Searching products with name containing: {}", productName);
-        return productRepository.findByProductNameContainingIgnoreCase(productName)
-                .stream()
-                .map(this::createProductDTOWithSoldQuantity)
-                .collect(Collectors.toList());
-    }
-    
-    // Get active products
-    public List<ProductDTO> getActiveProducts() {
-        log.info("Getting all active products");
-        return productRepository.findByIsActiveTrue()
-                .stream()
-                .map(this::createProductDTOWithSoldQuantity)
-                .collect(Collectors.toList());
-    }
-    
-    // Get products by seller user ID
-    public List<ProductDTO> getProductsBySellerUserId(Integer sellerId) {
-        log.info("Getting products for seller with user ID: {}", sellerId);
-        return productRepository.findBySellerUserId(sellerId)
-                .stream()
-                .map(this::createProductDTOWithSoldQuantity)
-                .collect(Collectors.toList());
-    }
-    
-    // Create new product
-    @Transactional
-    public ProductDTO createProduct(ProductCreateDTO productCreateDTO) {
-        log.info("Creating new product: {}", productCreateDTO.getProductName());
-        
-        // Get current user
-        UserEntity currentUser = userService.getCurrentUser();
-        
-        // Check if toko exists
-        TokoEntity toko = tokoRepository.findByIdToko(productCreateDTO.getIdToko())
-                .orElseThrow(() -> new EntityNotFoundException("Toko tidak ditemukan dengan ID: " + productCreateDTO.getIdToko()));
-        
-        // Check if current user is the owner of the toko
-        if (!toko.getSeller().getUserId().equals(currentUser.getUserId())) {
-            throw new AccessDeniedException("Anda tidak memiliki akses untuk menambah produk di toko ini");
-        }
-        
-        // Check if product name already exists in this toko
-        if (productRepository.existsByProductNameAndToko(productCreateDTO.getProductName(), toko)) {
-            throw new RuntimeException("Produk dengan nama tersebut sudah ada di toko ini");
-        }
-        
-        // Get category if provided
-        CategoryEntity category = null;
-        if (productCreateDTO.getIdCategory() != null) {
-            category = categoryRepository.findByIdCategory(productCreateDTO.getIdCategory())
-                    .orElseThrow(() -> new EntityNotFoundException("Kategori tidak ditemukan dengan ID: " + productCreateDTO.getIdCategory()));
-        }
-        
-        List<String> imageUrls = validatedImageUrls(productCreateDTO.getImageUrls(), List.of());
 
-        // Create product entity
+    /** Listing publik: hanya produk aktif. */
+    @Transactional(readOnly = true)
+    public PageResponseDTO<ProductDTO> listPublic(ProductFilter filter, Pageable pageable) {
+        return toPage(find(filter, true, pageable));
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponseDTO<ProductDTO> listByToko(Integer idToko, Pageable pageable) {
+        if (!tokoRepository.existsById(idToko)) {
+            throw new NotFoundException("Toko tidak ditemukan");
+        }
+        return listPublic(ProductFilter.byToko(idToko), pageable);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponseDTO<ProductDTO> listByCategory(Integer idCategory, Pageable pageable) {
+        if (!categoryRepository.existsById(idCategory)) {
+            throw new NotFoundException("Kategori tidak ditemukan");
+        }
+        return listPublic(ProductFilter.byCategory(idCategory), pageable);
+    }
+
+    /** Produk semua toko milik seller yang login, termasuk yang nonaktif. */
+    @Transactional(readOnly = true)
+    public PageResponseDTO<ProductDTO> listMine(String search, Pageable pageable) {
+        ProductFilter filter = new ProductFilter(null, null, CurrentUser.requireId(), null, null, null, search, null);
+        return toPage(find(filter, false, pageable));
+    }
+
+    /** Detail produk; produk nonaktif tetap bisa dibuka (riwayat pesanan, wishlist) dengan {@code isActive=false}. */
+    @Transactional(readOnly = true)
+    public ProductDTO getProductById(Integer productId) {
+        ProductEntity product = productRepository.findByProductId(productId)
+                .orElseThrow(() -> new NotFoundException("Produk tidak ditemukan"));
+        return toDtos(List.of(product)).get(0);
+    }
+
+    @Transactional
+    public ProductDTO createProduct(ProductCreateDTO dto) {
+        TokoEntity toko = tokoRepository.findByIdToko(dto.getIdToko())
+                .orElseThrow(() -> new NotFoundException("Toko tidak ditemukan"));
+        requireOwner(toko, "Anda tidak memiliki akses untuk menambah produk di toko ini");
+
+        String name = dto.getProductName().trim();
+        if (productRepository.existsByProductNameAndToko(name, toko)) {
+            throw new ConflictException("Produk dengan nama tersebut sudah ada di toko ini");
+        }
+        CategoryEntity category = categoryOfStore(dto.getIdCategory(), toko);
+        List<String> imageUrls = validatedImageUrls(dto.getImageUrls(), List.of());
+
         ProductEntity product = ProductEntity.builder()
-                .productName(productCreateDTO.getProductName())
-                .description(productCreateDTO.getDescription())
-                .price(productCreateDTO.getPrice())
-                .stock(productCreateDTO.getStock())
+                .productName(name)
+                .description(dto.getDescription())
+                .price(dto.getPrice())
+                .stock(dto.getStock())
                 .toko(toko)
                 .imageUrls(imageUrls)
                 .category(category)
-                .generalCategory(productCreateDTO.getGeneralCategory())
-                .isActive(productCreateDTO.getIsActive())
+                .generalCategory(dto.getGeneralCategory())
+                .isActive(dto.getIsActive() == null || dto.getIsActive())
                 .build();
-        
-        ProductEntity savedProduct = productRepository.save(product);
-        log.info("Product created successfully with ID: {}", savedProduct.getProductId());
-        
-        return createProductDTOWithSoldQuantity(savedProduct);
+        ProductEntity saved = productRepository.save(product);
+        log.info("Produk {} dibuat di toko {}", saved.getProductId(), toko.getIdToko());
+        return toDtos(List.of(saved)).get(0);
     }
-    
+
     /**
      * Daftar gambar dari klien: 1 sampai 5 URL file produk milik server, tanpa duplikat, dan tidak boleh
      * memakai file entitas lain. {@code currentUrls} adalah gambar produk yang sedang diubah.
@@ -366,8 +195,8 @@ public class ProductService {
             throw new IllegalArgumentException("Produk harus memiliki minimal 1 foto");
         }
         List<String> distinct = urls.stream().distinct().toList();
-        if (distinct.size() > 5) {
-            throw new IllegalArgumentException("Maksimal 5 foto produk");
+        if (distinct.size() > MAX_IMAGES) {
+            throw new IllegalArgumentException("Maksimal " + MAX_IMAGES + " foto produk");
         }
         for (String url : distinct) {
             imageReferenceService.requireClientUrl(url, ImageUploadService.ImageType.PRODUCT,
@@ -376,112 +205,134 @@ public class ProductService {
         return new ArrayList<>(distinct);
     }
 
-    // Update product
     @Transactional
-    public ProductDTO updateProduct(Integer productId, ProductUpdateDTO productUpdateDTO) {
-        log.info("Updating product with ID: {}", productId);
-        
-        // Get current user
-        UserEntity currentUser = userService.getCurrentUser();
-        
-        // Find existing product
-        ProductEntity existingProduct = productRepository.findByProductId(productId)
-                .orElseThrow(() -> new EntityNotFoundException("Produk tidak ditemukan dengan ID: " + productId));
-        
-        // Check if current user is the owner of the toko
-        if (!existingProduct.getToko().getSeller().getUserId().equals(currentUser.getUserId())) {
-            throw new AccessDeniedException("Anda tidak memiliki akses untuk mengubah produk ini");
-        }
-        
-        // Update fields if provided
-        if (productUpdateDTO.getProductName() != null) {
-            // Check if new product name already exists in this toko (excluding current product)
-            if (!existingProduct.getProductName().equals(productUpdateDTO.getProductName()) &&
-                productRepository.existsByProductNameAndToko(productUpdateDTO.getProductName(), existingProduct.getToko())) {
-                throw new RuntimeException("Produk dengan nama tersebut sudah ada di toko ini");
-            }
-            existingProduct.setProductName(productUpdateDTO.getProductName());
-        }
-        
-        if (productUpdateDTO.getDescription() != null) {
-            existingProduct.setDescription(productUpdateDTO.getDescription());
-        }
-        
-        if (productUpdateDTO.getPrice() != null) {
-            existingProduct.setPrice(productUpdateDTO.getPrice());
-        }
-        
-        if (productUpdateDTO.getStock() != null) {
-            existingProduct.setStock(productUpdateDTO.getStock());
-        }
-        
+    public ProductDTO updateProduct(Integer productId, ProductUpdateDTO dto) {
+        ProductEntity product = ownedProduct(productId, "Anda tidak memiliki akses untuk mengubah produk ini");
 
-        
+        if (dto.getProductName() != null) {
+            String name = dto.getProductName().trim();
+            if (!product.getProductName().equals(name)
+                    && productRepository.existsByProductNameAndToko(name, product.getToko())) {
+                throw new ConflictException("Produk dengan nama tersebut sudah ada di toko ini");
+            }
+            product.setProductName(name);
+        }
+        if (dto.getDescription() != null) {
+            product.setDescription(dto.getDescription());
+        }
+        if (dto.getPrice() != null) {
+            product.setPrice(dto.getPrice());
+        }
+        if (dto.getStock() != null) {
+            product.setStock(dto.getStock());
+        }
+        if (dto.getIdCategory() != null) {
+            product.setCategory(categoryOfStore(dto.getIdCategory(), product.getToko()));
+        }
+
         // imageUrls = daftar lengkap baru; jika tidak dikirim, existingImageUrls (gambar yang dipertahankan)
         // berlaku sendiri sehingga gambar bisa dihapus tanpa mengunggah yang baru.
-        List<String> requestedImages = productUpdateDTO.getImageUrls() != null
-                ? productUpdateDTO.getImageUrls()
-                : productUpdateDTO.getExistingImageUrls();
+        List<String> requestedImages = dto.getImageUrls() != null ? dto.getImageUrls() : dto.getExistingImageUrls();
         if (requestedImages != null) {
-            List<String> oldImageUrls = existingProduct.getImageUrls() == null
-                    ? List.of() : new ArrayList<>(existingProduct.getImageUrls());
+            List<String> oldImageUrls = product.getImageUrls() == null
+                    ? List.of() : new ArrayList<>(product.getImageUrls());
             List<String> newImageUrls = validatedImageUrls(requestedImages, oldImageUrls);
 
             // Hanya gambar milik produk ini yang tidak lagi dipakai yang dihapus, setelah commit
             imageUploadService.deleteAfterCommit(
                     oldImageUrls.stream().filter(url -> !newImageUrls.contains(url)).toList());
 
-            existingProduct.setImageUrls(newImageUrls);
+            product.setImageUrls(newImageUrls);
         }
-        
-        if (productUpdateDTO.getIdCategory() != null) {
-            CategoryEntity category = categoryRepository.findByIdCategory(productUpdateDTO.getIdCategory())
-                    .orElseThrow(() -> new EntityNotFoundException("Kategori tidak ditemukan dengan ID: " + productUpdateDTO.getIdCategory()));
-            existingProduct.setCategory(category);
+        if (dto.getGeneralCategory() != null) {
+            product.setGeneralCategory(dto.getGeneralCategory());
         }
-        
-        if (productUpdateDTO.getGeneralCategory() != null) {
-            existingProduct.setGeneralCategory(productUpdateDTO.getGeneralCategory());
+        if (dto.getIsActive() != null) {
+            product.setIsActive(dto.getIsActive());
         }
-        
-        if (productUpdateDTO.getIsActive() != null) {
-            existingProduct.setIsActive(productUpdateDTO.getIsActive());
-        }
-        
-        ProductEntity updatedProduct = productRepository.save(existingProduct);
-        log.info("Product updated successfully with ID: {}", updatedProduct.getProductId());
-        
-        return createProductDTOWithSoldQuantity(updatedProduct);
+
+        ProductEntity saved = productRepository.save(product);
+        log.info("Produk {} diperbarui", saved.getProductId());
+        return toDtos(List.of(saved)).get(0);
     }
-    
-    // Delete product
+
+    /**
+     * Soft delete: produk dinonaktifkan, tidak dihapus, karena item pesanan, keranjang, ulasan, dan wishlist
+     * mereferensikannya. Gambarnya tetap disimpan untuk riwayat pesanan.
+     */
     @Transactional
     public Map<String, String> deleteProduct(Integer productId) {
-        log.info("Deleting product with ID: {}", productId);
-        
-        // Get current user
-        UserEntity currentUser = userService.getCurrentUser();
-        
-        // Find existing product
-        ProductEntity existingProduct = productRepository.findByProductId(productId)
-                .orElseThrow(() -> new EntityNotFoundException("Produk tidak ditemukan dengan ID: " + productId));
-        
-        // Check if current user is the owner of the toko
-        if (!existingProduct.getToko().getSeller().getUserId().equals(currentUser.getUserId())) {
-            throw new AccessDeniedException("Anda tidak memiliki akses untuk menghapus produk ini");
+        ProductEntity product = ownedProduct(productId, "Anda tidak memiliki akses untuk menghapus produk ini");
+        product.setIsActive(false);
+        log.info("Produk {} dinonaktifkan (soft delete)", productId);
+        return Map.of("status", "success", "message", "Produk berhasil dihapus");
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private Page<ProductEntity> find(ProductFilter filter, boolean activeOnly, Pageable pageable) {
+        String name = filter.productName() == null || filter.productName().isBlank()
+                ? null : filter.productName().trim();
+        return productRepository.findProductsWithFilters(filter.categoryId(), filter.tokoId(), filter.sellerId(),
+                filter.minPrice(), filter.maxPrice(), filter.minStock(), name, filter.generalCategory(),
+                activeOnly, pageable);
+    }
+
+    private PageResponseDTO<ProductDTO> toPage(Page<ProductEntity> page) {
+        return new PageResponseDTO<>(toDtos(page.getContent()), page.getNumber(), page.getSize(),
+                page.getTotalElements(), page.getTotalPages());
+    }
+
+    /** Satu query per jenis data untuk semua produk sekaligus: terjual, rating, dan status wishlist. */
+    private List<ProductDTO> toDtos(List<ProductEntity> products) {
+        if (products.isEmpty()) {
+            return List.of();
         }
-        
-        // Delete images from imageUrls list (setelah commit)
-        if (existingProduct.getImageUrls() != null) {
-            imageUploadService.deleteAfterCommit(existingProduct.getImageUrls());
+        List<Integer> ids = products.stream().map(ProductEntity::getProductId).toList();
+        Map<Integer, Long> sold = new HashMap<>();
+        for (Object[] row : orderRepository.soldCountFor(ids)) {
+            sold.put((Integer) row[0], ((Number) row[1]).longValue());
         }
-        
-        productRepository.delete(existingProduct);
-        log.info("Product deleted successfully with ID: {}", productId);
-        
-        Map<String, String> response = new HashMap<>();
-        response.put("message", "Produk berhasil dihapus");
-        response.put("status", "success");
-        return response;
+        Map<Integer, RatingSummary> ratings = reviewRepository.ratingSummaries(ids);
+        Set<Integer> wishlisted = CurrentUser.id()
+                .map(userId -> wishlistService.wishlistedAmong(userId, ids))
+                .orElse(Set.of());
+
+        return products.stream().map(product -> {
+            Integer id = product.getProductId();
+            RatingSummary rating = ratings.getOrDefault(id, RatingSummary.NONE);
+            ProductDTO dto = new ProductDTO(product);
+            dto.setTerjual(sold.getOrDefault(id, 0L));
+            dto.setRatingAvg(rating.average());
+            dto.setRatingCount(rating.count());
+            dto.setIsWishlisted(wishlisted.contains(id));
+            return dto;
+        }).toList();
+    }
+
+    private ProductEntity ownedProduct(Integer productId, String forbiddenMessage) {
+        ProductEntity product = productRepository.findByProductId(productId)
+                .orElseThrow(() -> new NotFoundException("Produk tidak ditemukan"));
+        requireOwner(product.getToko(), forbiddenMessage);
+        return product;
+    }
+
+    private static void requireOwner(TokoEntity toko, String message) {
+        if (!toko.getSeller().getUserId().equals(CurrentUser.requireId())) {
+            throw new ForbiddenException(message);
+        }
+    }
+
+    /** Kategori produk wajib milik toko produk itu sendiri; {@code null} berarti tanpa kategori. */
+    private CategoryEntity categoryOfStore(Integer idCategory, TokoEntity toko) {
+        if (idCategory == null) {
+            return null;
+        }
+        CategoryEntity category = categoryRepository.findByIdCategory(idCategory)
+                .orElseThrow(() -> new NotFoundException("Kategori tidak ditemukan"));
+        if (!category.getToko().getIdToko().equals(toko.getIdToko())) {
+            throw new ForbiddenException("Kategori bukan milik toko Anda");
+        }
+        return category;
     }
 }

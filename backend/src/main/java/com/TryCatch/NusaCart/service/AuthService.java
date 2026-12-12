@@ -11,6 +11,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
@@ -26,7 +27,6 @@ import com.TryCatch.NusaCart.entity.UserEntity;
 import com.TryCatch.NusaCart.enums.UserRole;
 import com.TryCatch.NusaCart.exception.NotFoundException;
 import com.TryCatch.NusaCart.repository.RefreshTokenRepository;
-import com.TryCatch.NusaCart.repository.TokoRepository;
 import com.TryCatch.NusaCart.repository.UserRepository;
 import com.TryCatch.NusaCart.security.JwtUtil;
 
@@ -56,7 +56,7 @@ public class AuthService {
     private JwtUtil jwtUtil;
     
     @Autowired
-    private TokoRepository tokoRepository;
+    private TokoService tokoService;
 
     @Autowired
     private RefreshTokenRepository refreshTokenRepository;
@@ -70,19 +70,16 @@ public class AuthService {
     @Autowired
     private TransactionTemplate transactionTemplate;
 
-    @Autowired
-    private ImageReferenceService imageReferenceService;
-
     public AuthService(UserRepository userRepository, 
                       PasswordEncoder passwordEncoder, 
                       JwtUtil jwtUtil,
-                      TokoRepository tokoRepository, 
+                      TokoService tokoService, 
                       RefreshTokenRepository refreshTokenRepository,
                       UserService userService) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtUtil = jwtUtil;
-        this.tokoRepository = tokoRepository;
+        this.tokoService = tokoService;
         this.refreshTokenRepository = refreshTokenRepository;
         this.userService = userService;
     }
@@ -217,48 +214,26 @@ public class AuthService {
         return userService.getRegistrationInfo(email, registrationToken);
     }
 
-    @Transactional
+    /**
+     * Mendaftarkan user yang login sebagai seller beserta tokonya (satu toko per seller, lihat
+     * {@link TokoService#createStoreFor}). READ COMMITTED: pengecekan toko yang sudah ada sesudah baris user
+     * dikunci harus membaca data terbaru, bukan snapshot awal transaksi.
+     */
+    @org.springframework.transaction.annotation.Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, String> registerSeller(SellerRegisterDTO request) {
         // Dibaca ulang di dalam transaksi: principal dari filter adalah salinan lepas yang bisa sudah usang,
         // dan menyimpannya akan menimpa password/email/nomor yang diubah sejak request dimulai.
         UserEntity user = userService.getCurrentUser();
         log.info("Registering seller for user: {}", user.getUserId());
-        
-        // Check if email toko already exists
-        if (tokoRepository.existsByEmailToko(request.getEmailToko())) {
-            throw new IllegalArgumentException("Email toko " + request.getEmailToko() + " sudah digunakan");
-        }
-        
-        // Check if nama toko already exists
-        if (tokoRepository.existsByNamaToko(request.getNamaToko())) {
-            throw new IllegalArgumentException("Nama toko " + request.getNamaToko() + " sudah digunakan");
-        }
-        
-        // Add SELLER role to user if they don't have it yet
+
+        TokoEntity savedToko = tokoService.createStoreFor(user, request);
+
         if (!user.getRoles().contains(UserRole.SELLER)) {
             user.addRole(UserRole.SELLER);
             userRepository.save(user);
-            log.info("Added SELLER role to user: {}", user.getEmail());
+            log.info("Peran SELLER ditambahkan untuk user {}", user.getUserId());
         }
-        
-        // Create and save the store entity
-        TokoEntity toko = new TokoEntity();
-        toko.setNamaToko(request.getNamaToko());
-        toko.setDeskripsiToko(request.getDescriptionToko());
-        toko.setAlamatToko(request.getAlamatToko());
-        toko.setSeller(user);
-        toko.setNoTelpToko(request.getNoTelpToko());
-        toko.setEmailToko(request.getEmailToko());
-        String storeImage = request.getProfilePictureTokoURL();
-        if (storeImage != null && !storeImage.isBlank()) {
-            imageReferenceService.requireClientUrl(
-                    storeImage, ImageUploadService.ImageType.STORE, null, "URL foto toko tidak valid");
-            toko.setProfilePictureToko(storeImage);
-        }
-        
-        TokoEntity savedToko = tokoRepository.save(toko);
-        log.info("Store registered with ID: {}", savedToko.getIdToko());
-        
+
         Map<String, String> response = new HashMap<>();
         response.put("message", "Pendaftaran toko " + savedToko.getNamaToko() + " berhasil");
         response.put("status", "success");

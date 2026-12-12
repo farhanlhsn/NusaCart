@@ -168,7 +168,7 @@ public class OrderService {
         orderRepository.saveAll(orders);
         orders.forEach(order -> stateMachine.record(order, "Pesanan dibuat, menunggu pembayaran"));
 
-        cartRepository.findByUser(buyer).ifPresent(cart ->
+        cartRepository.findFirstByUserOrderByIdAsc(buyer).ifPresent(cart ->
                 products.values().forEach(product -> cartItemRepository.deleteByCartAndProduct(cart, product)));
 
         return toCheckoutResponse(orders, provider);

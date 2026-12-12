@@ -3,6 +3,7 @@ package com.TryCatch.NusaCart.exception;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.TreeMap;
 import java.util.UUID;
 
 import org.springframework.dao.PessimisticLockingFailureException;
@@ -23,6 +24,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 import jakarta.servlet.ServletException;
+import jakarta.validation.ConstraintViolationException;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.extern.slf4j.Slf4j;
 
@@ -103,6 +105,17 @@ public class GlobalExceptionHandler {
             String name = error instanceof FieldError fe ? fe.getField() : error.getObjectName();
             fieldErrors.putIfAbsent(name, error.getDefaultMessage());
         });
+        ResponseEntity<Map<String, Object>> response = build(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Validasi gagal");
+        response.getBody().put("fieldErrors", fieldErrors);
+        return response;
+    }
+
+    /** Validasi manual lewat {@code jakarta.validation.Validator} (mis. DTO dari part multipart). */
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ResponseEntity<Map<String, Object>> handleConstraintViolation(ConstraintViolationException ex) {
+        Map<String, String> fieldErrors = new TreeMap<>();
+        ex.getConstraintViolations().forEach(violation ->
+                fieldErrors.putIfAbsent(violation.getPropertyPath().toString(), violation.getMessage()));
         ResponseEntity<Map<String, Object>> response = build(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Validasi gagal");
         response.getBody().put("fieldErrors", fieldErrors);
         return response;

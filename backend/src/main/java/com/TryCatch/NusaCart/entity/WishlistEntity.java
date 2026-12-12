@@ -17,10 +17,16 @@ import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
-import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.Getter;
 import lombok.NoArgsConstructor;
+import lombok.Setter;
+import lombok.ToString;
 
-@Data
+@Getter
+@Setter
+@ToString(exclude = {"userId", "products"})
+@EqualsAndHashCode(onlyExplicitlyIncluded = true)
 @AllArgsConstructor
 @NoArgsConstructor
 @Builder
@@ -29,6 +35,7 @@ import lombok.NoArgsConstructor;
 public class WishlistEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @EqualsAndHashCode.Include
     private Integer wishlistId;
 
     @OneToOne
@@ -41,6 +48,7 @@ public class WishlistEntity {
         joinColumns = @JoinColumn(name = "wishlist_id"),
         inverseJoinColumns = @JoinColumn(name = "product_id")
     )
+    @Builder.Default
     private List<ProductEntity> products = new ArrayList<>();
 
     @Column(nullable = false)
@@ -56,11 +64,12 @@ public class WishlistEntity {
             this.isActive = true;
         }
     }
-     public void addToWishlist(ProductEntity product) {
+    public void addToWishlist(ProductEntity product) {
         this.products.add(product);
     }
 
-    public void removeFromWishlist(ProductEntity product) {
-        this.products.remove(product);
+    /** Dicocokkan lewat ID, bukan equals() entity. */
+    public boolean removeFromWishlist(Integer productId) {
+        return this.products.removeIf(product -> product.getProductId().equals(productId));
     }
 }
