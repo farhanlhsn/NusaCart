@@ -34,6 +34,14 @@ public interface DiscountRepository extends JpaRepository<DiscountEntity, String
             + "AND (d.active IS NULL OR d.active = true)")
     int decrementUsage(@Param("code") String code);
 
+    /**
+     * Mengganti kuota dari formulir admin hanya jika kuota di DB masih {@code expected} (nilai saat formulir dibuka).
+     * Mengembalikan 0 jika kuota sudah berubah (dipakai/dikembalikan checkout) sejak itu.
+     */
+    @Modifying
+    @Query("UPDATE DiscountEntity d SET d.usageLimit = :limit WHERE d.promoCode = :code AND d.usageLimit = :expected")
+    int replaceUsageLimit(@Param("code") String code, @Param("expected") int expected, @Param("limit") int limit);
+
     /** Mengembalikan satu kuota (seluruh pesanan checkout dibatalkan). */
     @Modifying
     @Query("UPDATE DiscountEntity d SET d.usageLimit = d.usageLimit + 1 WHERE d.promoCode = :code")

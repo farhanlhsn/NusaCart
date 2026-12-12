@@ -276,6 +276,10 @@ public class OrderService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public CheckoutResponseDTO markCheckoutPaid(String checkoutId) {
         UserEntity buyer = userService.getCurrentUser();
+        // Kepemilikan dicek tanpa kunci dulu: checkout orang lain tidak pernah dikunci oleh permintaan ini.
+        if (!orderRepository.existsByCheckoutIdAndUser(checkoutId, buyer)) {
+            throw new NotFoundException(CHECKOUT_NOT_FOUND);
+        }
         List<OrderEntity> orders = orderRepository.lockByCheckoutId(checkoutId).stream()
                 .filter(order -> isOwner(order, buyer))
                 .toList();
@@ -305,7 +309,7 @@ public class OrderService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public OrderResponseDTO cancelByBuyer(Long orderId, String reason) {
         UserEntity buyer = userService.getCurrentUser();
-        OrderEntity order = ownedBy(lockForTransition(orderId), buyer);
+        OrderEntity order = lockBoughtBy(orderId, buyer);
         order.setCancelReason(StringUtils.hasText(reason) ? reason.trim() : null);
         stateMachine.transition(order, OrderStatus.CANCELLED, Actor.BUYER);
         return toResponseDTO(order);
@@ -314,7 +318,7 @@ public class OrderService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public OrderResponseDTO completeByBuyer(Long orderId) {
         UserEntity buyer = userService.getCurrentUser();
-        OrderEntity order = ownedBy(lockForTransition(orderId), buyer);
+        OrderEntity order = lockBoughtBy(orderId, buyer);
         stateMachine.transition(order, OrderStatus.COMPLETED, Actor.BUYER);
         return toResponseDTO(order);
     }
@@ -364,10 +368,7 @@ public class OrderService {
     /** Dipanggil dari method seller ber-{@code @Transactional(READ_COMMITTED)}; data pengiriman diisi sebelum transisi. */
     private OrderResponseDTO transitionAsSeller(Long orderId, OrderStatus to, Consumer<OrderEntity> prepare) {
         UserEntity seller = userService.getCurrentUser();
-        OrderEntity order = lockForTransition(orderId);
-        if (!isSoldBy(order, seller)) {
-            throw new ForbiddenException("Pesanan ini bukan milik toko Anda");
-        }
+        OrderEntity order = lockSoldBy(orderId, seller, "Pesanan ini bukan milik toko Anda");
         prepare.accept(order);
         stateMachine.transition(order, to, Actor.SELLER);
         return toResponseDTO(order);
@@ -385,6 +386,37 @@ public class OrderService {
     }
 
     // ------------------------------------------------------------------ dipakai state machine, seller & tracking
+
+    /**
+     * Pesanan pembeli, dikunci untuk transisi. Kepemilikan diperiksa dulu lewat bacaan biasa: pesanan yang tidak ada
+     * atau milik orang lain menjadi 404 tanpa mengambil kunci promo/pesanan, lalu diperiksa lagi setelah dikunci.
+     */
+    private OrderEntity lockBoughtBy(Long orderId, UserEntity buyer) {
+        if (!orderRepository.isBoughtBy(orderId, buyer)) {
+            throw new NotFoundException(ORDER_NOT_FOUND);
+        }
+        return ownedBy(lockForTransition(orderId), buyer);
+    }
+
+    /**
+     * Pesanan toko milik seller, dikunci untuk transisi. Sebelum mengunci (bacaan biasa): pesanan yang tidak ada 404,
+     * pesanan toko lain 403 ({@code forbiddenMessage}); diperiksa lagi setelah dikunci. Transaksi pemanggil wajib
+     * READ COMMITTED (lihat {@link #lockForTransition}).
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public OrderEntity lockSoldBy(Long orderId, UserEntity seller, String forbiddenMessage) {
+        if (!orderRepository.existsById(orderId)) {
+            throw new NotFoundException(ORDER_NOT_FOUND);
+        }
+        if (!orderRepository.isSoldBy(orderId, seller)) {
+            throw new ForbiddenException(forbiddenMessage);
+        }
+        OrderEntity order = lockForTransition(orderId);
+        if (!isSoldBy(order, seller)) {
+            throw new ForbiddenException(forbiddenMessage);
+        }
+        return order;
+    }
 
     /**
      * Mengunci pesanan sebelum transisi status. Semua pesanan dalam checkout yang sama dikunci sekaligus

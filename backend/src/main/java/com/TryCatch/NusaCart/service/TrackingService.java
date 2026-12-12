@@ -12,7 +12,6 @@ import com.TryCatch.NusaCart.entity.OrderEntity;
 import com.TryCatch.NusaCart.entity.UserEntity;
 import com.TryCatch.NusaCart.enums.OrderStatus;
 import com.TryCatch.NusaCart.exception.BusinessRuleException;
-import com.TryCatch.NusaCart.exception.ForbiddenException;
 import com.TryCatch.NusaCart.exception.NotFoundException;
 import com.TryCatch.NusaCart.repository.OrderRepository;
 import com.TryCatch.NusaCart.repository.TrackingRepository;
@@ -47,10 +46,9 @@ public class TrackingService {
             throw new IllegalArgumentException("Keterangan pelacakan wajib diisi");
         }
         UserEntity seller = userService.getCurrentUser();
-        OrderEntity order = orderService.lockForTransition(orderId);
-        if (!orderService.isSoldBy(order, seller)) {
-            throw new ForbiddenException("Hanya penjual pesanan ini yang bisa menambah info pelacakan");
-        }
+        // Kepemilikan dicek sebelum mengunci (404/403 tanpa kunci), lalu sekali lagi setelah dikunci.
+        OrderEntity order = orderService.lockSoldBy(orderId, seller,
+                "Hanya penjual pesanan ini yang bisa menambah info pelacakan");
         if (status != order.getOrderStatus()) {
             throw new BusinessRuleException("Status pelacakan harus sama dengan status pesanan saat ini ("
                     + order.getOrderStatus().name() + ")");

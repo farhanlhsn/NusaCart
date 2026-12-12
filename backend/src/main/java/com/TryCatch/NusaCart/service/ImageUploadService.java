@@ -8,11 +8,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Collection;
+import java.util.Iterator;
 import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -35,6 +38,8 @@ import net.coobird.thumbnailator.Thumbnails;
 public class ImageUploadService {
 
     private static final long MAX_FILE_BYTES = 5L * 1024 * 1024;
+    static final int MAX_DIMENSION = 8000;
+    static final long MAX_PIXELS = 40_000_000L;
 
     /** URL file milik aplikasi; satu-satunya bentuk yang boleh disimpan atau dihapus. */
     private static final Pattern MANAGED_URL = Pattern.compile(
@@ -98,11 +103,7 @@ public class ImageUploadService {
             BufferedImage image = null;
             if (!ext.equals("webp")) {
                 // ImageIO tidak punya decoder WebP bawaan; WebP hanya divalidasi lewat header RIFF.
-                try {
-                    image = ImageIO.read(new ByteArrayInputStream(bytes));
-                } catch (IOException e) {
-                    image = null; // header cocok tetapi isi rusak
-                }
+                image = decodeWithinLimits(bytes);
                 if (image == null) {
                     throw new IllegalArgumentException("File harus berupa gambar JPEG, PNG, WebP, atau GIF");
                 }
@@ -130,6 +131,35 @@ public class ImageUploadService {
         } catch (IOException e) {
             log.error("Gagal menyimpan gambar: {}", e.getMessage(), e);
             throw new IllegalStateException("Gagal menyimpan gambar", e);
+        }
+    }
+
+    /**
+     * Membaca dimensi dari header lalu men-decode. Gambar di atas {@value #MAX_DIMENSION} piksel per sisi atau
+     * {@value #MAX_PIXELS} piksel total ditolak sebelum di-decode: file kecil berdimensi raksasa ("decompression
+     * bomb") akan menghabiskan memori saat di-decode. Null jika isi file rusak atau formatnya tidak dikenali.
+     */
+    private static BufferedImage decodeWithinLimits(byte[] bytes) {
+        try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
+            Iterator<ImageReader> readers = input == null ? null : ImageIO.getImageReaders(input);
+            if (readers == null || !readers.hasNext()) {
+                return null;
+            }
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(input, true, true);
+                int width = reader.getWidth(0);
+                int height = reader.getHeight(0);
+                if (width > MAX_DIMENSION || height > MAX_DIMENSION || (long) width * height > MAX_PIXELS) {
+                    throw new IllegalArgumentException("Dimensi gambar terlalu besar (maksimal " + MAX_DIMENSION
+                            + "x" + MAX_DIMENSION + " piksel dan " + MAX_PIXELS / 1_000_000 + " megapiksel)");
+                }
+                return reader.read(0);
+            } finally {
+                reader.dispose();
+            }
+        } catch (IOException | IndexOutOfBoundsException | IllegalStateException e) {
+            return null; // header cocok tetapi isi rusak
         }
     }
 

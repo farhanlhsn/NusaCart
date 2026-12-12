@@ -34,6 +34,14 @@ public interface ProductRepository extends JpaRepository<ProductEntity, Integer>
             + "WHERE p.productId = :id AND p.stock >= :qty AND p.isActive = true")
     int decrementStock(@Param("id") Integer id, @Param("qty") int qty);
 
+    /**
+     * Mengganti stok dari formulir seller hanya jika stok di DB masih {@code expected} (nilai saat formulir dibuka).
+     * Mengembalikan 0 jika stok sudah berubah (mis. checkout) sejak itu.
+     */
+    @Modifying
+    @Query("UPDATE ProductEntity p SET p.stock = :stock WHERE p.productId = :id AND p.stock = :expected")
+    int replaceStock(@Param("id") Integer id, @Param("expected") int expected, @Param("stock") int stock);
+
     /** Mengembalikan stok (pembatalan pesanan), termasuk untuk produk yang sudah nonaktif. */
     @Modifying
     @Query("UPDATE ProductEntity p SET p.stock = p.stock + :qty WHERE p.productId = :id")
@@ -43,7 +51,13 @@ public interface ProductRepository extends JpaRepository<ProductEntity, Integer>
 
     boolean existsByToko(TokoEntity toko);
 
-    long countByCategory(CategoryEntity category);
+    /** Produk aktif di kategori ini; produk nonaktif (termasuk hapus soft) tidak menghalangi penghapusan kategori. */
+    long countByCategoryAndIsActiveTrue(CategoryEntity category);
+
+    /** Melepas kategori dari produk nonaktif sebelum kategori dihapus (FK products.id_category). */
+    @Modifying
+    @Query("UPDATE ProductEntity p SET p.category = NULL WHERE p.category = :category AND p.isActive = false")
+    int detachInactiveFromCategory(@Param("category") CategoryEntity category);
 
     /**
      * Listing produk dengan filter opsional (null = tidak difilter), pagination dan urutan di DB.

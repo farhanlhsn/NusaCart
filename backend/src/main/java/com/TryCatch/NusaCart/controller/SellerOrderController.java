@@ -1,6 +1,6 @@
 package com.TryCatch.NusaCart.controller;
 
-import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -27,21 +27,14 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class SellerOrderController {
 
-    static final int MAX_PAGE_SIZE = 100;
-
     private final OrderService orderService;
 
     /** {@code status} kosong berarti semua status; {@code page} mulai dari 0. */
     @GetMapping
     public PageResponseDTO<OrderResponseDTO> list(@RequestParam(required = false) OrderStatus status,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "10") int size) {
-        if (page < 0) {
-            throw new IllegalArgumentException("Nomor halaman tidak boleh negatif");
-        }
-        if (size < 1 || size > MAX_PAGE_SIZE) {
-            throw new IllegalArgumentException("Ukuran halaman harus antara 1 dan " + MAX_PAGE_SIZE);
-        }
-        return orderService.listSellerOrders(status, PageRequest.of(page, size));
+        // Urutan ditentukan query (terbaru dulu); Pagination menolak halaman/ukuran tidak sah dengan 400.
+        return orderService.listSellerOrders(status, Pagination.of(page, size, Sort.unsorted()));
     }
 
     @PutMapping("/{id}/confirm-payment")

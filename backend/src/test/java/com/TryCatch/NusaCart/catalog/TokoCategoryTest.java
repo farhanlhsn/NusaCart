@@ -39,9 +39,11 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 import com.TryCatch.NusaCart.entity.CategoryEntity;
+import com.TryCatch.NusaCart.entity.ProductEntity;
 import com.TryCatch.NusaCart.entity.TokoEntity;
 import com.TryCatch.NusaCart.entity.UserEntity;
 import com.TryCatch.NusaCart.repository.CategoryRepository;
+import com.TryCatch.NusaCart.repository.ProductRepository;
 import com.TryCatch.NusaCart.repository.TokoRepository;
 import com.TryCatch.NusaCart.service.notification.WhatsAppClient;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -56,6 +58,7 @@ class TokoCategoryTest {
     @Autowired private ApplicationContext context;
     @Autowired private TokoRepository tokoRepository;
     @Autowired private CategoryRepository categoryRepository;
+    @Autowired private ProductRepository productRepository;
     @MockBean private WhatsAppClient whatsAppClient;
 
     private CatalogFixtures fx;
@@ -121,7 +124,7 @@ class TokoCategoryTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("CONFLICT"))
                 .andExpect(jsonPath("$.message").value(
-                        "Kategori masih dipakai oleh 2 produk. Pindahkan produk ke kategori lain terlebih dahulu."));
+                        "Kategori masih dipakai oleh 1 produk. Pindahkan produk ke kategori lain terlebih dahulu."));
         assertThat(categoryRepository.findById(used.getIdCategory())).isPresent();
 
         mockMvc.perform(delete("/api/categories/" + empty.getIdCategory()).with(as(fx.store().getSeller())))
@@ -131,6 +134,22 @@ class TokoCategoryTest {
         assertThat(categoryRepository.findById(empty.getIdCategory())).isEmpty();
         mockMvc.perform(delete("/api/categories/" + empty.getIdCategory()).with(as(seller)))
                 .andExpect(status().isNotFound());
+    }
+
+    /** Produk nonaktif (termasuk yang dihapus soft) tidak menghalangi; kategorinya dikosongkan. */
+    @Test
+    void categoryUsedOnlyByInactiveProductsCanBeDeleted() throws Exception {
+        TokoEntity toko = fx.store();
+        CategoryEntity category = fx.category(toko);
+        ProductEntity inactive = fx.product(toko, "Nonaktif " + token(), 10_000, 1, false, category);
+
+        mockMvc.perform(delete("/api/categories/" + category.getIdCategory()).with(as(toko.getSeller())))
+                .andExpect(status().isOk());
+
+        assertThat(categoryRepository.findById(category.getIdCategory())).isEmpty();
+        ProductEntity stored = productRepository.findByProductId(inactive.getProductId()).orElseThrow();
+        assertThat(stored.getCategory()).isNull();
+        assertThat(stored.getIsActive()).isFalse();
     }
 
     @Test

@@ -144,6 +144,10 @@ class SellerOrderFlowTest {
                 .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
         list(sellerA, Map.of("size", "0")).andExpect(status().isBadRequest());
         list(sellerA, Map.of("size", "101")).andExpect(status().isBadRequest());
+        // Offset di luar jangkauan int: 400, bukan 500.
+        list(sellerA, Map.of("page", String.valueOf(Integer.MAX_VALUE), "size", "100"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
     }
 
     // ---------------------------------------------------------------- otorisasi (Review Focus 5)

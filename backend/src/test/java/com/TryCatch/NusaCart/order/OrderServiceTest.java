@@ -143,6 +143,21 @@ class OrderServiceTest {
     }
 
     @Test
+    void nullItemLineIsValidationError() throws Exception {
+        UserEntity buyer = buyer();
+        AddressEntity address = address(buyer);
+        PaymentMethodEntity pm = paymentMethod();
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("addressId", address.getAddressId());
+        request.put("paymentMethodId", pm.getId());
+        request.put("items", java.util.Arrays.asList((Object) null));
+
+        checkout(buyer, json(request))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+    }
+
+    @Test
     void pricesComeFromDatabase() throws Exception {
         UserEntity buyer = buyer();
         ProductEntity product = product(store(), 25_000, 5);
@@ -545,6 +560,62 @@ class OrderServiceTest {
         readCommitted.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         Long locked = readCommitted.execute(s -> orderService.lockForTransition(orderId).getId());
         assertThat(locked).isEqualTo(orderId);
+    }
+
+    /**
+     * Pengguna yang bukan pembeli/penjual pesanan ditolak dari bacaan biasa, sebelum mengambil kunci promo atau
+     * pesanan: permintaan mereka tidak menunggu (dan tidak bisa menahan) kunci yang dipegang transaksi lain.
+     */
+    @Test
+    void foreignUsersAreRejectedBeforeTakingOrderLocks() throws Exception {
+        UserEntity buyer = buyer();
+        Long orderId = placeOk(buyer, address(buyer), paymentMethod(), null, product(store(), 10_000, 5), 1)
+                .path("orderIds").get(0).asLong();
+        UserEntity stranger = buyer();
+        UserEntity otherSeller = store().getSeller();
+
+        java.util.concurrent.CountDownLatch locked = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> holder = pool.submit(() -> {
+                TransactionTemplate tx = new TransactionTemplate(txManager);
+                tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+                tx.executeWithoutResult(s -> {
+                    orderService.lockForTransition(orderId);
+                    locked.countDown();
+                    try {
+                        release.await(30, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                });
+            });
+            assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+
+            long started = System.nanoTime();
+            cancel(stranger, orderId).andExpect(status().isNotFound());
+            complete(stranger, orderId).andExpect(status().isNotFound());
+            mockMvc.perform(put("/api/seller/orders/" + orderId + "/process").with(as(otherSeller)))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(post("/api/tracking/" + orderId).with(as(otherSeller))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(json(Map.of("status", "PENDING_PAYMENT", "description", "catatan"))))
+                    .andExpect(status().isForbidden());
+            cancel(stranger, 999_999_999L).andExpect(status().isNotFound());
+            mockMvc.perform(put("/api/seller/orders/999999999/process").with(as(otherSeller)))
+                    .andExpect(status().isNotFound());
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).as("tidak menunggu kunci")
+                    .isLessThan(Duration.ofSeconds(5));
+
+            release.countDown();
+            holder.get(10, TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+        // Pemilik pesanan tetap bisa membatalkan setelah kunci dilepas.
+        cancel(buyer, orderId).andExpect(status().isOk());
     }
 
     // ---------------------------------------------------------------- aksi pembeli

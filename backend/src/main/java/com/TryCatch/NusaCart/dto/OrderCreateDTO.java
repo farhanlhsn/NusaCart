@@ -23,5 +23,5 @@ public class OrderCreateDTO {
 
     @NotEmpty(message = "Pesanan harus berisi minimal satu produk")
     @Size(max = 100, message = "Maksimal 100 baris produk per checkout")
-    private List<@Valid OrderItemDTO> items;
+    private List<@NotNull(message = "Baris produk tidak boleh kosong") @Valid OrderItemDTO> items;
 }

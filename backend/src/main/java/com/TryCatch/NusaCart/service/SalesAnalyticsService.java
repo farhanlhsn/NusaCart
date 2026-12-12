@@ -27,6 +27,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import com.TryCatch.NusaCart.config.AppProperties;
 import com.TryCatch.NusaCart.dto.SalesAnalyticsDTO;
 import com.TryCatch.NusaCart.dto.SalesSummaryResponseDTO;
 import com.TryCatch.NusaCart.entity.ProductEntity;
@@ -48,10 +49,12 @@ import lombok.extern.slf4j.Slf4j;
  *       seperti CONFIRMED).</li>
  *   <li>Pendapatan = Σ {@code unitPrice × quantity} item milik toko ini (baris lama: {@code price}), sebelum
  *       diskon; item toko lain pada pesanan lama multi-toko tidak dihitung.</li>
- *   <li>Waktu mengikuti WIB (Asia/Jakarta) di zona JVM mana pun. {@code createdAt} disimpan sebagai waktu lokal
- *       zona JVM ({@code LocalDateTime.now()}), jadi batas rentang (dihitung dalam WIB) dikonversi ke zona JVM
- *       sebelum query, dan penjualan harian dikelompokkan per jam di DB lalu dipindah ke tanggal WIB. Tepat untuk
- *       zona JVM yang selisihnya dengan WIB kelipatan jam (UTC, WIB/WITA/WIT, dst.); untuk selisih setengah jam
+ *   <li>Waktu mengikuti WIB (Asia/Jakarta) di zona JVM mana pun. {@code createdAt} adalah waktu lokal zona JVM
+ *       ({@code LocalDateTime.now()}); parameter query diikat dalam zona JVM (driver JDBC yang mengonversinya ke zona
+ *       koneksi, mis. {@code serverTimezone=UTC}), jadi batas rentang (dihitung dalam WIB) dikonversi ke zona JVM.
+ *       Penjualan harian dikelompokkan per jam di DB, yaitu pada nilai DATETIME mentah dalam zona DB
+ *       ({@code app.time.db-zone} / {@code DB_TIME_ZONE}, bawaan = zona JVM), lalu dipindah ke tanggal WIB. Tepat untuk
+ *       zona yang selisihnya dengan WIB kelipatan jam (UTC, WIB/WITA/WIT, dst.); untuk selisih setengah jam
  *       (mis. Asia/Kolkata) satu jam bisa jatuh ke tanggal WIB yang salah, dan peringatan dicatat saat start.</li>
  *   <li>Semua agregat dihitung di DB.</li>
  * </ul>
@@ -83,33 +86,59 @@ public class SalesAnalyticsService {
     private final TokoRepository tokoRepository;
     private final UserService userService;
     private final Clock clock;
+    /** Zona {@code LocalDateTime} entity dan parameter query (zona JVM). */
     private final ZoneId storageZone;
+    /** Zona nilai DATETIME mentah di DB, untuk agregat per jam yang dihitung di DB. */
+    private final ZoneId dbZone;
 
     @Autowired
     public SalesAnalyticsService(OrderRepository orderRepository, ProductRepository productRepository,
-            TokoRepository tokoRepository, UserService userService) {
+            TokoRepository tokoRepository, UserService userService, AppProperties appProperties) {
         this(orderRepository, productRepository, tokoRepository, userService, Clock.system(ZONE),
-                ZoneId.systemDefault());
+                ZoneId.systemDefault(), dbZone(appProperties.getTime().getDbZone(), ZoneId.systemDefault()));
+    }
+
+    /** Zona DB sama dengan zona JVM (DB_URL tanpa {@code serverTimezone}). */
+    public SalesAnalyticsService(OrderRepository orderRepository, ProductRepository productRepository,
+            TokoRepository tokoRepository, UserService userService, Clock clock, ZoneId storageZone) {
+        this(orderRepository, productRepository, tokoRepository, userService, clock, storageZone, storageZone);
     }
 
     /**
      * @param clock       sumber "saat ini" untuk {@code period}
-     * @param storageZone zona waktu lokal {@code createdAt} pesanan di DB (zona JVM; tes memakai zona lain)
+     * @param storageZone zona waktu lokal {@code createdAt} pesanan (zona JVM; tes memakai zona lain)
+     * @param dbZone      zona nilai DATETIME mentah di DB (lihat {@code app.time.db-zone})
      */
     public SalesAnalyticsService(OrderRepository orderRepository, ProductRepository productRepository,
-            TokoRepository tokoRepository, UserService userService, Clock clock, ZoneId storageZone) {
+            TokoRepository tokoRepository, UserService userService, Clock clock, ZoneId storageZone, ZoneId dbZone) {
         this.orderRepository = orderRepository;
         this.productRepository = productRepository;
         this.tokoRepository = tokoRepository;
         this.userService = userService;
         this.clock = clock;
         this.storageZone = storageZone;
+        this.dbZone = dbZone;
         Instant now = clock.instant();
-        int offsetDifference = storageZone.getRules().getOffset(now).getTotalSeconds()
-                - ZONE.getRules().getOffset(now).getTotalSeconds();
-        if (offsetDifference % 3600 != 0) {
-            log.warn("Zona JVM {} tidak berselisih kelipatan jam dengan Asia/Jakarta: penjualan harian di analitik bisa"
-                    + " masuk ke tanggal WIB yang salah. Jalankan server dengan TZ=Asia/Jakarta.", storageZone);
+        for (ZoneId zone : List.of(storageZone, dbZone)) {
+            int offsetDifference = zone.getRules().getOffset(now).getTotalSeconds()
+                    - ZONE.getRules().getOffset(now).getTotalSeconds();
+            if (offsetDifference % 3600 != 0) {
+                log.warn("Zona {} tidak berselisih kelipatan jam dengan Asia/Jakarta: penjualan harian di analitik bisa"
+                        + " masuk ke tanggal WIB yang salah. Jalankan server dengan TZ=Asia/Jakarta.", zone);
+            }
+        }
+    }
+
+    /** Zona DB dari konfigurasi; kosong berarti {@code fallback} (zona JVM). Nilai tidak dikenal menggagalkan start. */
+    public static ZoneId dbZone(String configured, ZoneId fallback) {
+        if (!StringUtils.hasText(configured)) {
+            return fallback;
+        }
+        try {
+            return ZoneId.of(configured.trim());
+        } catch (java.time.DateTimeException e) {
+            throw new IllegalStateException("DB_TIME_ZONE (app.time.db-zone) bukan zona waktu yang dikenal: "
+                    + configured, e);
         }
     }
 
@@ -272,8 +301,9 @@ public class SalesAnalyticsService {
         return wib.atZone(ZONE).withZoneSameInstant(storageZone).toLocalDateTime();
     }
 
-    private LocalDate wibDate(LocalDateTime stored) {
-        return stored.atZone(storageZone).withZoneSameInstant(ZONE).toLocalDate();
+    /** Jam dari agregat DB (nilai mentah dalam zona DB) sebagai tanggal WIB. */
+    private LocalDate wibDate(LocalDateTime dbValue) {
+        return dbValue.atZone(dbZone).withZoneSameInstant(ZONE).toLocalDate();
     }
 
     private Totals totals(TokoEntity toko, DateRange range, Collection<String> statuses) {

@@ -20,6 +20,8 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class DiscountService {
 
+    static final String QUOTA_CHANGED = "Kuota promo berubah sejak formulir dibuka. Muat ulang lalu coba lagi.";
+
     private final DiscountRepository repo;
     private final OrderRepository orderRepository;
 
@@ -51,10 +53,24 @@ public class DiscountService {
         }
     }
 
+    /**
+     * Kuota ({@code usageLimit}) hanya ditulis bila admin mengubahnya dari nilai saat formulir dibuka
+     * ({@code originalUsageLimit}), lewat UPDATE bersyarat: bila checkout sudah memakai/mengembalikan kuota sejak
+     * itu, 409 dan tidak ada yang berubah. Kolom lain ditulis tanpa menyentuh kuota (@DynamicUpdate).
+     */
     @Transactional
     public DiscountDTO updatePromotion(String promoCode, DiscountDTO dto) {
         DiscountEntity promo = find(promoCode);
-        promo.updateDiscount(dto.getDiscountPercentage(), dto.getUsageLimit(), dto.getValidUntil());
+        int requested = dto.getUsageLimit();
+        int expected = dto.getOriginalUsageLimit() != null ? dto.getOriginalUsageLimit() : promo.getUsageLimit();
+        if (requested != expected) {
+            if (repo.replaceUsageLimit(promo.getPromoCode(), expected, requested) == 0) {
+                throw new ConflictException(QUOTA_CHANGED);
+            }
+            promo.setUsageLimit(requested);
+        }
+        promo.setDiscountPercentage(dto.getDiscountPercentage());
+        promo.setValidUntil(dto.getValidUntil());
         promo.setDescription(dto.getDescription());
         promo.setMinPurchase(dto.getMinPurchase());
         promo.setPerUserLimit(dto.getPerUserLimit());

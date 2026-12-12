@@ -42,6 +42,29 @@ class ImageUploadServiceTest {
         return out.toByteArray();
     }
 
+    static byte[] blankPng(int width, int height) throws Exception {
+        BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_BYTE_BINARY);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ImageIO.write(img, "png", out);
+        return out.toByteArray();
+    }
+
+    /** Dimensi dibaca dari header sebelum di-decode: file kecil berdimensi raksasa tidak boleh menghabiskan memori. */
+    @Test
+    void rejectsOversizedDimensionsBeforeDecoding() throws Exception {
+        for (int[] size : new int[][] {{8001, 1}, {1, 8001}, {6400, 6400}}) {
+            byte[] bytes = blankPng(size[0], size[1]);
+            assertThat(bytes.length).isLessThan(5 * 1024 * 1024);
+            MockMultipartFile file = new MockMultipartFile("file", "besar.png", "image/png", bytes);
+            assertThatThrownBy(() -> service.store(file, ImageType.PRODUCT))
+                    .as("%dx%d", size[0], size[1])
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Dimensi gambar terlalu besar");
+        }
+        MockMultipartFile ok = new MockMultipartFile("file", "ok.png", "image/png", blankPng(4000, 3000));
+        assertThat(service.store(ok, ImageType.PRODUCT)).startsWith("/uploads/products/");
+    }
+
     @Test
     void rejectsTraversalUrl() throws Exception {
         Path secret = tempDir.resolve("secret.txt");

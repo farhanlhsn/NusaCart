@@ -277,6 +277,37 @@ class AnalyticsTest {
                 .containsExactly(3L);
     }
 
+    /**
+     * Cutover zona waktu (DB_TIME_ZONE): bila DB menyimpan waktu dalam UTC (DB_URL dengan serverTimezone=UTC) sementara
+     * JVM berjalan di WIB, pengelompokan per jam di DB memakai jam UTC dan harus dipindah dari zona DB, bukan zona JVM.
+     */
+    @Test
+    void dailyBucketsFollowConfiguredDbZone() {
+        TokoEntity store = fx.store();
+        ProductEntity p = fx.product(store, 10_000);
+        UserEntity buyer = fx.buyer();
+        ZoneId wib = ZoneId.of("Asia/Jakarta");
+        Clock clock = Clock.fixed(LocalDateTime.of(2025, 3, 10, 3, 0).toInstant(ZoneOffset.UTC), wib);
+        // 20:00 UTC tanggal 1 = 03:00 WIB tanggal 2.
+        fx.order(buyer, "COMPLETED").storedAt(LocalDateTime.of(2025, 3, 1, 20, 0)).item(p, 1).insert();
+
+        SalesAnalyticsService utcDb = new SalesAnalyticsService(orderRepository, productRepository,
+                tokoRepository, userService, clock, wib, ZoneOffset.UTC);
+        SalesAnalyticsService wibDb = new SalesAnalyticsService(orderRepository, productRepository,
+                tokoRepository, userService, clock, wib);
+
+        assertThat(asSeller(store, () -> utcDb.getFullAnalytics(null, "2025-03-01", "2025-03-03", null))
+                .getDailySales()).extracting(SalesAnalyticsDTO.DailySalesDTO::getDate).containsExactly("2025-03-02");
+        assertThat(asSeller(store, () -> wibDb.getFullAnalytics(null, "2025-03-01", "2025-03-03", null))
+                .getDailySales()).extracting(SalesAnalyticsDTO.DailySalesDTO::getDate).containsExactly("2025-03-01");
+
+        assertThat(SalesAnalyticsService.dbZone("", wib)).isEqualTo(wib);
+        assertThat(SalesAnalyticsService.dbZone(null, wib)).isEqualTo(wib);
+        assertThat(SalesAnalyticsService.dbZone(" UTC ", wib)).isEqualTo(ZoneId.of("UTC"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> SalesAnalyticsService.dbZone("Mars/Base", wib))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("DB_TIME_ZONE");
+    }
+
     @Test
     void unknownPeriodIs400() throws Exception {
         UserEntity seller = fx.store().getSeller();

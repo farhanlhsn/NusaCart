@@ -31,6 +31,12 @@ public class DiscountDTO {
     @NotNull(message = "Batas penggunaan wajib diisi")
     @Min(value = 0, message = "Batas penggunaan tidak boleh negatif")
     private Integer usageLimit;
+    /**
+     * Hanya di request ubah promo: kuota yang ditampilkan saat formulir dibuka. Kuota hanya ditulis bila
+     * {@code usageLimit} berbeda dari nilai ini, dan ditolak 409 bila kuota di DB sudah berubah sejak itu.
+     */
+    @Min(value = 0, message = "Batas penggunaan awal tidak boleh negatif")
+    private Integer originalUsageLimit;
     @Min(value = 0, message = "Minimal belanja tidak boleh negatif")
     private Double minPurchase;
     @Min(value = 1, message = "Batas per pengguna minimal 1")

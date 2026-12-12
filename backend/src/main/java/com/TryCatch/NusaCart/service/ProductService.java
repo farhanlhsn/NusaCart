@@ -47,6 +47,8 @@ public class ProductService {
 
     public static final int MAX_IMAGES = 5;
 
+    static final String STOCK_CHANGED = "Stok berubah sejak formulir dibuka. Muat ulang lalu coba lagi.";
+
     /** Nilai {@code sortBy} yang diterima → properti entity. */
     private static final Map<String, String> SORT_FIELDS = Map.of(
             "price", "price",
@@ -205,9 +207,24 @@ public class ProductService {
         return new ArrayList<>(distinct);
     }
 
+    /**
+     * Field null tidak diubah. Stok hanya ditulis bila seller mengubahnya dari nilai saat formulir dibuka
+     * ({@code originalStock}), lewat UPDATE bersyarat: bila checkout/pembatalan sudah mengubah stok sejak itu,
+     * 409 dan tidak ada yang berubah. Kolom lain ditulis tanpa menyentuh stok (@DynamicUpdate).
+     */
     @Transactional
     public ProductDTO updateProduct(Integer productId, ProductUpdateDTO dto) {
         ProductEntity product = ownedProduct(productId, "Anda tidak memiliki akses untuk mengubah produk ini");
+
+        if (dto.getStock() != null) {
+            int expected = dto.getOriginalStock() != null ? dto.getOriginalStock() : product.getStock();
+            if (dto.getStock() != expected) {
+                if (productRepository.replaceStock(productId, expected, dto.getStock()) == 0) {
+                    throw new ConflictException(STOCK_CHANGED);
+                }
+                product.setStock(dto.getStock());
+            }
+        }
 
         if (dto.getProductName() != null) {
             String name = dto.getProductName().trim();
@@ -222,9 +239,6 @@ public class ProductService {
         }
         if (dto.getPrice() != null) {
             product.setPrice(dto.getPrice());
-        }
-        if (dto.getStock() != null) {
-            product.setStock(dto.getStock());
         }
         if (dto.getIdCategory() != null) {
             product.setCategory(categoryOfStore(dto.getIdCategory(), product.getToko()));

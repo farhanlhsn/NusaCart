@@ -31,6 +31,13 @@ public class ProductUpdateDTO {
     
     @PositiveOrZero(message = "Stok produk tidak boleh negatif")
     private Integer stock;
+
+    /**
+     * Stok yang ditampilkan saat formulir dibuka. Stok hanya ditulis bila {@code stock} berbeda dari nilai ini, dan
+     * ditolak 409 bila stok di DB sudah berubah sejak itu (checkout/pembatalan). Null: dibandingkan dengan stok saat ini.
+     */
+    @PositiveOrZero(message = "Stok awal tidak boleh negatif")
+    private Integer originalStock;
     
     private List<String> imageUrls;
     

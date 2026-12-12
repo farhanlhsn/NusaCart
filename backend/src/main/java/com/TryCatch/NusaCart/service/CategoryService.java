@@ -102,15 +102,17 @@ public class CategoryService {
         return response;
     }
 
-    /** Kategori yang masih dipakai produk (termasuk produk nonaktif) tidak bisa dihapus. */
+    /** Kategori yang masih dipakai produk aktif tidak bisa dihapus; produk nonaktif kehilangan kategorinya. */
     @Transactional
     public Map<String, String> deleteCategory(Integer idCategory) {
         CategoryEntity category = ownedCategory(idCategory, "Tidak dapat menghapus kategori untuk toko milik orang lain");
-        long products = productRepository.countByCategory(category);
+        // Hanya produk aktif yang menghalangi; produk nonaktif (termasuk yang dihapus soft) dilepas dari kategori.
+        long products = productRepository.countByCategoryAndIsActiveTrue(category);
         if (products > 0) {
             throw new ConflictException("Kategori masih dipakai oleh " + products
                     + " produk. Pindahkan produk ke kategori lain terlebih dahulu.");
         }
+        productRepository.detachInactiveFromCategory(category);
         categoryRepository.delete(category);
         log.info("Kategori {} dihapus", idCategory);
         return Map.of("status", "success", "message", "Kategori berhasil dihapus");

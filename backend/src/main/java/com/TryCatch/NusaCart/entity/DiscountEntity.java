@@ -2,6 +2,8 @@ package com.TryCatch.NusaCart.entity;
 
 import java.util.Date;
 
+import org.hibernate.annotations.DynamicUpdate;
+
 import jakarta.persistence.*;
 import jakarta.validation.constraints.*;
 
@@ -13,6 +15,9 @@ import lombok.*;
 @Builder
 @Entity
 @Table(name = "discount_promotion")
+// Hanya kolom yang berubah yang ditulis: edit promo tidak menimpa kuota (usage_limit) yang sementara itu
+// dipakai/dikembalikan checkout lewat UPDATE atomik (DiscountRepository.decrementUsage/incrementUsage).
+@DynamicUpdate
 public class DiscountEntity {
 
     @Id
@@ -60,11 +65,4 @@ public class DiscountEntity {
         return isEnabled() && usageLimit > 0 && validUntil.after(new Date());
     }
 
-
-    // Update discount percentage and optionally reset usage limit and/or validity.
-    public void updateDiscount(double newPercentage, int newUsageLimit, Date newValidUntil) {
-        this.discountPercentage = newPercentage;
-        this.usageLimit = newUsageLimit;
-        this.validUntil = newValidUntil;
-    }
 }

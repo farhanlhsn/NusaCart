@@ -45,6 +45,15 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
     @Query("SELECT o FROM OrderEntity o WHERE o.id = :id")
     Optional<OrderEntity> lockById(@Param("id") Long id);
 
+    /**
+     * Pemeriksaan kepemilikan sebelum mengunci: bacaan biasa yang tidak memuat entity pesanan ke persistence
+     * context (entity yang dimuat sebelum kunci akan tetap berisi status lama setelah {@code lockByCheckoutId}).
+     */
+    @Query("SELECT COUNT(o) > 0 FROM OrderEntity o WHERE o.id = :id AND o.user = :buyer")
+    boolean isBoughtBy(@Param("id") Long id, @Param("buyer") UserEntity buyer);
+
+    boolean existsByCheckoutIdAndUser(String checkoutId, UserEntity user);
+
     /** Apakah ada pesanan (apa pun statusnya) yang memakai kode promo ini. */
     boolean existsByDiscountPromoCode(String promoCode);
 
@@ -69,6 +78,10 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
     String SELLER_ORDERS = "FROM OrderEntity o LEFT JOIN o.toko t WHERE (t.seller = :seller OR (o.toko IS NULL"
             + " AND EXISTS (SELECT 1 FROM OrderItemEntity i WHERE i.order = o AND i.product.toko.seller = :seller"
             + " AND i.id = (SELECT MIN(f.id) FROM OrderItemEntity f WHERE f.order = o))))";
+
+    /** Pesanan ini dijual toko milik seller (aturan sama dengan {@link #SELLER_ORDERS}); tanpa memuat entity. */
+    @Query("SELECT COUNT(o) > 0 " + SELLER_ORDERS + " AND o.id = :id")
+    boolean isSoldBy(@Param("id") Long id, @Param("seller") UserEntity seller);
 
     /** Pesanan seller, terbaru dulu. */
     @Query(value = "SELECT o " + SELLER_ORDERS + " ORDER BY o.createdAt DESC, o.id DESC",
