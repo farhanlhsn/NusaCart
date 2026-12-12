@@ -58,7 +58,7 @@ export default function ProductsPage() {
 
   const applyFilters = (page = 0) => {
     const cleanFilters = Object.fromEntries(
-      Object.entries(filters).filter(([_, value]) => value !== '' && value !== null && value !== undefined)
+      Object.entries(filters).filter(([, value]) => value !== '' && value !== null && value !== undefined)
     );
     
     if (Object.keys(cleanFilters).length === 0) {

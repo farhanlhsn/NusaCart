@@ -1,5 +1,6 @@
 import React from 'react';
 import { Package, ShoppingCart, ExternalLink } from 'lucide-react';
+import { assetUrl } from '../config';
 
 const AttachmentCard = ({ type, data, orderId, productId }) => {
   const formatPrice = (price) => {
@@ -69,16 +70,16 @@ const AttachmentCard = ({ type, data, orderId, productId }) => {
       // Try imageUrls first (main field)
       if (data.imageUrls && Array.isArray(data.imageUrls) && data.imageUrls.length > 0) {
         const firstImage = data.imageUrls[0];
-        imageUrl = firstImage.startsWith('http') ? firstImage : `http://localhost:6060${firstImage}`;
+        imageUrl = assetUrl(firstImage);
       }
       // Fallback to imageUrl field
       else if (data.imageUrl) {
-        imageUrl = data.imageUrl.startsWith('http') ? data.imageUrl : `http://localhost:6060${data.imageUrl}`;
+        imageUrl = assetUrl(data.imageUrl);
       }
       // Fallback to images field (legacy)
       else if (data.images && Array.isArray(data.images) && data.images.length > 0) {
         const firstImage = data.images[0];
-        imageUrl = firstImage.startsWith('http') ? firstImage : `http://localhost:6060${firstImage}`;
+        imageUrl = assetUrl(firstImage);
       }
     }
 
@@ -86,7 +87,7 @@ const AttachmentCard = ({ type, data, orderId, productId }) => {
       <div className="mt-2 p-3 bg-white border border-gray-200 rounded-lg shadow-sm max-w-xs">
         <div className="flex items-center">
           {imageUrl ? (
-            <img
+            <img loading="lazy"
               src={imageUrl}
               alt={data?.productName || 'Product'}
               className="w-12 h-12 rounded-lg object-cover mr-3 border border-gray-200"

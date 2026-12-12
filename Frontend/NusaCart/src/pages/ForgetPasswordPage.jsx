@@ -39,7 +39,7 @@ const CheckIcon = ({ className }) => (
 );
 
 export default function ForgetPasswordPage() {
-    const { isLoggedIn, login } = useAuthStore();
+    const { isAuthenticated: isLoggedIn } = useAuthStore();
 	const navigate = useNavigate();
 	const [currentStep, setCurrentStep] = useState(1);
 	const [formData, setFormData] = useState({

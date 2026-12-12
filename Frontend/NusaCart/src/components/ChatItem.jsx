@@ -1,6 +1,6 @@
 import React, { useMemo, memo } from 'react';
 
-const ChatItem = memo(({ chat, isSelected, onSelect, formatTime }) => {
+const ChatItem = memo(({ chat, isSelected, onSelect }) => {
     // Create stable avatar URL to prevent re-renders
     const avatarUrl = useMemo(() => {
         if (chat.storeAvatar) {

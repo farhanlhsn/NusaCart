@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { categoryAPI } from '../services/api';
 
-const useCategoryStore = create((set, get) => ({
+const useCategoryStore = create((set) => ({
   // State
   categories: [],
   myCategories: [],

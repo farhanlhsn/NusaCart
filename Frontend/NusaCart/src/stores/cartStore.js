@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { cartAPI, orderAPI } from '../services/api';
+import { cartAPI, orderAPI, tokoAPI } from '../services/api';
+import { assetUrl } from '../config';
 
 const useCartStore = create(
   persist(
@@ -57,11 +58,8 @@ const useCartStore = create(
           // Fetch store details for each unique store
           const storePromises = storeIds.map(async (storeId) => {
             try {
-              const storeResponse = await fetch(`http://localhost:6060/api/toko/${storeId}`);
-              if (storeResponse.ok) {
-                return await storeResponse.json();
-              }
-              return null;
+              const storeResponse = await tokoAPI.getById(storeId);
+              return storeResponse.data;
             } catch (error) {
               console.error(`Error fetching store ${storeId}:`, error);
               return null;
@@ -94,9 +92,7 @@ const useCartStore = create(
               profilePictureToko: storeMap[item.storeId]?.profilePictureToko || null
             },
             image: item.imageUrl 
-              ? (item.imageUrl.startsWith('http') 
-                 ? item.imageUrl 
-                 : `http://localhost:6060${item.imageUrl}`)
+              ? assetUrl(item.imageUrl)
               : "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=400&q=80"
           }));
           
@@ -113,7 +109,7 @@ const useCartStore = create(
       addProductToCart: async (productId, quantity = 1) => {
         set({ isLoading: true, error: null });
         try {
-          const response = await cartAPI.add({
+          await cartAPI.add({
             productId: productId,
             quantity: quantity
           });
@@ -277,9 +273,6 @@ const useCartStore = create(
 
       // Reset cart
       clearCart: () => set({ products: [], checkoutItems: [] }),
-
-      // Clear error
-      clearError: () => set({ error: null })
     }),
     {
       name: 'cart-storage',

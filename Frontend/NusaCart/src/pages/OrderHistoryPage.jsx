@@ -4,6 +4,7 @@ import useOrderStore from '../stores/orderStore';
 import useTrackingStore from '../stores/trackingStore';
 import useAuthStore from '../stores/authStore';
 import useReviewStore from '../stores/reviewStore';
+import { assetUrl } from '../config';
 
 const PackageIcon = () => (
   <svg className="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg>
@@ -189,10 +190,8 @@ const OrderHistoryPage = () => {
                                                          {/* Gambar Produk */}
                              <div className="flex-shrink-0 w-16 h-16 bg-slate-100 rounded-md overflow-hidden">
                                {item.imageUrl ? (
-                                 <img
-                                   src={item.imageUrl.startsWith('http') 
-                                     ? item.imageUrl 
-                                     : `http://localhost:6060${item.imageUrl}`}
+                                 <img loading="lazy"
+                                   src={assetUrl(item.imageUrl)}
                                    alt={item.productName}
                                    className="w-full h-full object-cover"
                                    onError={(e) => {
@@ -340,10 +339,8 @@ const OrderHistoryPage = () => {
                    >
                      <div className="flex-shrink-0 w-12 h-12 bg-slate-100 rounded-md overflow-hidden">
                        {item.imageUrl ? (
-                         <img
-                           src={item.imageUrl.startsWith('http') 
-                             ? item.imageUrl 
-                             : `http://localhost:6060${item.imageUrl}`}
+                         <img loading="lazy"
+                           src={assetUrl(item.imageUrl)}
                            alt={item.productName}
                            className="w-full h-full object-cover"
                            onError={(e) => {

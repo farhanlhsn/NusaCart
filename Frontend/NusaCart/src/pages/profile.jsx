@@ -17,7 +17,7 @@ const PlaceholderContent = ({ title }) => (
 
 export default function Profile() {
     const navigate = useNavigate();
-    const { user, logout, isLoggedIn, login } = useAuthStore();
+    const { user, logout, isAuthenticated: isLoggedIn } = useAuthStore();
     const [activeMenu, setActiveMenu] = useState('profile');
     const [isLoggingOut, setIsLoggingOut] = useState(false);
     const [showSellerModal, setShowSellerModal] = useState(false);
@@ -75,7 +75,7 @@ export default function Profile() {
         }
     };
 
-    const hasSellerRole = user?.role?.includes('SELLER');
+    const hasSellerRole = user?.roles?.includes('SELLER');
 
     const renderContent = () => {
         switch (activeMenu) {

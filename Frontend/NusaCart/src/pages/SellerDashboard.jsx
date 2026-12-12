@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useAuthStore from '../stores/authStore';
 import { Search, Plus, ChevronLeft, ChevronRight, TrendingUp, DollarSign, Package, Users, BarChart3, Home, ShoppingBag, MessageSquare, UserCheck, HelpCircle, Settings, Store, ExternalLink, FolderKanban, Edit, Trash2, Eye } from 'lucide-react';
@@ -31,10 +31,11 @@ import api from '../services/api';
 import ImageUpload from '../components/ImageUpload';
 import useSellerStore from '../stores/sellerStore';
 import useCategoryStore from '../stores/categoryStore';
+import { assetUrl } from '../config';
 
 const SellerDashboard = () => {
   const navigate = useNavigate();
-  const { user, isLoggedIn } = useAuthStore();
+  const { user, isAuthenticated: isLoggedIn } = useAuthStore();
   const {
     store,
     products,
@@ -67,8 +68,7 @@ const SellerDashboard = () => {
     fetchMyCategories,
     createCategory,
     updateCategory,
-    deleteCategory,
-    clearError
+    deleteCategory
   } = useCategoryStore();
   const [activeMenu, setActiveMenu] = React.useState('beranda');
   
@@ -85,7 +85,6 @@ const SellerDashboard = () => {
   const [showCategoryManagementModal, setShowCategoryManagementModal] = React.useState(false);
   const [editingCategory, setEditingCategory] = React.useState(null);
   const [categoryCurrentPage, setCategoryCurrentPage] = React.useState(0);
-  const [categorySearchTerm, setCategorySearchTerm] = React.useState('');
   const [categoriesWithCounts, setCategoriesWithCounts] = React.useState([]);
 
   useEffect(() => {
@@ -94,11 +93,7 @@ const SellerDashboard = () => {
       return;
     }
     
-    const hasSellerRole = user?.role && (
-      Array.isArray(user.role) 
-        ? user.role.includes('SELLER')
-        : (user.role.has?.('SELLER') || Object.values(user.role).includes('SELLER') || user.role.includes?.('SELLER'))
-    );
+    const hasSellerRole = user?.roles?.includes('SELLER');
     
     if (!hasSellerRole) {
       alert('Anda belum terdaftar sebagai seller. Silakan daftar sebagai seller terlebih dahulu di halaman profil.');
@@ -378,7 +373,7 @@ const SellerDashboard = () => {
     return (
       <div className="relative group">
         <div className="w-full h-32 bg-white rounded-lg border-2 border-gray-200 group-hover:border-red-300 transition-colors overflow-hidden relative">
-          <img 
+          <img loading="lazy" 
             src={imageUrl}
             alt={`Preview ${index + 1}`}
             className="absolute inset-0 w-full h-full object-cover"
@@ -915,8 +910,8 @@ const SellerDashboard = () => {
                           product?.imageUrls?.map((url, i) => (
                             <div key={i} className="relative group">
                               <div className="w-full h-32 bg-gray-100 rounded-lg border-2 border-gray-200 group-hover:border-red-300 transition-colors overflow-hidden">
-                                <img 
-                                  src={url.startsWith('http') ? url : `http://localhost:6060${url}`} 
+                                <img loading="lazy" 
+                                  src={assetUrl(url)} 
                                   alt={`Current ${i + 1}`}
                                   className="w-full h-full object-cover"
                                   onError={(e) => {
@@ -1142,8 +1137,8 @@ const SellerDashboard = () => {
                       <div className="flex-shrink-0">
                         <div className="w-32 h-32 rounded-xl border-2 border-gray-200 overflow-hidden bg-white">
                           {form.profilePictureToko ? (
-                            <img 
-                              src={`http://localhost:6060${form.profilePictureToko}`} 
+                            <img loading="lazy" 
+                              src={assetUrl(form.profilePictureToko)} 
                               alt="Preview" 
                               className="w-full h-full object-cover"
                             />
@@ -1414,7 +1409,7 @@ const SellerDashboard = () => {
                 <div className="flex items-center gap-3">
                     <div className="w-12 h-12 rounded-full bg-red-100 border-2 border-red-200 flex items-center justify-center overflow-hidden">
                         {store?.profilePictureToko ? (
-                        <img src={`http://localhost:6060${store.profilePictureToko}`} alt="Toko" className="w-full h-full object-cover" />
+                        <img loading="lazy" src={assetUrl(store.profilePictureToko)} alt="Toko" className="w-full h-full object-cover" />
                         ) : (
                         <Store className="w-6 h-6 text-red-500" />
                         )}
@@ -1456,7 +1451,7 @@ const SellerDashboard = () => {
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 bg-gray-200 rounded-full flex items-center justify-center overflow-hidden">
                   {user?.profilePicture ? (
-                    <img src={`http://localhost:6060${user.profilePicture}`} alt={user.name} className="w-10 h-10 object-cover" />
+                    <img loading="lazy" src={assetUrl(user.profilePicture)} alt={user.name} className="w-10 h-10 object-cover" />
                   ) : (
                     <span className="text-gray-600 font-bold text-sm">{user?.name?.slice(0,1).toUpperCase() || 'U'}</span>
                   )}
@@ -1571,7 +1566,7 @@ const SellerDashboard = () => {
                                     <div key={product.productId} className="flex items-center gap-4 p-3 rounded-lg hover:bg-gray-50">
                                         <div className="w-16 h-16 bg-gray-200 rounded-lg overflow-hidden shrink-0">
                                         {product.imageUrls && product.imageUrls.length > 0 ? (
-                                            <img src={product.imageUrls[0].startsWith('http') ? product.imageUrls[0] : `http://localhost:6060${product.imageUrls[0]}`} alt={product.productName} className="w-full h-full object-cover" />
+                                            <img loading="lazy" src={assetUrl(product.imageUrls[0])} alt={product.productName} className="w-full h-full object-cover" />
                                         ) : (
                                             <div className="w-full h-full flex items-center justify-center text-gray-400"><Package size={24}/></div>
                                         )}
@@ -1652,7 +1647,7 @@ const SellerDashboard = () => {
                         <div key={product.productId} className="bg-gray-50 rounded-xl shadow hover:shadow-xl transition-all p-4 flex flex-col gap-2 border border-gray-100">
                            <div className="w-full h-40 bg-gray-200 rounded-lg overflow-hidden mb-2">
                             {product.imageUrls && product.imageUrls.length > 0 ? (
-                              <img src={product.imageUrls[0].startsWith('http') ? product.imageUrls[0] : `http://localhost:6060${product.imageUrls[0]}`} alt={product.productName} className="w-full h-full object-cover" />
+                              <img loading="lazy" src={assetUrl(product.imageUrls[0])} alt={product.productName} className="w-full h-full object-cover" />
                             ) : (
                               <div className="w-full h-full flex items-center justify-center text-gray-400 text-xs"><Package size={32} /></div>
                             )}
@@ -1687,7 +1682,7 @@ const SellerDashboard = () => {
                                 <div className="flex items-center gap-4">
                                   <div className="w-16 h-16 bg-gray-100 rounded-lg flex-shrink-0 overflow-hidden">
                                       {product.imageUrls && product.imageUrls.length > 0 ? (
-                                        <img src={product.imageUrls[0].startsWith('http') ? product.imageUrls[0] : `http://localhost:6060${product.imageUrls[0]}`} alt={product.productName} className="w-full h-full object-cover" />
+                                        <img loading="lazy" src={assetUrl(product.imageUrls[0])} alt={product.productName} className="w-full h-full object-cover" />
                                       ) : (
                                         <div className="w-full h-full flex items-center justify-center text-gray-400"><Package size={24}/></div>
                                       )}

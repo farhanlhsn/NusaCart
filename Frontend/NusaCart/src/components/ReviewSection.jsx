@@ -17,16 +17,10 @@ const ReviewSection = ({ productId }) => {
 
   const { 
     fetchReviewsByProduct,
-    createReview,
-    updateReview,
     getReviewsByProduct,
     getAverageRating,
     getRatingDistribution,
-    forceRefreshProductReviews,
     loading,
-    submitting,
-    error,
-    clearError,
     lastUpdated
   } = useReviewStore();
   
@@ -281,7 +275,7 @@ const ReviewSection = ({ productId }) => {
                      } catch (error) {
                        console.error('Error refreshing reviews:', error);
                        setRefreshing(false);
-                     }git 
+                     }
                    }}
                    onCancel={() => {
                      setShowReviewForm(false);

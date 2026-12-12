@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { chatAPI, tokoAPI } from '../services/api';
 import useAuthStore from './authStore';
+import { assetUrl } from '../config';
 
 const useChatStore = create((set, get) => ({
       // State
@@ -55,9 +56,7 @@ const useChatStore = create((set, get) => ({
               storeId: store.idToko,
               storeName: store.namaToko,
               storeAvatar: store.profilePictureToko 
-                ? (store.profilePictureToko.startsWith('http') 
-                   ? store.profilePictureToko 
-                   : `http://localhost:6060${store.profilePictureToko}`)
+                ? assetUrl(store.profilePictureToko)
                 : `https://ui-avatars.com/api/?name=${encodeURIComponent(store.namaToko)}&background=ef4444&color=fff&size=100`,
               lastMessage: lastMessages[index % lastMessages.length],
               lastMessageTime: new Date(baseTime.getTime() - (index * 3600000)).toISOString(), // Stable time based on index
@@ -139,7 +138,7 @@ const useChatStore = create((set, get) => ({
           // Ambil userId lawan chat (sellerId) dan user login (user.userId)
           const userId = user?.userId;
           // Fetch real chat history from backend
-          const response = await chatAPI.getChatHistory(sellerId);
+          const response = await chatAPI.history(sellerId);
           const chatHistory = response.data || [];
 
           // Transform backend data to frontend format
@@ -241,7 +240,7 @@ const useChatStore = create((set, get) => ({
 
           console.log('Sending message with payload:', messageData);
 
-          const response = await chatAPI.sendMessage(messageData);
+          const response = await chatAPI.send(messageData);
           const savedMessage = response.data;
 
           // Transform backend response to frontend format

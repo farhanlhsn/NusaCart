@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { tokoAPI } from '../services/api';
 
-const useTokoStore = create((set, get) => ({
+const useTokoStore = create((set) => ({
   // State
   stores: [],
   myStores: [],
@@ -107,28 +107,6 @@ const useTokoStore = create((set, get) => ({
         error: error.response?.data?.message || 'Failed to search stores',
         loading: false 
       });
-    }
-  },
-
-  // Create new store
-  createStore: async (storeData) => {
-    set({ loading: true, error: null });
-    try {
-      const response = await tokoAPI.create(storeData);
-      const newStore = response.data;
-      
-      set(state => ({
-        myStores: [newStore, ...state.myStores],
-        loading: false
-      }));
-      
-      return newStore;
-    } catch (error) {
-      set({ 
-        error: error.response?.data?.message || 'Failed to create store',
-        loading: false 
-      });
-      throw error;
     }
   },
 

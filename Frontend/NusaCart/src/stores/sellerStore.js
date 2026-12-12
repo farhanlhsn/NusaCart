@@ -55,7 +55,7 @@ const useSellerStore = create((set, get) => ({
         const categoriesData = catRes.data.content || catRes.data || [];
         set({ categories: Array.isArray(categoriesData) ? categoriesData : [] });
       }
-    } catch (err) {
+    } catch {
       set({ error: 'Gagal memuat data seller.', loading: false });
     } finally {
       set({ loading: false });

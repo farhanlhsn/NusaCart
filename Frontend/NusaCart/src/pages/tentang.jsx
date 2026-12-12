@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import logo from "../assets/Logo.png";
 
-export default function tentang() {
+export default function Tentang() {
     const navigate = useNavigate();
     const [imageErrors, setImageErrors] = useState({});
     // Data team members
@@ -86,7 +86,7 @@ export default function tentang() {
                         {/* Main Logo */}
                         <div className="flex items-center justify-center">
                             <div className="bg-gradient-to-br from-red-50 to-red-100 p-8 rounded-2xl">
-                                <img 
+                                <img loading="lazy" 
                                     src={logo} 
                                     alt="NusaCart Logo" 
                                     className="w-full max-w-md h-auto"
@@ -129,19 +129,19 @@ export default function tentang() {
                                 <div className="w-20 h-20 mx-auto mb-4 rounded-full overflow-hidden border-2 border-red-200 bg-gray-100">
                                     {imageErrors[index] || !member.image ? (
                                         <div className="w-full h-full bg-gradient-to-br from-red-100 to-red-200 flex items-center justify-center">
-                                            <img 
+                                            <img loading="lazy" 
                                                 src={logo} 
                                                 alt={member.name} 
                                                 className="w-12 h-12 object-contain"
                                             />
                                         </div>
                                     ) : (
-                                        <img 
+                                        <img loading="lazy" 
                                             src={member.image} 
                                             alt={member.name} 
                                             className="w-full h-full object-cover"
                                             onLoad={() => console.log(`Loaded: ${member.name}`)}
-                                            onError={(e) => {
+                                            onError={() => {
                                                 console.log(`Error loading image for ${member.name}:`, member.image);
                                                 setImageErrors(prev => ({...prev, [index]: true}));
                                             }}

@@ -161,7 +161,7 @@
   width: 100%;
   top: 88px;
   left: 0;
-  animation: slideDown 0.3s ease;
+  animation: navbar-menu-slide-down 0.3s ease;
 }
 
 .mobile-menu-content {
@@ -232,8 +232,8 @@
   color: #374151;
 }
 
-/* Animations */
-@keyframes slideDown {
+/* Animations (nama unik: `slideDown` juga dipakai halaman lain) */
+@keyframes navbar-menu-slide-down {
   from {
     transform: translateY(-100%);
     opacity: 0;

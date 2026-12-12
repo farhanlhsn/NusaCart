@@ -6,7 +6,7 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { useState } from "react";
 
 export default function LoginPage() {
-	const { isLoggedIn, login } = useAuthStore();
+	const { isAuthenticated: isLoggedIn, login } = useAuthStore();
 	const navigate = useNavigate();
 	const location = useLocation();
 	const [formData, setFormData] = useState({

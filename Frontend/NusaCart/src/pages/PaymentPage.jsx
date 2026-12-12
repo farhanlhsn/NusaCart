@@ -3,6 +3,7 @@ import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import useOrderStore from '../stores/orderStore';
 import usePaymentMethodStore from '../stores/paymentMethodStore';
 import useAuthStore from '../stores/authStore';
+import { assetUrl } from '../config';
 
 export default function PaymentPage() {
   const { orderId } = useParams();
@@ -10,7 +11,7 @@ export default function PaymentPage() {
   const location = useLocation();
   const orderData = location.state?.orderData;
 
-  const { fetchOrders, loading, error } = useOrderStore();
+  const { loading } = useOrderStore();
   const { activePaymentMethods, fetchActivePaymentMethods } = usePaymentMethodStore();
   const { user } = useAuthStore();
 
@@ -123,9 +124,7 @@ export default function PaymentPage() {
 
   const getPaymentMethodImageUrl = (method) => {
     if (method.iconUrl) {
-      return method.iconUrl.startsWith('http') 
-        ? method.iconUrl 
-        : `http://localhost:6060${method.iconUrl}`;
+      return assetUrl(method.iconUrl);
     }
     return null;
   };
@@ -145,7 +144,7 @@ export default function PaymentPage() {
       <div className="mb-6 p-4 bg-blue-50 rounded-lg">
         <div className="flex items-center">
           {method.iconUrl ? (
-            <img 
+            <img loading="lazy" 
               src={getPaymentMethodImageUrl(method)} 
               alt={method.name}
               className="w-8 h-8 mr-3 object-contain"
@@ -420,7 +419,7 @@ export default function PaymentPage() {
                       >
                         <div className="flex items-center">
                           {method.iconUrl ? (
-                            <img 
+                            <img loading="lazy" 
                               src={getPaymentMethodImageUrl(method)} 
                               alt={method.name}
                               className="w-8 h-8 mr-3 object-contain"

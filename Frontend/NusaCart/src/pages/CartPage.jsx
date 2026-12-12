@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import useCartStore from "../stores/cartStore";
+import { assetUrl } from '../config';
 
 export default function CartPage() {
     const navigate = useNavigate();
@@ -184,10 +185,8 @@ export default function CartPage() {
                                                     <div className="flex items-center">
                                                         <div className="w-12 h-12 mr-4 shadow-lg">
                                                             {storeData.store.profilePictureToko ? (
-                                                                <img 
-                                                                    src={storeData.store.profilePictureToko.startsWith('http') 
-                                                                        ? storeData.store.profilePictureToko 
-                                                                        : `http://localhost:6060${storeData.store.profilePictureToko}`} 
+                                                                <img loading="lazy" 
+                                                                    src={assetUrl(storeData.store.profilePictureToko)} 
                                                                     alt={storeData.store.name} 
                                                                     className="w-12 h-12 rounded-xl object-cover" 
                                                                 />
@@ -229,7 +228,7 @@ export default function CartPage() {
                                                             onChange={() => toggleProductCheck(product.id)} 
                                                             className="w-5 h-5 text-red-600 border-gray-300 rounded focus:ring-red-500 mr-5" 
                                                         />
-                                                        <img 
+                                                        <img loading="lazy" 
                                                             src={product.image} 
                                                             alt={product.name} 
                                                             className="w-20 h-20 rounded-xl object-cover mr-5 shadow-md" 

@@ -4,6 +4,7 @@ import { Heart, ShoppingCart, Eye, Trash2, Filter, Grid3X3, List, Star, Search, 
 import useWishlistStore from "../stores/wishlistStore";
 import useCartStore from "../stores/cartStore";
 import useAuthStore from "../stores/authStore";
+import { assetUrl } from '../config';
 
 export default function WishlistPage() {
     const navigate = useNavigate();
@@ -19,14 +20,12 @@ export default function WishlistPage() {
         clearNotification 
     } = useWishlistStore();
     
-    const [filterCategory, setFilterCategory] = useState('all');
+    const [filterCategory] = useState('all');
     const [searchQuery, setSearchQuery] = useState('');
     const [sortBy, setSortBy] = useState('newest');
     const [selectedItems, setSelectedItems] = useState([]);
     const [viewMode, setViewMode] = useState('grid');
-    const [showFilters, setShowFilters] = useState(false);
 
-    const categories = ['all', 'Gaming', 'Electronics', 'Furniture', 'Real Estate'];
     const sortOptions = [
         { value: 'newest', label: 'Terbaru' },
         { value: 'oldest', label: 'Terlama' },
@@ -120,7 +119,7 @@ export default function WishlistPage() {
                 filteredAndSortedItems.map(item => addProductToCart(item.productId, 1))
             );
             alert('All items added to cart successfully!');
-        } catch (error) {
+        } catch {
             alert('Some items could not be added to cart');
         }
     };
@@ -195,7 +194,7 @@ export default function WishlistPage() {
                 if (imageUrl.startsWith('http')) {
                     return imageUrl;
                 } else {
-                    return `http://localhost:6060${imageUrl}`;
+                    return assetUrl(imageUrl);
                 }
             }
             

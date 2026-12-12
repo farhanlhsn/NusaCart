@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState } from 'react';
 import useAuthStore from '../stores/authStore';
 import api, { maskPhoneNumber } from '../services/api';
 import ImageUpload from './ImageUpload';
@@ -34,7 +34,7 @@ const EditProfile = ({ onClose }) => {
     }));
   };
 
-  const handleImageUpdate = (newImageUrl, responseData) => {
+  const handleImageUpdate = (newImageUrl) => {
     // Update user state dengan foto profil baru
     updateUser({
       profilePicture: newImageUrl
@@ -190,7 +190,7 @@ const EditProfile = ({ onClose }) => {
         setSuccess('Kode verifikasi baru telah dikirim');
         setTimeout(() => setSuccess(''), 3000);
       }
-    } catch (error) {
+    } catch {
       setError('Gagal mengirim ulang kode verifikasi');
     } finally {
       setIsResendingOTP(false);

@@ -35,7 +35,7 @@ const useProductStore = create((set, get) => ({
     
     set({ loading: true, error: null });
     try {
-      const response = await productAPI.getAll(validPage, validSize);
+      const response = await productAPI.list({ page: validPage, size: validSize });
       const data = response.data;
       
       const products = data.data || data.content || [];
@@ -66,22 +66,7 @@ const useProductStore = create((set, get) => ({
     
     set({ loading: true, error: null });
     try {
-      const params = new URLSearchParams({
-        page: validPage,
-        size: validSize,
-        ...(filters.categoryId && { categoryId: filters.categoryId }),
-        ...(filters.tokoId && { tokoId: filters.tokoId }),
-        ...(filters.minPrice && { minPrice: filters.minPrice }),
-        ...(filters.maxPrice && { maxPrice: filters.maxPrice }),
-        ...(filters.minStock && { minStock: filters.minStock }),
-        ...(filters.productName && { productName: filters.productName }),
-        ...(filters.generalCategory && { generalCategory: filters.generalCategory }),
-        ...(filters.sortBy && { sortBy: filters.sortBy }),
-        ...(filters.sortDirection && { sortDirection: filters.sortDirection }),
-        ...(filters.activeOnly !== undefined && { activeOnly: filters.activeOnly })
-      });
-      
-      const response = await productAPI.getAllWithFilters(params.toString());
+      const response = await productAPI.list({ ...filters, page: validPage, size: validSize });
       const data = response.data;
       
       const products = data.data || data.content || [];
@@ -143,7 +128,7 @@ const useProductStore = create((set, get) => ({
   fetchProductsByTokoId: async (tokoId, page = 0, size = 12) => {
     set({ loading: true, error: null });
     try {
-      const response = await productAPI.getByTokoId(tokoId, page, size);
+      const response = await productAPI.list({ tokoId, page, size });
       const data = response.data;
       
       set({
@@ -159,42 +144,6 @@ const useProductStore = create((set, get) => ({
     } catch (error) {
       set({ 
         error: error.response?.data?.message || 'Failed to fetch products',
-        loading: false 
-      });
-    }
-  },
-
-  // Fetch active products
-  fetchActiveProducts: async () => {
-    set({ loading: true, error: null });
-    try {
-      const response = await productAPI.getActive();
-      set({
-        activeProducts: response.data || [],
-        loading: false
-      });
-      return response.data;
-    } catch (error) {
-      set({ 
-        error: error.response?.data?.message || 'Failed to fetch active products',
-        loading: false 
-      });
-    }
-  },
-
-  // Fetch products by seller ID
-  fetchProductsBySellerId: async (sellerId) => {
-    set({ loading: true, error: null });
-    try {
-      const response = await productAPI.getBySellerId(sellerId);
-      set({
-        myProducts: response.data || [],
-        loading: false
-      });
-      return response.data;
-    } catch (error) {
-      set({ 
-        error: error.response?.data?.message || 'Failed to fetch seller products',
         loading: false 
       });
     }
@@ -243,34 +192,6 @@ const useProductStore = create((set, get) => ({
     } catch (error) {
       set({ 
         error: error.response?.data?.message || error.message || 'Failed to update product',
-        updating: false 
-      });
-      throw error;
-    }
-  },
-
-  // Update product JSON only (without images)
-  updateProductJson: async (id, productData) => {
-    set({ updating: true, error: null });
-    try {
-      const response = await productAPI.updateJson(id, productData);
-      const updatedProduct = response.data;
-      
-      set(state => ({
-        myProducts: state.myProducts.map(product => 
-          product.productId === id ? updatedProduct : product
-        ),
-        products: state.products.map(product => 
-          product.productId === id ? updatedProduct : product
-        ),
-        currentProduct: state.currentProduct?.productId === id ? updatedProduct : state.currentProduct,
-        updating: false
-      }));
-      
-      return updatedProduct;
-    } catch (error) {
-      set({ 
-        error: error.response?.data?.message || 'Failed to update product',
         updating: false 
       });
       throw error;

@@ -4,7 +4,7 @@ import logo from "../assets/Logo.png";
 import asset from "../assets/loginNregister.png";
 import successIconSvg from "../assets/successIcon.svg";
 import useRegisterStore from "../stores/registerStore";
-import axios from "axios";
+import { authAPI } from "../services/api";
 import { ArrowLeft } from "lucide-react";
 
 const toastStyles = `
@@ -86,7 +86,7 @@ export default function UserRegisterPage() {
 		
 		try {
 			console.log("Sending data to server:", formData);
-			const response = await axios.post("/api/auth/register", formData);
+			const response = await authAPI.register(formData);
 			
 			if (response.status === 201 || response.status === 200) {
 				console.log("Registration successful:", response.data);

@@ -2,13 +2,14 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import ProductRating from './ProductRating';
 import ChatButton from './ChatButton';
+import { assetUrl } from '../config';
 
-const ProductCard = ({ product, disabled = false, onAddToCart, onToggleWishlist }) => {
+const ProductCard = ({ product, disabled = false }) => {
     const navigate = useNavigate();
 
     // Validate product data
     if (!product || !product.productId) {
-        if (process.env.NODE_ENV === 'development') {
+        if (import.meta.env.DEV) {
             console.warn('ProductCard: Invalid product data', product);
         }
         return null;
@@ -30,7 +31,7 @@ const ProductCard = ({ product, disabled = false, onAddToCart, onToggleWishlist 
     let imageSrc = null;
     
     // Debug log untuk melihat data gambar (hanya untuk produk pertama)
-    if (process.env.NODE_ENV === 'development' && product.productId && product.productId <= 3) {
+    if (import.meta.env.DEV && product.productId && product.productId <= 3) {
         console.log(`ProductCard ${product.productId}:`, {
             imageUrl: product.imageUrl,
             imageUrls: product.imageUrls,
@@ -40,15 +41,11 @@ const ProductCard = ({ product, disabled = false, onAddToCart, onToggleWishlist 
     }
     
     if (product.imageUrl) {
-        imageSrc = product.imageUrl.startsWith('http') 
-            ? product.imageUrl 
-            : `http://localhost:6060${product.imageUrl}`;
+        imageSrc = assetUrl(product.imageUrl);
     } else if (Array.isArray(product.imageUrls) && product.imageUrls.length > 0) {
         const firstImage = product.imageUrls[0];
         if (firstImage) {
-            imageSrc = firstImage.startsWith('http')
-                ? firstImage
-                : `http://localhost:6060${firstImage}`;
+            imageSrc = assetUrl(firstImage);
         }
     }
 
@@ -82,7 +79,7 @@ const ProductCard = ({ product, disabled = false, onAddToCart, onToggleWishlist 
             {/* Gambar produk */}
             <div className="relative aspect-square w-full overflow-hidden bg-gradient-to-br from-gray-50 to-gray-100">
                 {imageSrc ? (
-                    <img
+                    <img loading="lazy"
                         src={imageSrc}
                         alt={product.productName}
                         className="object-cover w-full h-full group-hover:scale-110 transition-transform duration-500"
@@ -92,7 +89,7 @@ const ProductCard = ({ product, disabled = false, onAddToCart, onToggleWishlist 
                             e.target.nextSibling.style.display = 'flex';
                         }}
                         onLoad={() => {
-                            if (process.env.NODE_ENV === 'development') {
+                            if (import.meta.env.DEV) {
                                 console.log(`Successfully loaded image: ${imageSrc}`);
                             }
                         }}

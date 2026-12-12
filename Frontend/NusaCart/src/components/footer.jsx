@@ -35,7 +35,7 @@ export default function Footer() {
                                     <FaEnvelope className="w-5 h-5" />
                                 </div>
                                 <div>
-                                    <img src={NusaCartTitle} alt="NusaCart" className="h-6 w-auto filter brightness-0 invert" />
+                                    <img loading="lazy" src={NusaCartTitle} alt="NusaCart" className="h-6 w-auto filter brightness-0 invert" />
                                     <p className="text-white/80 text-sm">Stay Connected</p>
                                 </div>
                             </div>
@@ -125,10 +125,10 @@ export default function Footer() {
                         {/* Logo */}
                         <div className="flex items-center gap-4">
                             <div className="w-12 h-12 bg-white/60 rounded-full flex items-center justify-center backdrop-blur-sm">
-                                <img src={NusaCartLogo} alt="NusaCart Logo" className="w-8 h-8" />
+                                <img loading="lazy" src={NusaCartLogo} alt="NusaCart Logo" className="w-8 h-8" />
                             </div>
                             <div>
-                                <img src={NusaCartTitle} alt="NusaCart" className="h-6 w-auto filter brightness-0 invert" />
+                                <img loading="lazy" src={NusaCartTitle} alt="NusaCart" className="h-6 w-auto filter brightness-0 invert" />
                                 <p className="text-white/60 text-sm">Your Trusted Marketplace</p>
                             </div>
                         </div>

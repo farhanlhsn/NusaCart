@@ -9,6 +9,7 @@ import useOrderStore from '../stores/orderStore';
 import ReviewSection from './ReviewSection';
 import StarRating from './StarRating';
 import ChatButton from './ChatButton';
+import { assetUrl } from '../config';
 
 const ProductDetail = () => {
   const { id } = useParams();
@@ -37,8 +38,7 @@ const ProductDetail = () => {
   const { 
     getReviewsByProduct, 
     getAverageRating,
-    fetchReviewsByProduct,
-    forceRefreshProductReviews
+    fetchReviewsByProduct
   } = useReviewStore();
   
   const { fetchOrders } = useOrderStore();
@@ -176,9 +176,7 @@ const ProductDetail = () => {
           <div className="aspect-square rounded-lg overflow-hidden bg-gray-100">
             <img
               src={currentProduct.imageUrls?.[selectedImageIndex] 
-                ? (currentProduct.imageUrls[selectedImageIndex].startsWith('http') 
-                   ? currentProduct.imageUrls[selectedImageIndex] 
-                   : `http://localhost:6060${currentProduct.imageUrls[selectedImageIndex]}`)
+                ? assetUrl(currentProduct.imageUrls[selectedImageIndex])
                 : '/placeholder-image.png'}
               alt={currentProduct.productName}
               className="w-full h-full object-cover"
@@ -195,8 +193,8 @@ const ProductDetail = () => {
                     selectedImageIndex === index ? 'border-blue-600' : 'border-gray-200'
                   }`}
                 >
-                  <img
-                    src={url.startsWith('http') ? url : `http://localhost:6060${url}`}
+                  <img loading="lazy"
+                    src={assetUrl(url)}
                     alt={`${currentProduct.productName} ${index + 1}`}
                     className="w-full h-full object-cover"
                   />

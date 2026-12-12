@@ -1,5 +1,6 @@
 import React, { useState, useRef } from 'react';
 import api from '../services/api';
+import { assetUrl } from '../config';
 
 const ImageUpload = ({ 
   currentImageUrl, 
@@ -127,7 +128,7 @@ const ImageUpload = ({
       >
         {currentImageUrl ? (
           <img 
-            src={`http://localhost:6060${currentImageUrl}`} 
+            src={assetUrl(currentImageUrl)} 
             alt="Current" 
             className="w-full h-full object-cover" 
           />

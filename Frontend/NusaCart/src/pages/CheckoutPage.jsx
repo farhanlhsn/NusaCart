@@ -4,15 +4,15 @@ import useCartStore from "../stores/cartStore";
 import useAddressStore from "../stores/addressStore";
 import useAuthStore from "../stores/authStore";
 import AddressSelectionModal from "../components/AddressSelectionModal";
-import axios from "axios";
+import { discountAPI } from "../services/api";
 
 export default function CheckoutPage() {
     const navigate = useNavigate();
     
     // Zustand stores
-    const { checkoutItems, updateCheckoutQuantity, clearCheckoutItems, createOrder } = useCartStore();
+    const { checkoutItems, updateCheckoutQuantity, createOrder } = useCartStore();
     const { addresses, fetchAddresses, loading: addressLoading } = useAddressStore();
-    const { user, isLoggedIn } = useAuthStore();
+    const { isAuthenticated: isLoggedIn } = useAuthStore();
     
     const [kuponCode, setKuponCode] = useState("");
     const [promoStatus, setPromoStatus] = useState(null); // { success: true/false, message: '', discount: 0 }
@@ -89,7 +89,7 @@ export default function CheckoutPage() {
         }
         try {
             // Gunakan API yang sudah ada dan struktur response yang benar
-            const res = await axios.get(`/api/discounts/${kuponCode}`);
+            const res = await discountAPI.getByCode(kuponCode);
             
             // Backend mengembalikan structure: { message: "...", data: DiscountDTO }
             const promo = res.data.data; // Akses data dari struktur response
@@ -140,7 +140,7 @@ export default function CheckoutPage() {
         // Validasi ulang promocode jika ada sebelum membuat order
         if (kuponCode && promoStatus?.success && discountAmount > 0) {
             try {
-                const res = await axios.get(`/api/discounts/${kuponCode}`);
+                const res = await discountAPI.getByCode(kuponCode);
                 const promo = res.data.data;
                 if (!promo || !promo.valid) {
                     alert("Kode promo sudah tidak valid. Silakan hapus atau gunakan kode promo lain.");
@@ -148,7 +148,7 @@ export default function CheckoutPage() {
                     setDiscountAmount(0);
                     return;
                 }
-            } catch (err) {
+            } catch {
                 alert("Gagal memvalidasi kode promo. Silakan coba lagi.");
                 return;
             }
@@ -305,7 +305,7 @@ export default function CheckoutPage() {
                                                 {storeData.items.map(item => (
                                                     <div key={item.id} className="flex items-center justify-between p-4 border border-gray-200 rounded-lg">
                                                         <div className="flex items-center">
-                                                            <img 
+                                                            <img loading="lazy" 
                                                                 src={item.image} 
                                                                 alt={item.name}
                                                                 className="w-16 h-16 rounded-lg object-cover mr-4"

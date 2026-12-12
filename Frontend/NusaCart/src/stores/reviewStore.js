@@ -34,7 +34,7 @@ const useReviewStore = create((set, get) => ({
     const productIdStr = productId.toString();
     
     // Check if already loaded or request is pending
-    if (state.productReviews.hasOwnProperty(productIdStr) || state.pendingRequests.has(productIdStr)) {
+    if (Object.prototype.hasOwnProperty.call(state.productReviews, productIdStr) || state.pendingRequests.has(productIdStr)) {
       return state.productReviews[productIdStr] || [];
     }
     
@@ -81,7 +81,6 @@ const useReviewStore = create((set, get) => ({
       
       // Immediately clear cache and force refresh reviews for the product
       if (productId) {
-        const state = get();
         const productIdStr = productId.toString();
         
         // Clear existing cache for this product
@@ -117,7 +116,6 @@ const useReviewStore = create((set, get) => ({
       
       // Immediately clear cache and force refresh reviews for the product
       if (reviewData.productId) {
-        const state = get();
         const productIdStr = reviewData.productId.toString();
         
         // Clear existing cache for this product
@@ -147,7 +145,6 @@ const useReviewStore = create((set, get) => ({
 
   // Force refresh reviews for a product (clear cache and re-fetch)
   forceRefreshProductReviews: async (productId) => {
-    const state = get();
     const productIdStr = productId ? productId.toString() : '';
     
     // Clear existing cache for this product
@@ -170,7 +167,7 @@ const useReviewStore = create((set, get) => ({
   isProductReviewsLoaded: (productId) => {
     const state = get();
     const productIdStr = productId ? productId.toString() : '';
-    return state.productReviews.hasOwnProperty(productIdStr);
+    return Object.prototype.hasOwnProperty.call(state.productReviews, productIdStr);
   },
 
   // Get reviews for a specific product

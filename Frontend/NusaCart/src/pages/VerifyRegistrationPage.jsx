@@ -4,7 +4,6 @@ import logo from "../assets/Logo.png";
 import asset from "../assets/loginNregister.png";
 import successIconSvg from "../assets/successIcon.svg";
 import { ArrowLeft, RefreshCw, Edit3, Phone } from "lucide-react";
-import axios from "axios";
 import { authAPI, maskPhoneNumber } from "../services/api";
 
 // Add custom CSS for animations
@@ -162,7 +161,7 @@ const VerifyRegistrationPage = () => {
         setIsLoading(true);
         
         try {
-            const response = await axios.post("/api/auth/verify-registration", {
+            const response = await authAPI.verifyRegistration({
                 email: email,
                 verificationCode: parseInt(verificationCode)
             });
@@ -199,7 +198,7 @@ const VerifyRegistrationPage = () => {
         setIsResending(true);
         
         try {
-            const response = await axios.post("/api/auth/resend-registration-otp", {
+            const response = await authAPI.resendRegistrationOTP({
                 email: email
             });
             

@@ -109,28 +109,6 @@ const useWishlistStore = create(
         
         set({ loading: true, error: null });
         try {
-          let currentWishlist = wishlist;
-          
-          // If no wishlist exists, try to create one first
-          if (!currentWishlist || !currentWishlist.wishlistId) {
-            try {
-              const createResponse = await wishlistAPI.create({
-                userId: null, // Let backend handle this from auth context
-                products: []
-              });
-              currentWishlist = createResponse.data;
-            } catch (createError) {
-              // If creation fails, we might need to get the existing one
-              console.log('Failed to create wishlist, trying to fetch existing:', createError);
-              const fetchResponse = await wishlistAPI.getAll();
-              if (Array.isArray(fetchResponse.data) && fetchResponse.data.length > 0) {
-                currentWishlist = fetchResponse.data[0];
-              } else {
-                throw new Error('Could not create or find wishlist');
-              }
-            }
-          }
-
           const response = await wishlistAPI.addProduct(productId);
           console.log('Add to wishlist response:', response.data);
           

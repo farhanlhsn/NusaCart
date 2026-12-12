@@ -1,436 +1,329 @@
 import axios from 'axios';
+import { API_BASE_URL } from '../config';
+import { notify } from '../lib/notify';
 
+/**
+ * Satu-satunya klien HTTP aplikasi. Autentikasi memakai cookie HttpOnly (`access_token` 15 menit,
+ * `refresh_token` 7 hari di path /api/auth), jadi tidak ada header Authorization.
+ *
+ * Opsi tambahan per request:
+ * - `skipAuthRedirect: true` — bila sesi ternyata berakhir, jangan jalankan penanganan global
+ *   (notifikasi + keluar); pemanggil yang memutuskan.
+ */
 const api = axios.create({
-  baseURL: 'http://localhost:6060',
-  withCredentials: true,  // Pastikan cookies dikirim
-  timeout: 60000, // 60 detik timeout untuk upload file
-  maxContentLength: 100 * 1024 * 1024, // 100MB max content length
-  maxBodyLength: 100 * 1024 * 1024 // 100MB max body length
+  baseURL: API_BASE_URL,
+  withCredentials: true,
+  timeout: 60000,
 });
 
-// Request interceptor - HAPUS Authorization header logic
-api.interceptors.request.use(
-  (config) => {
-    // Jangan set Authorization header, biarkan cookies yang handle
-    console.log('[Request Interceptor] Using cookies for authentication');
-    return config;
-  },
-  (error) => {
-    return Promise.reject(error);
+// ========================
+// HELPER RESPONS
+// ========================
+
+/** Body respons. Amplop lama `{status:"success", message, data}` dibuka menjadi `data`. */
+export function unwrap(res) {
+  const body = res?.data;
+  if (body && typeof body === 'object' && !Array.isArray(body) && body.status === 'success' && 'data' in body) {
+    return body.data;
   }
-);
+  return body;
+}
 
-let isRefreshing = false;
-let failedQueue = [];
+/** Pesan galat per field dari error validasi backend (`fieldErrors`), atau objek kosong. */
+export function getFieldErrors(err) {
+  const fieldErrors = err?.response?.data?.fieldErrors;
+  return fieldErrors && typeof fieldErrors === 'object' ? fieldErrors : {};
+}
 
-const processQueue = (error) => {
-  failedQueue.forEach(prom => {
-    if (error) {
-      prom.reject(error);
-    } else {
-      prom.resolve();
-    }
-  });
-  failedQueue = [];
+/** Pesan galat untuk ditampilkan ke pengguna; `fallback` bila backend tidak memberi pesan. */
+export function getErrorMessage(err, fallback = 'Terjadi kesalahan. Silakan coba lagi.') {
+  const data = err?.response?.data;
+  const message = data && typeof data === 'object' && typeof data.message === 'string' ? data.message.trim() : '';
+  const details = Object.values(getFieldErrors(err)).filter((v) => typeof v === 'string' && v);
+  if (details.length) return message ? `${message}: ${details.join('; ')}` : details.join('; ');
+  return message || fallback;
+}
+
+// ========================
+// SESI: REFRESH TOKEN
+// ========================
+
+const REFRESH_LOCK = 'nusacart-refresh';
+const SESSION_MARKER_KEY = 'nusacart:sessionRefreshedAt';
+
+let authHandlers = {
+  isAuthenticated: () => false,
+  onSessionExpired: () => {},
 };
 
-// Response interceptor - Improved untuk handle cookie-based refresh
+/** Dipanggil authStore: status login saat ini dan tindakan saat sesi dipastikan berakhir. */
+export function configureAuthHandlers(handlers) {
+  authHandlers = { ...authHandlers, ...handlers };
+}
+
+// Penanda "cookie sesi terakhir diperbarui" bersama semua tab: `<epoch ms>:<acak>`. Berubah setiap login/refresh,
+// jadi perbandingan string tepat walau dua kejadian jatuh di milidetik yang sama.
+let memoryMarker = '';
+
+function readSessionMarker() {
+  try {
+    return localStorage.getItem(SESSION_MARKER_KEY) ?? '';
+  } catch {
+    return memoryMarker;
+  }
+}
+
+const markerTime = (marker) => Number(marker.split(':')[0]) || 0;
+
+/** Catat bahwa cookie sesi baru saja diperbarui (setelah login atau refresh); dibaca semua tab. */
+export function markSessionFresh() {
+  memoryMarker = `${Date.now()}:${Math.random().toString(36).slice(2, 10)}`;
+  try {
+    localStorage.setItem(SESSION_MARKER_KEY, memoryMarker);
+  } catch {
+    // localStorage tidak tersedia: koordinasi antar tab dilewati
+  }
+}
+
+// Tanpa Web Locks, refresh tetap diserialkan di dalam tab ini.
+let tabQueue = Promise.resolve();
+
+/**
+ * Refresh token diserialkan antar tab dengan Web Locks: backend menolak (401) refresh kedua yang memakai
+ * cookie lama, jadi dua tab tidak boleh me-refresh bersamaan. Tanpa Web Locks hanya diserialkan di tab ini;
+ * sisa balapan antar tab ditangani interceptor dengan mengulang request asli sekali.
+ */
+function withRefreshLock(task) {
+  if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+    return navigator.locks.request(REFRESH_LOCK, task);
+  }
+  const run = tabQueue.then(task);
+  tabQueue = run.catch(() => {});
+  return run;
+}
+
+const inFlight = { forced: null, proactive: null };
+
+/**
+ * Perbarui cookie sesi; pemanggil dengan mode yang sama di tab ini berbagi satu promise.
+ * - Tanpa opsi (dipakai interceptor setelah 401): di dalam kunci, dilewati bila tab ini atau tab lain sudah
+ *   me-refresh sejak permintaan dibuat (cookie dipakai bersama semua tab).
+ * - `ifOlderThan` (ms, refresh proaktif): dilewati bila refresh terakhir lebih baru dari batas itu.
+ */
+export function refreshSession({ ifOlderThan } = {}) {
+  const mode = ifOlderThan === undefined ? 'forced' : 'proactive';
+  if (!inFlight[mode]) {
+    const markerAtRequest = readSessionMarker();
+    inFlight[mode] = withRefreshLock(async () => {
+      const marker = readSessionMarker();
+      const skip = mode === 'proactive' ? Date.now() - markerTime(marker) < ifOlderThan : marker !== markerAtRequest;
+      if (skip) return;
+      await api.post('/api/auth/refresh', null, { timeout: 10000 });
+      markSessionFresh();
+    }).finally(() => {
+      inFlight[mode] = null;
+    });
+  }
+  return inFlight[mode];
+}
+
+const isAuthEndpoint = (url = '') => /(^|\/)api\/auth\//.test(url);
+
+api.interceptors.request.use((config) => {
+  config._sessionMarker = readSessionMarker();
+  return config;
+});
+
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
-    const originalRequest = error.config;
-    
-    if (!originalRequest) {
-      console.error('[Response Interceptor] Original request config is missing.');
-      return Promise.reject(error);
-    }
+    const config = error.config;
+    const status = error.response?.status;
+    if (!config || isAuthEndpoint(config.url)) return Promise.reject(error);
 
-    console.log('[Response Interceptor] Error status:', error.response?.status);
-    console.log('[Response Interceptor] Original request URL:', originalRequest.url);
-    console.log('[Response Interceptor] Error message:', error.response?.data?.message);
-
-    // Handle 401 Unauthorized errors (token expired or invalid)
-    // Tambahkan juga handle 400 dengan pesan 'User not authenticated'
-    const isAuthError = (
-      error.response?.status === 401 ||
-      (error.response?.status === 400 && error.response?.data?.message === 'User not authenticated')
-    );
-    if (isAuthError && !originalRequest._retry) {
-      // Skip refresh for auth endpoints to avoid infinite loops
-      if (originalRequest.url?.includes('/api/auth/login') || 
-          originalRequest.url?.includes('/api/auth/register') ||
-          originalRequest.url?.includes('/api/auth/refresh')) {
-        console.log('[Response Interceptor] Skipping refresh for auth endpoint');
+    if (status === 401 && authHandlers.isAuthenticated()) {
+      if (config._authRetried) {
+        if (!config.skipAuthRedirect) authHandlers.onSessionExpired();
         return Promise.reject(error);
       }
-
-      // If already refreshing, queue the request
-      if (isRefreshing) {
-        console.log('[Response Interceptor] Already refreshing, queueing request');
-        return new Promise(function(resolve, reject) {
-          failedQueue.push({ resolve, reject });
-        })
-        .then(() => {
-          console.log('[Response Interceptor] Retrying queued request');
-          return api(originalRequest);
-        })
-        .catch(err => {
-          console.error('[Response Interceptor] Queued request failed:', err);
-          return Promise.reject(err);
-        });
-      }
-
-      originalRequest._retry = true;
-      isRefreshing = true;
-
-      try {
-        console.log('[Response Interceptor] Attempting token refresh...');
-        const refreshResponse = await axios.post('http://localhost:6060/api/auth/refresh', {}, { 
-          withCredentials: true,
-          timeout: 10000 // 10 second timeout
-        });
-        
-        console.log('[Response Interceptor] Token refresh successful:', refreshResponse.data);
-        processQueue(null);
-        
-        // Retry the original request
-        console.log('[Response Interceptor] Retrying original request');
-        return api(originalRequest);
-        
-      } catch (refreshError) {
-        console.error('[Response Interceptor] Token refresh failed:', refreshError.response?.data || refreshError.message);
-        processQueue(refreshError);
-        
-        // Clear any auth state and redirect to login
-        if (typeof window !== 'undefined') {
-          // Clear any stored auth state
-          localStorage.removeItem('userLoginStatus');
-          sessionStorage.clear();
-          
-          // Show user-friendly message
-          if (refreshError.response?.status === 401) {
-            console.log('[Response Interceptor] Session expired, redirecting to login');
-            alert('Sesi Anda telah berakhir. Silakan login kembali.');
-          } else {
-            console.log('[Response Interceptor] Refresh failed, redirecting to login');
-            alert('Terjadi masalah dengan autentikasi. Silakan login kembali.');
-          }
-          
-          // Redirect to login
-          window.location.href = '/login';
+      config._authRetried = true;
+      // Bila cookie sudah diperbarui setelah request ini dikirim, cukup ulangi request-nya.
+      if (readSessionMarker() === config._sessionMarker) {
+        try {
+          await refreshSession();
+        } catch (refreshError) {
+          // 401: cookie mungkin sudah dirotasi tab lain, jadi request asli tetap diulang sekali.
+          if (refreshError.response?.status !== 401) return Promise.reject(refreshError);
         }
-        
-        return Promise.reject(refreshError);
-      } finally {
-        isRefreshing = false;
       }
+      return api(config);
     }
 
-    // Handle other errors
-    if (error.response?.status === 403) {
-      console.warn('[Response Interceptor] Access forbidden (403)');
-      if (typeof window !== 'undefined') {
-        alert('Anda tidak memiliki akses untuk melakukan tindakan ini.');
-      }
+    if (status === 403) {
+      notify.error(getErrorMessage(error, 'Anda tidak memiliki akses untuk melakukan tindakan ini.'), { id: 'forbidden' });
     }
-
     return Promise.reject(error);
-  }
+  },
 );
-
-// Function to proactively refresh token before it expires
-export const proactiveTokenRefresh = async () => {
-  if (isRefreshing) {
-    console.log('[Proactive Refresh] Already refreshing, skipping');
-    return;
-  }
-
-  try {
-    console.log('[Proactive Refresh] Attempting proactive token refresh...');
-    isRefreshing = true;
-    
-    const response = await axios.post('http://localhost:6060/api/auth/refresh', {}, { 
-      withCredentials: true,
-      timeout: 10000
-    });
-    
-    console.log('[Proactive Refresh] Proactive refresh successful:', response.data);
-    return response.data;
-    
-  } catch (error) {
-    console.error('[Proactive Refresh] Proactive refresh failed:', error.response?.data || error.message);
-    
-    // If proactive refresh fails, user will be logged out on next API call
-    if (error.response?.status === 401) {
-      console.log('[Proactive Refresh] Refresh token expired, user will be logged out on next request');
-    }
-    
-    throw error;
-  } finally {
-    isRefreshing = false;
-  }
-};
-
-// Set up proactive token refresh every 10 minutes
-if (typeof window !== 'undefined') {
-  setInterval(() => {
-    // Only refresh if user seems to be active (check if any auth store exists)
-    const authState = localStorage.getItem('userLoginStatus');
-    if (authState) {
-      try {
-        const parsed = JSON.parse(authState);
-        if (parsed.state?.isLoggedIn) {
-          console.log('[Proactive Refresh] User is logged in, attempting proactive refresh');
-          proactiveTokenRefresh().catch(err => {
-            console.log('[Proactive Refresh] Proactive refresh failed, will handle on next API call');
-          });
-        }
-      } catch (e) {
-        console.log('[Proactive Refresh] Could not parse auth state');
-      }
-    }
-  }, 10 * 60 * 1000); // 10 minutes
-}
 
 // ========================
 // PHONE UTILITIES
 // ========================
 
-/**
- * Format nomor telepon untuk ditampilkan ke user
- * Mengubah format internasional kembali ke format Indonesia yang familiar
- * 
- * @param {string} phoneNumber - Nomor telepon dalam format internasional (628xxx)
- * @returns {string} - Nomor telepon dalam format yang user-friendly (08xxx)
- */
+/** Nomor internasional (628xxx) menjadi format lokal (08xxx). */
 export const formatPhoneNumberForDisplay = (phoneNumber) => {
   if (!phoneNumber) return '';
-  
-  // Jika nomor dimulai dengan 62, ubah ke 08
-  if (phoneNumber.startsWith('62')) {
-    return '0' + phoneNumber.substring(2);
-  }
-  
-  // Jika sudah dalam format 08, return as is
-  if (phoneNumber.startsWith('08')) {
-    return phoneNumber;
-  }
-  
-  // Jika format lain, return as is
+  if (phoneNumber.startsWith('62')) return '0' + phoneNumber.substring(2);
   return phoneNumber;
 };
 
-/**
- * Mask nomor telepon untuk privacy
- * Contoh: 081234567890 -> 0812****7890
- * 
- * @param {string} phoneNumber - Nomor telepon
- * @returns {string} - Nomor telepon yang di-mask
- */
+/** Samarkan nomor telepon, mis. 081234567890 → 0812****7890. */
 export const maskPhoneNumber = (phoneNumber) => {
   if (!phoneNumber) return '';
-  
   const formatted = formatPhoneNumberForDisplay(phoneNumber);
-  
   if (formatted.length < 8) return formatted;
-  
-  // Tampilkan 4 digit pertama dan 4 digit terakhir
-  const start = formatted.substring(0, 4);
-  const end = formatted.substring(formatted.length - 4);
-  const middle = '*'.repeat(formatted.length - 8);
-  
-  return start + middle + end;
+  return formatted.substring(0, 4) + '*'.repeat(formatted.length - 8) + formatted.substring(formatted.length - 4);
 };
 
 // ========================
-// AUTH API ENDPOINTS
+// AUTH
 // ========================
 export const authAPI = {
   login: (data) => api.post('/api/auth/login', data),
   register: (data) => api.post('/api/auth/register', data),
+  /** `{email, verificationCode}` — kode 6 digit sebagai string. */
   verifyRegistration: (data) => api.post('/api/auth/verify-registration', data),
+  /** `{email, registrationToken}` */
   resendRegistrationOTP: (data) => api.post('/api/auth/resend-registration-otp', data),
+  /** `{email, registrationToken, newPhoneNumber}` */
   updatePhoneRegistration: (data) => api.post('/api/auth/update-phone-registration', data),
+  /** `{oldEmail, newEmail, registrationToken}` */
   updateEmailRegistration: (data) => api.post('/api/auth/update-email-registration', data),
+  /** `{email, registrationToken}` */
   getRegistrationInfo: (data) => api.post('/api/auth/get-registration-info', data),
   logout: () => api.post('/api/auth/logout'),
-  refresh: () => api.post('/api/auth/refresh'),
+  refresh: () => refreshSession(),
+  /** `{email}` — selalu 200 dengan pesan generik. */
   forgotPassword: (data) => api.post('/api/auth/forget_password', data),
-  confirmForgotPassword: (data) => api.post('/api/auth/confirm_forget_password', data),
+  /** `{email, otp}` → `{resetToken}` */
+  verifyResetOtp: (data) => api.post('/api/auth/verify_reset_otp', data),
+  /** `{resetToken, newPassword}` */
+  resetPassword: (data) => api.post('/api/auth/reset_password', data),
 };
 
 // ========================
-// USER API ENDPOINTS
+// USER / PROFIL
 // ========================
 export const userAPI = {
-  getById: (userId) => api.get(`/api/auth/users/${userId}`),
-  getProfile: () => api.get('/api/user/profile'),
+  getProfile: (config) => api.get('/api/user/profile', config),
+  /** Hanya `name`; email, nomor HP, dan password lewat OTP. */
   updateProfile: (data) => api.put('/api/user/update_profile', data),
+  /** `{changeType: PHONE|EMAIL|PASSWORD, currentPassword, newEmail?, newPhoneNumber?}` */
+  requestProfileOtp: (data) => api.post('/api/user/request-profile-otp', data),
+  /** `{changeType, code (6 digit string), updateData?: {newPassword, confirmPassword}}` */
+  verifyProfileOtp: (data) => api.post('/api/user/verify-profile-otp', data),
 };
 
-// ========================
-// SELLER API ENDPOINTS
-// ========================
 export const sellerAPI = {
   register: (data) => api.post('/api/seller/register', data),
 };
 
 // ========================
-// GENERAL CATEGORY API ENDPOINTS
+// KATALOG
 // ========================
 export const generalCategoryAPI = {
   getAll: () => api.get('/api/general-categories'),
 };
 
-// ========================
-// CATEGORY API ENDPOINTS
-// ========================
 export const categoryAPI = {
-  getAll: (page = 0, size = 10) => api.get(`/api/categories?page=${page}&size=${size}`),
+  getAll: (page = 0, size = 10) => api.get('/api/categories', { params: { page, size } }),
   getById: (id) => api.get(`/api/categories/${id}`),
-  getByTokoId: (tokoId, page = 0, size = 10) => api.get(`/api/categories/toko/${tokoId}?page=${page}&size=${size}`),
-  getMyCategories: (page = 0, size = 10) => api.get(`/api/categories/my-categories?page=${page}&size=${size}`),
-  search: (name, page = 0, size = 10) => api.get(`/api/categories/search?name=${encodeURIComponent(name)}&page=${page}&size=${size}`),
+  getByTokoId: (tokoId, page = 0, size = 10) => api.get(`/api/categories/toko/${tokoId}`, { params: { page, size } }),
+  getMyCategories: (page = 0, size = 10) => api.get('/api/categories/my-categories', { params: { page, size } }),
+  search: (name, page = 0, size = 10) => api.get('/api/categories/search', { params: { name, page, size } }),
   create: (data) => api.post('/api/categories', data),
   update: (id, data) => api.put(`/api/categories/${id}`, data),
   delete: (id) => api.delete(`/api/categories/${id}`),
 };
 
-// ========================
-// PRODUCT API ENDPOINTS
-// ========================
-export const productAPI = {
-  getAll: (page = 0, size = 12) => api.get(`/api/products?page=${page}&size=${size}`),
-  getAllWithFilters: (queryString) => api.get(`/api/products?${queryString}`),
+/** Buang parameter kosong agar tidak terkirim sebagai `?minPrice=` dsb. */
+const cleanParams = (params = {}) =>
+  Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== ''));
 
-  // Get all products with comprehensive filtering
-  getAll: (params = {}) => {
-    const queryParams = new URLSearchParams();
-    
-    // Basic pagination
-    queryParams.append('page', params.page || 0);
-    queryParams.append('size', params.size || 12);
-    
-    // Optional filters
-    if (params.categoryId) queryParams.append('categoryId', params.categoryId);
-    if (params.tokoId) queryParams.append('tokoId', params.tokoId);
-    if (params.minPrice) queryParams.append('minPrice', params.minPrice);
-    if (params.maxPrice) queryParams.append('maxPrice', params.maxPrice);
-    if (params.minStock) queryParams.append('minStock', params.minStock);
-    if (params.productName) queryParams.append('productName', params.productName);
-    if (params.generalCategory) queryParams.append('generalCategory', params.generalCategory);
-    if (params.sortBy) queryParams.append('sortBy', params.sortBy);
-    if (params.sortDirection) queryParams.append('sortDirection', params.sortDirection);
-    if (params.activeOnly !== undefined) queryParams.append('activeOnly', params.activeOnly);
-    
-    return api.get(`/api/products?${queryParams.toString()}`);
-  },
-  
+export const productAPI = {
+  /**
+   * Daftar produk publik → `{content, page, size, totalElements, totalPages}`.
+   * params: page, size, categoryId, tokoId, minPrice, maxPrice, minStock, productName, generalCategory,
+   * sortBy, sortDirection.
+   */
+  list: (params = {}) => api.get('/api/products', { params: cleanParams(params) }),
   getById: (id) => api.get(`/api/products/${id}`),
-  getByTokoId: (tokoId, page = 0, size = 12) => api.get(`/api/products/toko/${tokoId}?page=${page}&size=${size}`),
-  getByCategoryId: (categoryId) => api.get(`/api/products/category/${categoryId}`),
-  search: (name) => api.get(`/api/products/search?name=${encodeURIComponent(name)}`),
-  getActive: () => api.get('/api/products/active'),
-  getBySellerId: (sellerId) => api.get(`/api/products/seller/${sellerId}`),
-  
-  // Create with JSON (for SellerDashboard) or multipart form data (for ProductCreator)
-  create: (data) => {
-    const formData = new FormData();
-    formData.append('productData', JSON.stringify({
-      productName: data.productName,
-      description: data.description,
-      price: Number(data.price),
-      stock: Number(data.stock),
-      idCategory: data.idCategory ? Number(data.idCategory) : undefined,
-      isActive: data.isActive,
-      generalCategory: data.generalCategory || undefined
-    }));
-    if (data.images) {
-      data.images.forEach(img => formData.append('images', img));
-    }
-    return api.post('/api/products', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
-  },
-  
-  // Update with JSON (for SellerDashboard) or multipart form data (for ProductCreator)
-  update: (id, data) => {
-    const formData = new FormData();
-    formData.append('productData', JSON.stringify({
-      productName: data.productName,
-      description: data.description,
-      price: Number(data.price),
-      stock: Number(data.stock),
-      idCategory: data.idCategory ? Number(data.idCategory) : undefined,
-      isActive: data.isActive,
-      generalCategory: data.generalCategory || undefined
-    }));
-    if (data.images) {
-      data.images.forEach(img => formData.append('images', img));
-    }
-    return api.put(`/api/products/${id}`, formData, { headers: { 'Content-Type': 'multipart/form-data' } });
-  },
-  
-  // Update JSON only (no images) - for backward compatibility
-  updateJson: (id, data) => api.put(`/api/products/${id}/json`, data),
+  /** params: name, page, size, sortBy, sortDirection → objek halaman. */
+  search: (params = {}) => api.get('/api/products/search', { params: cleanParams(params) }),
+  /** Produk milik seller yang login. params: search, page, size → objek halaman. */
+  my: (params = {}) => api.get('/api/products/my', { params: cleanParams(params) }),
+  /** FormData berisi `productData` (JSON string) dan `images` (opsional). */
+  create: (formData) => api.post('/api/products', formData),
+  /** FormData berisi `productData` (JSON string, boleh memuat `existingImageUrls`) dan `images` (opsional). */
+  update: (id, formData) => api.put(`/api/products/${id}`, formData),
+  /** Soft delete (produk dinonaktifkan). */
   delete: (id) => api.delete(`/api/products/${id}`),
 };
 
-// ========================
-// TOKO API ENDPOINTS
-// ========================
 export const tokoAPI = {
-  getAll: (page = 0, size = 10) => api.get(`/api/toko?page=${page}&size=${size}`),
+  getAll: (page = 0, size = 10) => api.get('/api/toko', { params: { page, size } }),
   getById: (id) => api.get(`/api/toko/${id}`),
   getMyStores: () => api.get('/api/toko/my-stores'),
-  search: (name, page = 0, size = 10) => {
-    if (name && name.trim()) {
-      return api.get(`/api/toko/search?name=${encodeURIComponent(name)}&page=${page}&size=${size}`);
-    } else {
-      return api.get(`/api/toko/search?page=${page}&size=${size}`);
-    }
-  },
-  // Note: POST endpoint tidak tersedia di backend
+  search: (name, page = 0, size = 10) => api.get('/api/toko/search', { params: cleanParams({ name: name?.trim(), page, size }) }),
   update: (id, data) => api.put(`/api/toko/${id}`, data),
   delete: (id) => api.delete(`/api/toko/${id}`),
 };
 
 // ========================
-// CART API ENDPOINTS
+// KERANJANG & PESANAN
 // ========================
 export const cartAPI = {
   get: () => api.get('/api/cart'),
   add: (data) => api.post('/api/cart', data),
-  updateQuantity: (id, quantity) => api.put(`/api/cart/${id}?quantity=${quantity}`),
+  updateQuantity: (id, quantity) => api.put(`/api/cart/${id}`, null, { params: { quantity } }),
   remove: (id) => api.delete(`/api/cart/${id}`),
 };
 
-// ========================
-// ORDER API ENDPOINTS
-// ========================
 export const orderAPI = {
+  /** `{addressId, paymentMethodId, promoCode?, items:[{productId, quantity}]}` → CheckoutResponseDTO */
   place: (data) => api.post('/api/orders', data),
   getAll: () => api.get('/api/orders'),
+  getById: (id) => api.get(`/api/orders/${id}`),
+  getCheckout: (checkoutId) => api.get(`/api/orders/checkout/${encodeURIComponent(checkoutId)}`),
+  /** Pembeli menandai sudah transfer → pembayaran menunggu konfirmasi seller. */
+  markCheckoutPaid: (checkoutId) => api.put(`/api/orders/checkout/${encodeURIComponent(checkoutId)}/mark-paid`),
+  cancel: (id, reason) => api.put(`/api/orders/${id}/cancel`, reason ? { reason } : {}),
+  complete: (id) => api.put(`/api/orders/${id}/complete`),
 };
 
-// ========================
-// PAYMENT API ENDPOINTS
-// ========================
-export const paymentAPI = {
-  updatePaymentStatus: (orderId, data) => api.put(`/api/payments/orders/${orderId}/payment-status`, data),
-  updateOrderStatus: (orderId, data) => api.put(`/api/payments/orders/${orderId}/order-status`, data),
+export const sellerOrderAPI = {
+  /** params: status, page, size → `{content, page, size, totalElements, totalPages}` */
+  list: (params = {}) => api.get('/api/seller/orders', { params: cleanParams(params) }),
+  confirmPayment: (id) => api.put(`/api/seller/orders/${id}/confirm-payment`),
+  process: (id) => api.put(`/api/seller/orders/${id}/process`),
+  ship: (id, { courier, trackingNumber }) => api.put(`/api/seller/orders/${id}/ship`, { courier, trackingNumber }),
+  deliver: (id) => api.put(`/api/seller/orders/${id}/deliver`),
+  cancel: (id, reason) => api.put(`/api/seller/orders/${id}/cancel`, { reason }),
 };
 
-// ========================
-// PAYMENT METHOD API ENDPOINTS
-// ========================
 export const paymentMethodAPI = {
   getAll: () => api.get('/api/payment-methods'),
   getActive: () => api.get('/api/payment-methods/active'),
-  getByType: (type) => api.get(`/api/payment-methods/by-type?type=${encodeURIComponent(type)}`),
+  getByType: (type) => api.get('/api/payment-methods/by-type', { params: { type } }),
 };
 
-// ========================
-// ADDRESS API ENDPOINTS
-// ========================
+export const trackingAPI = {
+  getByOrder: (orderId) => api.get(`/api/tracking/${orderId}`),
+  /** Seller pemilik toko; `status` harus sama dengan status pesanan saat ini. */
+  add: (orderId, data) => api.post(`/api/tracking/${orderId}`, data),
+};
+
+/** Alamat memakai properti `isUtama`. */
 export const addressAPI = {
   getAll: () => api.get('/api/address'),
   create: (data) => api.post('/api/address/new_address', data),
@@ -439,91 +332,81 @@ export const addressAPI = {
   setMain: (id) => api.put(`/api/address/set_main/${id}`),
 };
 
-// ========================
-// WISHLIST API ENDPOINTS
-// ========================
 export const wishlistAPI = {
-  getAll: () => api.get('/api/wishlist'), // Gets current user's wishlist
-  create: (data) => api.post('/api/wishlist', data),
-  getById: (id) => api.get(`/api/wishlist/${id}`),
-  getByUserId: (userId) => api.get(`/api/wishlist/user/${userId}`),
-  update: (id, data) => api.put(`/api/wishlist/${id}`, data),
-  delete: (id) => api.delete(`/api/wishlist/${id}`),
+  getAll: () => api.get('/api/wishlist'),
   addProduct: (productId) => api.post(`/api/wishlist/${productId}`),
   removeProduct: (productId) => api.delete(`/api/wishlist/${productId}`),
 };
 
 // ========================
-// DISCOUNT API ENDPOINTS
+// PROMO
 // ========================
 export const discountAPI = {
+  /** Promo yang masih berlaku (publik). */
+  list: () => api.get('/api/discounts'),
+  /** Validasi kode promo (publik). */
   getByCode: (promoCode) => api.get(`/api/discounts/${encodeURIComponent(promoCode)}`),
+  /** Khusus ADMIN. Kode duplikat → 409. */
   create: (data) => api.post('/api/discounts', data),
-  update: (promoCode, data) => api.put(`/api/discounts/${encodeURIComponent(promoCode)}`, data),
+  /** Khusus ADMIN. Body wajib memuat `promoCode`. */
+  update: (promoCode, data) => api.put(`/api/discounts/${encodeURIComponent(promoCode)}`, { ...data, promoCode }),
+  /** Khusus ADMIN. Promo yang sudah dipakai dinonaktifkan, bukan dihapus. */
+  remove: (promoCode) => api.delete(`/api/discounts/${encodeURIComponent(promoCode)}`),
 };
 
 // ========================
-// REVIEW API ENDPOINTS
+// ULASAN
 // ========================
 export const reviewAPI = {
   getByProduct: (productId) => api.get(`/api/reviews/product/${productId}`),
+  /** Mengembalikan ulasan yang dibuat. Hanya untuk pembeli dengan pesanan selesai. */
   create: (productId, data) => api.post(`/api/reviews/product/${productId}`, data),
   update: (reviewId, data) => api.put(`/api/reviews/${encodeURIComponent(reviewId)}`, data),
+  /** 204 tanpa body. */
+  delete: (reviewId) => api.delete(`/api/reviews/${encodeURIComponent(reviewId)}`),
 };
 
 // ========================
-// TRACKING API ENDPOINTS
+// ANALITIK SELLER
 // ========================
-export const trackingAPI = {
-  add: (orderId, data) => api.post(`/api/tracking/${orderId}`, data),
-  getByOrder: (orderId) => api.get(`/api/tracking/${orderId}`),
+/** `period` ∈ today|7_days|30_days|90_days|1_year; respons memuat `supportedPeriods`. */
+export const analyticsAPI = {
+  /** params: period, startDate, endDate, status */
+  get: (params = {}) => api.get('/api/seller/analytics', { params: cleanParams(params) }),
+  /** params: period, startDate, endDate */
+  summary: (params = {}) => api.get('/api/seller/analytics/summary', { params: cleanParams(params) }),
+  quick: (period) => api.get(`/api/seller/analytics/quick/${encodeURIComponent(period)}`),
 };
 
 // ========================
-// IMAGE UPLOAD API ENDPOINTS
+// UNGGAH GAMBAR
 // ========================
+const fileForm = (field, files) => {
+  const formData = new FormData();
+  [].concat(files).forEach((file) => formData.append(field, file));
+  return formData;
+};
+
+/** Semua unggahan menerima File; backend menentukan nama berkas dan mengembalikan `imageUrl`/`imageUrls`. */
 export const imageAPI = {
-  // Profile image upload
-  uploadProfile: (formData) => api.post('/api/images/upload/profile', formData, {
-    headers: { 'Content-Type': 'multipart/form-data' }
-  }),
-  
-  // Product image upload (single)
-  uploadProduct: (formData) => api.post('/api/images/upload/product', formData, {
-    headers: { 'Content-Type': 'multipart/form-data' }
-  }),
-  
-  // Store image upload
-  uploadStore: (formData) => api.post('/api/images/upload/store', formData, {
-    headers: { 'Content-Type': 'multipart/form-data' }
-  }),
-  
-  // Product multiple images upload
-  uploadProductMultiple: (formData) => api.post('/api/images/upload/product/multiple', formData, {
-    headers: { 'Content-Type': 'multipart/form-data' }
-  }),
-  
-  // General upload
-  upload: (formData) => api.post('/api/images/upload', formData, {
-    headers: { 'Content-Type': 'multipart/form-data' }
-  }),
+  /** Langsung tersimpan sebagai foto profil. */
+  uploadProfile: (file) => api.post('/api/images/upload/profile', fileForm('file', file)),
+  uploadProduct: (file) => api.post('/api/images/upload/product', fileForm('file', file)),
+  uploadStore: (file) => api.post('/api/images/upload/store', fileForm('file', file)),
+  /** Maksimal 5 berkas. */
+  uploadProductMultiple: (files) => api.post('/api/images/upload/product/multiple', fileForm('files', files)),
 };
 
 // ========================
-// CHAT API ENDPOINTS (Using real backend endpoints)
+// CHAT
 // ========================
 export const chatAPI = {
-  // Send a message (real backend endpoint)
-  sendMessage: (data) => api.post('/api/chat/send', data),
-  
-  // Get chat history between users (real backend endpoint) 
-  getChatHistory: (receiverId) => api.get(`/api/chat/history?receiverId=${receiverId}`),
-  
-  // Report chat (real backend endpoint)
-  reportChat: (data) => api.post('/api/chat/report', data),
-  
-  // Get store info for chat
-  getStoreInfo: (storeId) => api.get(`/api/toko/${storeId}`),
+  /** `[{partnerId, partnerName, partnerAvatar, tokoId, tokoName, lastMessage, lastMessageAt}]`, terbaru dulu. */
+  conversations: () => api.get('/api/chat/conversations'),
+  /** Riwayat dengan satu pengguna, urut naik berdasarkan `createdAt`. */
+  history: (receiverId) => api.get('/api/chat/history', { params: { receiverId } }),
+  send: (data) => api.post('/api/chat/send', data),
+  report: (data) => api.post('/api/chat/report', data),
 };
 
 export default api;

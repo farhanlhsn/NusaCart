@@ -1,8 +1,6 @@
 import React, { useState } from "react";
-import { useNavigate } from "react-router-dom";
 
-export default function kontak() {
-    const navigate = useNavigate();
+export default function Kontak() {
     const [formData, setFormData] = useState({
         name: '',
         email: '',

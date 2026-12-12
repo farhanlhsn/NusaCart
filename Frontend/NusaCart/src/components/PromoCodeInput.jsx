@@ -13,8 +13,7 @@ const PromoCodeInput = ({ onDiscountApplied }) => {
     validatePromoCode,
     applyDiscount,
     removeDiscount,
-    clearValidation,
-    calculateDiscountAmount
+    clearValidation
   } = useDiscountStore();
 
   const handleValidateCode = async () => {
@@ -32,7 +31,7 @@ const PromoCodeInput = ({ onDiscountApplied }) => {
           onDiscountApplied(discountData);
         }
       }
-    } catch (error) {
+    } catch {
       // Error is already handled by the store
     }
   };
@@ -51,13 +50,6 @@ const PromoCodeInput = ({ onDiscountApplied }) => {
     setPromoCode('');
     setShowInput(false);
     clearValidation();
-  };
-
-  const formatPrice = (price) => {
-    return new Intl.NumberFormat('id-ID', {
-      style: 'currency',
-      currency: 'IDR'
-    }).format(price);
   };
 
   if (appliedDiscount) {

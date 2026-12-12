@@ -1,0 +1,161 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AxiosError } from 'axios';
+
+vi.mock('../lib/notify', () => {
+  const notify = { success: vi.fn(), error: vi.fn(), info: vi.fn() };
+  return { notify, default: notify };
+});
+
+import api from '../services/api';
+import useAuthStore, { startSessionTimers, stopSessionTimers } from './authStore';
+import useCartStore from './cartStore';
+import { notify } from '../lib/notify';
+
+const profile = {
+  userId: 7,
+  name: 'Sari',
+  email: 'sari@contoh.id',
+  phoneNumber: '6281234567890',
+  role: ['USER', 'SELLER'],
+  profilePicture: '/uploads/profiles/sari.webp',
+  verified: true,
+};
+
+function fakeServer(handler) {
+  const calls = [];
+  api.defaults.adapter = async (config) => {
+    const key = `${config.method.toUpperCase()} ${config.url}`;
+    calls.push(key);
+    const [status, data = {}] = await handler(config, calls.filter((c) => c === key).length);
+    const response = { data, status, statusText: String(status), headers: {}, config, request: {} };
+    if (status >= 200 && status < 300) return response;
+    throw new AxiosError(`Request failed with status code ${status}`, AxiosError.ERR_BAD_REQUEST, config, {}, response);
+  };
+  return calls;
+}
+
+const persisted = () => JSON.parse(localStorage.getItem('userLoginStatus'));
+const originalAdapter = api.defaults.adapter;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  useAuthStore.setState({ isAuthenticated: false, user: null, loading: false, error: null });
+});
+
+afterEach(() => {
+  stopSessionTimers();
+  vi.useRealTimers();
+  api.defaults.adapter = originalAdapter;
+});
+
+describe('authStore', () => {
+  it('login menyimpan profil lengkap di memori tetapi hanya data minimal di localStorage', async () => {
+    fakeServer(() => [200, { status: 'success', message: 'Login berhasil', user: profile }]);
+
+    await useAuthStore.getState().login({ email: profile.email, password: 'rahasia' });
+
+    const { isAuthenticated, user } = useAuthStore.getState();
+    expect(isAuthenticated).toBe(true);
+    expect(user).toMatchObject({ email: profile.email, roles: ['USER', 'SELLER'] });
+    expect(persisted().state).toEqual({
+      isAuthenticated: true,
+      user: { userId: 7, name: 'Sari', roles: ['USER', 'SELLER'], profilePicture: '/uploads/profiles/sari.webp' },
+    });
+    expect(localStorage.getItem('userLoginStatus')).not.toContain('sari@contoh.id');
+    expect(localStorage.getItem('userLoginStatus')).not.toContain('6281234567890');
+  });
+
+  it('login akun belum terverifikasi tidak menandai sesi aktif', async () => {
+    fakeServer(() => [200, { status: 'success', user: { ...profile, verified: false }, registrationToken: 'tok' }]);
+    const data = await useAuthStore.getState().login({ email: profile.email, password: 'rahasia' });
+    expect(data.registrationToken).toBe('tok');
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+  });
+
+  it('login gagal (401) melempar error tanpa mengubah sesi yang sedang aktif', async () => {
+    const calls = fakeServer(() => [401, { status: 'error', message: 'Email atau password salah', code: 'UNAUTHORIZED' }]);
+    const session = { userId: 7, name: 'Sari', roles: ['USER'] };
+    useAuthStore.setState({ isAuthenticated: true, user: session });
+
+    await expect(useAuthStore.getState().login({ email: 'x@y.z', password: 'salah' })).rejects.toBeTruthy();
+
+    expect(calls).toEqual(['POST /api/auth/login']);
+    expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: true, user: session, error: 'Email atau password salah' });
+  });
+
+  it('updateUser memakai peran terbaru dari data backend', () => {
+    useAuthStore.setState({ isAuthenticated: true, user: { userId: 7, name: 'Sari', roles: ['USER'] } });
+    useAuthStore.getState().updateUser({ role: ['USER', 'SELLER'] });
+    expect(useAuthStore.getState().user.roles).toEqual(['USER', 'SELLER']);
+  });
+
+  it('logout memanggil API, menghapus sesi, dan mereset store milik pengguna', async () => {
+    const calls = fakeServer(() => [200, {}]);
+    useAuthStore.setState({ isAuthenticated: true, user: { userId: 7, name: 'Sari', roles: ['USER'] } });
+    useCartStore.setState({ products: [{ id: 1 }] });
+
+    await useAuthStore.getState().logout();
+
+    expect(calls).toContain('POST /api/auth/logout');
+    expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: false, user: null });
+    expect(useCartStore.getState().products).toEqual([]);
+    expect(persisted().state).toEqual({ isAuthenticated: false, user: null });
+  });
+
+  it('sesi yang berakhir saat request (refresh gagal) membersihkan state dan memberi satu notifikasi', async () => {
+    fakeServer(() => [401, { status: 'error', message: 'Sesi tidak valid', code: 'UNAUTHORIZED' }]);
+    useAuthStore.setState({ isAuthenticated: true, user: { userId: 7, name: 'Sari', roles: ['USER'] } });
+    useCartStore.setState({ products: [{ id: 1 }] });
+
+    await Promise.allSettled([api.get('/api/cart'), api.get('/api/orders')]);
+
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    expect(useCartStore.getState().products).toEqual([]);
+    expect(notify.error).toHaveBeenCalledTimes(1);
+  });
+
+  it('refresh proaktif berjalan dari timer sesi hanya saat sesi sudah lama, dan berhenti setelah stop', async () => {
+    vi.useFakeTimers();
+    const calls = fakeServer(() => [200, profile]);
+    useAuthStore.setState({ isAuthenticated: true, user: { userId: 7, name: 'Sari', roles: ['USER'] } });
+
+    startSessionTimers();
+    await vi.advanceTimersByTimeAsync(0);
+    // Saat mulai, profil lengkap dimuat sekali untuk memvalidasi sesi
+    expect(calls).toEqual(['GET /api/user/profile']);
+    expect(useAuthStore.getState().user.email).toBe(profile.email);
+
+    // Belum ada catatan refresh: tick pertama me-refresh
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls.filter((c) => c === 'POST /api/auth/refresh')).toHaveLength(1);
+
+    // Baru saja di-refresh: tick berikutnya tidak me-refresh lagi
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls.filter((c) => c === 'POST /api/auth/refresh')).toHaveLength(1);
+
+    // Setelah 10 menit sejak refresh terakhir, refresh lagi
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(calls.filter((c) => c === 'POST /api/auth/refresh')).toHaveLength(2);
+
+    stopSessionTimers();
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    expect(calls.filter((c) => c === 'POST /api/auth/refresh')).toHaveLength(2);
+  });
+});
+
+describe('migrasi state persist lama', () => {
+  it('membaca bentuk lama {isLoggedIn, user lengkap} sebagai sesi aktif dengan data minimal', async () => {
+    localStorage.setItem('userLoginStatus', JSON.stringify({
+      state: { isLoggedIn: true, user: profile },
+      version: 0,
+    }));
+    vi.resetModules();
+    const { default: freshStore } = await import('./authStore');
+
+    expect(freshStore.getState().isAuthenticated).toBe(true);
+    expect(freshStore.getState().user).toEqual({
+      userId: 7, name: 'Sari', roles: ['USER', 'SELLER'], profilePicture: '/uploads/profiles/sari.webp',
+    });
+    expect(localStorage.getItem('userLoginStatus')).not.toContain('sari@contoh.id');
+  });
+});

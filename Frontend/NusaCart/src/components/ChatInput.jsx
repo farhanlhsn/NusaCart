@@ -3,6 +3,7 @@ import { Send, Paperclip, Smile, Package, ShoppingCart, X, Clock, CheckCircle, T
 import useOrderStore from '../stores/orderStore';
 import useProductStore from '../stores/productStore';
 import useAuthStore from '../stores/authStore';
+import { assetUrl } from '../config';
 
 const ChatInput = memo(({ onSendMessage, disabled = false, currentConversation }) => {
   const [message, setMessage] = useState('');
@@ -15,7 +16,7 @@ const ChatInput = memo(({ onSendMessage, disabled = false, currentConversation }
   const attachmentMenuRef = useRef(null);
 
   const { user } = useAuthStore();
-  const { orders, fetchOrders } = useOrderStore();
+  const { fetchOrders } = useOrderStore();
   const { fetchProductsByTokoId } = useProductStore();
 
   // Common emojis for quick access
@@ -81,16 +82,16 @@ const ChatInput = memo(({ onSendMessage, disabled = false, currentConversation }
         // Try imageUrls first (main field)
         if (product.imageUrls && Array.isArray(product.imageUrls) && product.imageUrls.length > 0) {
           const firstImage = product.imageUrls[0];
-          imageUrl = firstImage.startsWith('http') ? firstImage : `http://localhost:6060${firstImage}`;
+          imageUrl = assetUrl(firstImage);
         }
         // Fallback to imageUrl field
         else if (product.imageUrl) {
-          imageUrl = product.imageUrl.startsWith('http') ? product.imageUrl : `http://localhost:6060${product.imageUrl}`;
+          imageUrl = assetUrl(product.imageUrl);
         }
         // Fallback to images field (legacy)
         else if (product.images && Array.isArray(product.images) && product.images.length > 0) {
           const firstImage = product.images[0];
-          imageUrl = firstImage.startsWith('http') ? firstImage : `http://localhost:6060${firstImage}`;
+          imageUrl = assetUrl(firstImage);
         }
         
         return {
@@ -250,7 +251,7 @@ const ChatInput = memo(({ onSendMessage, disabled = false, currentConversation }
             </div>
           ) : (
             <div className="flex items-center p-2 bg-white rounded border">
-              <img
+              <img loading="lazy"
                 src={selectedAttachment.data.imageUrls?.[0] || selectedAttachment.data.imageUrl || "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=400&q=80"}
                 alt={selectedAttachment.data.productName}
                 className="w-10 h-10 rounded-lg object-cover mr-3"
@@ -354,7 +355,7 @@ const ChatInput = memo(({ onSendMessage, disabled = false, currentConversation }
                                 <div className="flex items-center">
                                   <div className="relative w-12 h-12 mr-3">
                                     {product.imageUrl ? (
-                                      <img
+                                      <img loading="lazy"
                                         src={product.imageUrl}
                                         alt={product.productName}
                                         className="w-12 h-12 rounded-lg object-cover border border-gray-200"

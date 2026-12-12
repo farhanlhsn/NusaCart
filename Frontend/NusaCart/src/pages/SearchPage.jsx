@@ -3,7 +3,8 @@ import { useLocation, useNavigate } from "react-router-dom";
 import ProductCard from "../components/ProductCard";
 import ChatButton from "../components/ChatButton";
 import useSearchStore from "../stores/searchStore";
-import useProductStore from "../stores/productStore";
+import { productAPI } from "../services/api";
+import { assetUrl } from '../config';
 
 function useQuery() {
   return new URLSearchParams(useLocation().search);
@@ -13,8 +14,7 @@ export default function SearchPage() {
   const query = useQuery();
   const navigate = useNavigate();
   const searchName = query.get("name") || "";
-  const { results, stores, loading, error, fetchSearchResults, setDummy } = useSearchStore();
-  const { fetchProductsWithFilters } = useProductStore();
+  const { results, stores, loading, error, fetchSearchResults } = useSearchStore();
   
   const [filters, setFilters] = useState({
     categoryId: '',
@@ -104,19 +104,8 @@ export default function SearchPage() {
       // Always show active products only
       queryParams.append('activeOnly', 'true');
       
-      const response = await fetch(`http://localhost:6060/api/products?${queryParams}`, {
-        method: 'GET',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json'
-        }
-      });
-      
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-      
-      const data = await response.json();
+      const response = await productAPI.list(Object.fromEntries(queryParams));
+      const data = response.data;
       console.log('Filter response:', data);
       
       // Handle different response structures
@@ -331,10 +320,8 @@ export default function SearchPage() {
                           {/* Store Image */}
                           <div className="w-16 h-16 mb-4 rounded-full overflow-hidden bg-gray-100 flex-shrink-0">
                             {store.profilePictureToko ? (
-                              <img 
-                                src={store.profilePictureToko.startsWith('http') 
-                                  ? store.profilePictureToko 
-                                  : `http://localhost:6060${store.profilePictureToko}`} 
+                              <img loading="lazy" 
+                                src={assetUrl(store.profilePictureToko)} 
                                 alt={store.namaToko || store.name} 
                                 className="w-full h-full object-cover"
                                 onError={(e) => {

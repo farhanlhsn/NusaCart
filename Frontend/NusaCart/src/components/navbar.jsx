@@ -12,6 +12,7 @@ import {
 import "./navbar.css";
 import useAuthStore from "../stores/authStore";
 import { useNavigate } from "react-router-dom";
+import { assetUrl } from '../config';
 
 export default function Navbar() {
   const { user } = useAuthStore();
@@ -29,7 +30,7 @@ export default function Navbar() {
   }, []);
 
   const profileImageUrl = user && user.profilePicture 
-        ? `http://localhost:6060${user.profilePicture}` 
+        ? assetUrl(user.profilePicture) 
         : null; 
 
 
@@ -47,7 +48,7 @@ export default function Navbar() {
             {/* Desktop Menu */}
             <div className="desktop-menu">
               <a href="/" className="menu-item">Beranda</a>
-              <a href="/contact" className="menu-item">Kontak</a>
+              <a href="/kontak" className="menu-item">Kontak</a>
               <a href="/about" className="menu-item">Tentang</a>
             </div>
           </div>

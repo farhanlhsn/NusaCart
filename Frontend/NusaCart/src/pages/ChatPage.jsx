@@ -45,13 +45,11 @@ export default function ChatPage() {
     const currentConversation = useChatStore(state => state.currentConversation);
     const messages = useChatStore(state => state.messages);
     const loading = useChatStore(state => state.loading);
-    const error = useChatStore(state => state.error);
     const fetchConversations = useChatStore(state => state.fetchConversations);
     const fetchMessages = useChatStore(state => state.fetchMessages);
     const sendMessage = useChatStore(state => state.sendMessage);
     const setCurrentConversation = useChatStore(state => state.setCurrentConversation);
     const fetchStoreInfo = useChatStore(state => state.fetchStoreInfo);
-    const clearError = useChatStore(state => state.clearError);
 
     // Load conversations when component mounts
     useEffect(() => {

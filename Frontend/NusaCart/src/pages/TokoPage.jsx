@@ -25,6 +25,7 @@ import useAuthStore from '../stores/authStore';
 import ProductCard from '../components/ProductCard';
 import ProductRating from '../components/ProductRating';
 import { toast } from 'react-hot-toast';
+import { assetUrl } from '../config';
 
 const TokoPage = () => {
   const { id } = useParams(); 
@@ -119,7 +120,7 @@ const TokoPage = () => {
     try {
       await addToCart(product.productId, 1);
       toast.success(`${product.productName} ditambahkan ke keranjang`);
-    } catch (error) {
+    } catch {
       toast.error('Gagal menambahkan ke keranjang');
     }
   };
@@ -140,7 +141,7 @@ const TokoPage = () => {
         await addToWishlist(product.productId);
         toast.success('Ditambahkan ke wishlist');
       }
-    } catch (error) {
+    } catch {
       toast.error('Gagal mengubah wishlist');
     }
   };
@@ -169,7 +170,7 @@ const TokoPage = () => {
           text: `Lihat toko ${currentStore?.namaToko || 'ini'} di NusaCart`,
           url: url,
         });
-      } catch (error) {
+      } catch {
         // Fallback to clipboard
         navigator.clipboard.writeText(url);
         toast.success('Link toko disalin ke clipboard');
@@ -241,9 +242,7 @@ const TokoPage = () => {
               <div className="w-24 h-24 lg:w-32 lg:h-32 rounded-full bg-gray-200 overflow-hidden">
                 {currentStore.profilePictureToko ? (
                   <img
-                    src={currentStore.profilePictureToko.startsWith('http') 
-                      ? currentStore.profilePictureToko 
-                      : `http://localhost:6060${currentStore.profilePictureToko}`}
+                    src={assetUrl(currentStore.profilePictureToko)}
                     alt={currentStore.namaToko}
                     className="w-full h-full object-cover"
                   />
@@ -494,11 +493,9 @@ const TokoPage = () => {
                     
                     {/* Product Image */}
                     <div className="flex-shrink-0">
-                      <img
+                      <img loading="lazy"
                         src={product.imageUrls && product.imageUrls.length > 0
-                          ? (product.imageUrls[0].startsWith('http') 
-                             ? product.imageUrls[0] 
-                             : `http://localhost:6060${product.imageUrls[0]}`)
+                          ? assetUrl(product.imageUrls[0])
                           : "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=400&q=80"}
                         alt={product.productName}
                         className="w-20 h-20 object-cover rounded-lg"
