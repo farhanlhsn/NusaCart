@@ -1,429 +1,256 @@
-import React, { useEffect } from "react";
-import logo from "../assets/Logo.png";
-import useAuthStore from "../stores/authStore";	
-import api from "../services/api";
+import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useState } from "react";
 import { ArrowLeft } from "lucide-react";
+import logo from "../assets/Logo.png";
 import successIconSvg from "../assets/successIcon.svg";
+import AuthBanner from "../components/auth/AuthBanner";
+import useAuthStore from "../stores/authStore";
+import { authAPI, getErrorMessage } from "../services/api";
 
-// Add custom CSS for animations
-const toastStyles = `
-  @keyframes slideDown {
-    from {
-      transform: translate(-50%, -100%);
-      opacity: 0;
-    }
-    to {
-      transform: translate(-50%, 0);
-      opacity: 1;
-    }
-  }
-  
-  .animate-slide-down {
-    animation: slideDown 0.3s ease-out;
-  }
-`;
+const CheckIcon = ({ className }) => <img src={successIconSvg} alt="Berhasil" className={className} />;
 
-// Inject styles
-if (typeof document !== 'undefined') {
-  const styleSheet = document.createElement("style");
-  styleSheet.type = "text/css";
-  styleSheet.innerText = toastStyles;
-  document.head.appendChild(styleSheet);
-}
+const INPUT_CLASS =
+  "w-full px-4 md:px-5 py-3 rounded-2xl bg-white text-black focus:outline-none focus:ring-2 focus:ring-white/50 text-sm md:text-base";
+const LABEL_CLASS = "block text-white text-sm md:text-base font-medium mb-2 text-left";
+const SUBMIT_CLASS =
+  "w-full py-3 rounded-2xl bg-[#3E3E3E] text-white font-bold text-base md:text-lg disabled:opacity-50 hover:bg-[#2E2E2E] transition-colors";
 
-// CheckIcon component using the imported SVG
-const CheckIcon = ({ className }) => (
-	<img src={successIconSvg} alt="Success" className={className} />
-);
+const STEP_TITLES = {
+  1: "Lupa Password?",
+  2: "Verifikasi Kode",
+  3: "Buat Password Baru",
+  4: "Selamat Anda Berhasil Mengubah Password!",
+};
+const STEP_SUBTITLES = {
+  1: "Masukkan email yang terdaftar",
+  2: "Masukkan 6 digit kode verifikasi yang dikirim ke WhatsApp Anda",
+  3: "Pilih password baru untuk akun Anda",
+  4: "Silakan masuk kembali menggunakan password baru Anda.",
+};
 
+/** Lupa password 3 langkah: email → kode OTP 6 digit → password baru (memakai `resetToken` dari langkah 2). */
 export default function ForgetPasswordPage() {
-    const { isAuthenticated: isLoggedIn } = useAuthStore();
-	const navigate = useNavigate();
-	const [currentStep, setCurrentStep] = useState(1);
-	const [formData, setFormData] = useState({
-		email: "",
-		newPassword: "",
-		confirmPassword: "",
-		verificationCode: ""
-	});
-	const [error, setError] = useState("");
-	const [success, setSuccess] = useState("");
-	const [isLoading, setIsLoading] = useState(false);
+  const isLoggedIn = useAuthStore((state) => state.isAuthenticated);
+  const navigate = useNavigate();
+  const [step, setStep] = useState(1);
+  const [email, setEmail] = useState("");
+  const [otp, setOtp] = useState("");
+  const [resetToken, setResetToken] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
 
-	// Auto hide notifications after 4 seconds
-	useEffect(() => {
-		if (error) {
-			const timer = setTimeout(() => {
-				setError("");
-			}, 4000);
-			return () => clearTimeout(timer);
-		}
-	}, [error]);
+  useEffect(() => {
+    if (isLoggedIn) navigate("/home");
+  }, [isLoggedIn, navigate]);
 
-	useEffect(() => {
-		if (success && currentStep !== 3) {
-			const timer = setTimeout(() => {
-				setSuccess("");
-			}, 4000);
-			return () => clearTimeout(timer);
-		}
-	}, [success, currentStep]);
+  const run = async (task, fallback) => {
+    setError("");
+    setInfo("");
+    setIsLoading(true);
+    try {
+      await task();
+    } catch (err) {
+      setError(getErrorMessage(err, fallback));
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
-	useEffect(() => {
-		if (isLoggedIn) {
-			navigate("/home");
-		}
-	}, [isLoggedIn, navigate]);
+  const handleRequestCode = (e) => {
+    e.preventDefault();
+    return run(async () => {
+      await authAPI.forgotPassword({ email: email.trim() });
+      // Respons selalu generik: tidak membocorkan apakah email terdaftar.
+      setInfo("Jika email terdaftar, kode verifikasi telah dikirim ke WhatsApp Anda.");
+      setStep(2);
+    }, "Terjadi kesalahan saat mengirim kode verifikasi.");
+  };
 
-	const handleChange = (e) => {
-		const { name, value } = e.target;
-		setFormData(prev => ({
-			...prev,
-			[name]: value
-		}));
-	};
+  const handleVerifyOtp = (e) => {
+    e.preventDefault();
+    if (!/^\d{6}$/.test(otp)) {
+      setError("Kode verifikasi harus 6 digit angka.");
+      return;
+    }
+    return run(async () => {
+      const response = await authAPI.verifyResetOtp({ email: email.trim(), otp });
+      setResetToken(response.data.resetToken);
+      setStep(3);
+    }, "Kode verifikasi tidak valid atau sudah kedaluwarsa.");
+  };
 
-	// Step 1: Send email and new password to initiate reset
-	const handleInitiateReset = async (e) => {
-		e.preventDefault();
-		setError("");
-		setSuccess("");
+  const handleResetPassword = (e) => {
+    e.preventDefault();
+    if (newPassword.length < 8) {
+      setError("Password minimal 8 karakter.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError("Password dan konfirmasi password tidak sama.");
+      return;
+    }
+    return run(async () => {
+      await authAPI.resetPassword({ resetToken, newPassword });
+      setStep(4);
+    }, "Gagal mengubah password. Silakan ulangi dari awal.");
+  };
 
-		// Validate passwords match
-		if (formData.newPassword !== formData.confirmPassword) {
-			setError("Password dan konfirmasi password tidak sama.");
-			return;
-		}
+  const goBack = () => {
+    setError("");
+    setInfo("");
+    if (step === 3) {
+      // Token reset hanya berlaku sekali; mundur berarti memulai verifikasi lagi.
+      setResetToken("");
+      setOtp("");
+      setStep(1);
+    } else if (step > 1) {
+      setStep(step - 1);
+    } else {
+      navigate(-1);
+    }
+  };
 
-		if (formData.newPassword.length < 8) {
-			setError("Password minimal 8 karakter.");
-			return;
-		}
-
-		setIsLoading(true);
-		
-		try {
-			console.log("Initiating password reset:", { email: formData.email });
-			const response = await api.post("/api/auth/forget_password", { 
-				email: formData.email,
-				newPassword: formData.newPassword 
-			});
-			
-			if (response.status === 200) {
-				console.log("Password reset initiated:", response.data);
-				setSuccess("Kode verifikasi telah dikirim ke WhatsApp Anda.");
-				setCurrentStep(2);
-			}
-
-		} catch (error) {
-			console.error("Initiate reset error:", error);
-			if (error.response) {
-				const errorMessage = error.response.data?.message || '';
-				const statusCode = error.response.status;
-				
-                if (statusCode === 429) {
-					setError("Terlalu banyak permintaan. Silakan tunggu beberapa menit.");
-				} else if (statusCode === 500) {
-					setError("Terjadi kesalahan pada server. Silakan coba lagi nanti.");
-				} else {
-					setError(errorMessage || "Terjadi kesalahan saat mengirim kode verifikasi.");
-				}
-			} else if (error.request) {
-				setError("Tidak dapat terhubung ke server. Periksa koneksi internet Anda.");
-			} else {
-				setError("Terjadi kesalahan yang tidak terduga. Silakan coba lagi.");
-			}
-		} finally {
-			setIsLoading(false);
-		}
-	};
-
-	// Step 2: Verify code and complete password reset
-	const handleVerifyAndReset = async (e) => {
-		e.preventDefault();
-		setError("");
-		setSuccess("");
-		setIsLoading(true);
-		
-		try {
-			const response = await api.post("/api/auth/confirm_forget_password", { 
-				verificationCode: parseInt(formData.verificationCode) 
-			});
-			
-			if (response.status === 200) {
-				setSuccess("Password berhasil diubah!");
-				setCurrentStep(3);
-			}
-
-		} catch (error) {
-			console.error("Verification error:", error);
-			if (error.response) {
-				const errorMessage = error.response.data?.message || '';
-				setError(errorMessage || "Kode verifikasi tidak valid atau sudah kadaluarsa.");
-			} else {
-				setError("Terjadi kesalahan saat memverifikasi kode.");
-			}
-		} finally {
-			setIsLoading(false);
-		}
-	};
-
-	const goBack = () => {
-		if (currentStep > 1) {
-			setCurrentStep(currentStep - 1);
-			setError("");
-			setSuccess("");
-		} else {
-			navigate(-1);
-		}
-	};
-
-	const getStepTitle = () => {
-		switch (currentStep) {
-			case 1: return "Lupa Password?";
-			case 2: return "Verifikasi Kode";
-			case 3: return "Selamat Anda Berhasil Mengubah Password!";
-			default: return "Lupa Password?";
-		}
-	};
-
-	const getStepSubtitle = () => {
-		switch (currentStep) {
-			case 1: return "Masukkan email yang terdaftar dan password baru Anda";
-			case 2: return "Masukkan kode verifikasi yang telah dikirim ke WhatsApp Anda";
-			case 3: return "Silakan login kembali menggunakan password baru Anda.";
-			default: return "";
-		}
-	};
-
-	const renderProgressBar = () => (
-		<div className="flex items-center justify-center mb-4 md:mb-6">
-			{[1, 2, 3].map((step) => (
-				<React.Fragment key={step}>
-					<div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold ${
-						step <= currentStep 
-							? 'bg-white text-[#E64646]' 
-							: 'bg-white/30 text-white/60'
-					}`}>
-						{step < currentStep ? <CheckIcon className="w-4 h-4" /> : step}
-					</div>
-					{step < 3 && (
-						<div className={`w-12 h-1 mx-2 ${
-							step < currentStep ? 'bg-white' : 'bg-white/30'
-						}`} />
-					)}
-				</React.Fragment>
-			))}
-		</div>
-	);
-
-	const renderStepContent = () => {
-		switch (currentStep) {
-			case 1:
-				return (
-					<form className="w-full max-w-md space-y-4 md:space-y-5" onSubmit={handleInitiateReset}>
-						<div>
-							<label className="block text-white text-sm md:text-base font-medium mb-2 text-left">Email</label>
-							<input
-								type="email"
-								name="email"
-								value={formData.email}
-								onChange={handleChange}
-								className="w-full px-4 md:px-5 py-3 rounded-2xl bg-white text-black focus:outline-none focus:ring-2 focus:ring-white/50 text-sm md:text-base"
-								placeholder="zacky@gmail.com"
-								required
-								disabled={isLoading}
-							/>
-						</div>
-						<div>
-							<label className="block text-white text-sm md:text-base font-medium mb-2 text-left">Password Baru</label>
-							<input
-								type="password"
-								name="newPassword"
-								value={formData.newPassword}
-								onChange={handleChange}
-								className="w-full px-4 md:px-5 py-3 rounded-2xl bg-white text-black focus:outline-none focus:ring-2 focus:ring-white/50 text-sm md:text-base"
-								placeholder="Minimal 8 karakter"
-								required
-								disabled={isLoading}
-								minLength={8}
-							/>
-						</div>
-						<div>
-							<label className="block text-white text-sm md:text-base font-medium mb-2 text-left">Konfirmasi Password</label>
-							<input
-								type="password"
-								name="confirmPassword"
-								value={formData.confirmPassword}
-								onChange={handleChange}
-								className="w-full px-4 md:px-5 py-3 rounded-2xl bg-white text-black focus:outline-none focus:ring-2 focus:ring-white/50 text-sm md:text-base"
-								placeholder="Ulangi password baru"
-								required
-								disabled={isLoading}
-								minLength={8}
-							/>
-						</div>
-						<div className="pt-3">
-							<button
-								type="submit"
-								className="w-full py-3 rounded-2xl bg-[#3E3E3E] text-white font-bold text-base md:text-lg disabled:opacity-50 hover:bg-[#2E2E2E] transition-colors"
-								disabled={isLoading}
-							>
-								{isLoading ? "Mengirim..." : "Kirim Kode"}
-							</button>
-						</div>
-					</form>
-				);
-
-			case 2:
-				return (
-					<form className="w-full max-w-md space-y-5" onSubmit={handleVerifyAndReset}>
-						<div>
-							<label className="block text-white text-sm md:text-base font-medium mb-2 text-left">Kode Verifikasi</label>
-							<input
-								type="number"
-								name="verificationCode"
-								value={formData.verificationCode}
-								onChange={handleChange}
-								className="w-full px-4 py-4 rounded-2xl bg-white text-black focus:outline-none focus:ring-2 focus:ring-white/50 text-lg md:text-xl text-center font-mono tracking-widest"
-								placeholder="1234"
-								required
-								disabled={isLoading}
-								maxLength={6}
-							/>
-						</div>
-						<div className="pt-3">
-							<button
-								type="submit"
-								className="w-full py-3 rounded-2xl bg-[#3E3E3E] text-white font-bold text-base md:text-lg disabled:opacity-50 hover:bg-[#2E2E2E] transition-colors"
-								disabled={isLoading}
-							>
-								{isLoading ? "Memverifikasi..." : "Verifikasi"}
-							</button>
-						</div>
-					</form>
-				);
-
-			case 3:
-				return (
-					<div className="w-full max-w-md text-center">
-						{/* Success Icon */}
-						<div className="flex justify-center mb-6">
-							<div className="w-20 h-20 md:w-24 md:h-24 rounded-full flex items-center justify-center">
-								<CheckIcon className="w-20 h-20 md:w-24 md:h-24" />
-							</div>
-						</div>
-						
-						{/* Success Title */}
-						<h2 className="text-white text-xl md:text-2xl lg:text-3xl font-bold mb-3 md:mb-4">
-							{getStepTitle()}
-						</h2>
-						
-						{/* Success Subtitle */}
-						<h3 className="text-white/80 text-sm md:text-base mb-6">
-							{getStepSubtitle()}
-						</h3>
-						
-						<div className="pt-2">
-							<button
-								onClick={() => navigate("/login")}
-								className="w-full py-3 rounded-2xl bg-[#3E3E3E] text-white font-bold text-base md:text-lg hover:bg-[#2E2E2E] transition-colors"
-							>
-								Masuk
-							</button>
-						</div>
-					</div>
-				);
-
-			default:
-				return null;
-		}
-	};
-
+  const renderStep = () => {
+    if (step === 1) {
+      return (
+        <form className="w-full max-w-md space-y-4 md:space-y-5" onSubmit={handleRequestCode}>
+          <div>
+            <label htmlFor="reset-email" className={LABEL_CLASS}>Email</label>
+            <input
+              id="reset-email"
+              type="email"
+              autoComplete="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className={INPUT_CLASS}
+              placeholder="nama@email.com"
+              required
+              disabled={isLoading}
+            />
+          </div>
+          <button type="submit" className={SUBMIT_CLASS} disabled={isLoading}>
+            {isLoading ? "Mengirim..." : "Kirim Kode"}
+          </button>
+        </form>
+      );
+    }
+    if (step === 2) {
+      return (
+        <form className="w-full max-w-md space-y-5" onSubmit={handleVerifyOtp}>
+          <div>
+            <label htmlFor="reset-otp" className={LABEL_CLASS}>Kode Verifikasi</label>
+            <input
+              id="reset-otp"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              value={otp}
+              onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
+              className={`${INPUT_CLASS} text-lg md:text-xl text-center font-mono tracking-widest`}
+              placeholder="123456"
+              required
+              disabled={isLoading}
+            />
+          </div>
+          <button type="submit" className={SUBMIT_CLASS} disabled={isLoading}>
+            {isLoading ? "Memverifikasi..." : "Verifikasi"}
+          </button>
+        </form>
+      );
+    }
+    if (step === 3) {
+      return (
+        <form className="w-full max-w-md space-y-4 md:space-y-5" onSubmit={handleResetPassword}>
+          <div>
+            <label htmlFor="reset-new-password" className={LABEL_CLASS}>Password Baru</label>
+            <input
+              id="reset-new-password"
+              type="password"
+              autoComplete="new-password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              className={INPUT_CLASS}
+              placeholder="Minimal 8 karakter"
+              required
+              minLength={8}
+              disabled={isLoading}
+            />
+          </div>
+          <div>
+            <label htmlFor="reset-confirm-password" className={LABEL_CLASS}>Konfirmasi Password</label>
+            <input
+              id="reset-confirm-password"
+              type="password"
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              className={INPUT_CLASS}
+              placeholder="Ulangi password baru"
+              required
+              minLength={8}
+              disabled={isLoading}
+            />
+          </div>
+          <button type="submit" className={SUBMIT_CLASS} disabled={isLoading}>
+            {isLoading ? "Menyimpan..." : "Ubah Password"}
+          </button>
+        </form>
+      );
+    }
     return (
-		<div className="min-h-screen flex flex-col items-center justify-center bg-white gap-4 md:gap-[10px] relative">
-			{/* Toast Notifications */}
-			{error && (
-				<div className="fixed top-4 left-1/2 transform -translate-x-1/2 z-50 w-full max-w-md mx-4">
-					<div className="bg-red-500 text-white px-6 py-4 rounded-lg shadow-lg animate-slide-down">
-						<div className="flex items-center justify-between">
-							<div className="flex items-center">
-								<svg className="w-5 h-5 mr-3" fill="currentColor" viewBox="0 0 20 20">
-									<path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
-								</svg>
-								<span className="font-medium">{error}</span>
-							</div>
-							<button
-								onClick={() => setError("")}
-								className="ml-4 text-white hover:text-red-200 transition-colors"
-							>
-								<svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
-									<path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
-								</svg>
-							</button>
-						</div>
-					</div>
-				</div>
-			)}
+      <div className="w-full max-w-md text-center">
+        <div className="mb-6 flex justify-center">
+          <CheckIcon className="h-20 w-20 md:h-24 md:w-24" />
+        </div>
+        <h2 className="mb-3 text-xl font-bold text-white md:mb-4 md:text-2xl lg:text-3xl">{STEP_TITLES[4]}</h2>
+        <p className="mb-6 text-sm text-white/80 md:text-base">{STEP_SUBTITLES[4]}</p>
+        <button onClick={() => navigate("/login")} className={SUBMIT_CLASS}>Masuk</button>
+      </div>
+    );
+  };
 
-			{success && currentStep !== 3 && (
-				<div className="fixed top-4 left-1/2 transform -translate-x-1/2 z-50 w-full max-w-md mx-4">
-					<div className="bg-green-500 text-white px-6 py-4 rounded-lg shadow-lg animate-slide-down">
-						<div className="flex items-center justify-between">
-							<div className="flex items-center">
-								<svg className="w-5 h-5 mr-3" fill="currentColor" viewBox="0 0 20 20">
-									<path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-								</svg>
-								<span className="font-medium">{success}</span>
-							</div>
-							<button
-								onClick={() => setSuccess("")}
-								className="ml-4 text-white hover:text-green-200 transition-colors"
-							>
-								<svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
-									<path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
-								</svg>
-							</button>
-						</div>
-					</div>
-				</div>
-			)}
+  return (
+    <div className="relative flex min-h-screen flex-col items-center justify-center gap-4 bg-white md:gap-[10px]">
+      <AuthBanner error={error} info={info} onDismiss={() => { setError(""); setInfo(""); }} />
 
-			{/* Logo di atas, center */}
-			<img
-				src={logo}
-				alt="NusaCart Logo"
-				className="w-40 md:w-80 mb-[62px]"
-			/>
-			<div className="flex flex-col md:flex-row items-center justify-center bg-white rounded-3xl md:gap-[87px] w-full max-w-[1200px]">
-				<div className="relative flex flex-col justify-center items-center bg-[#E64646] rounded-3xl shadow-xl w-full max-w-[500px] min-h-[400px] px-6 sm:px-8 py-8 md:py-10">
-					{/* Back Button - Hide on success step */}
-					{currentStep !== 3 && (
-						<button
-							onClick={goBack}
-							className="absolute top-6 left-4 text-white hover:text-white/80 transition-colors"
-						>
-							<ArrowLeft size={24} />
-						</button>
-					)}
-
-					{/* Progress Bar - Hide on success step */}
-					{currentStep !== 3 && renderProgressBar()}
-
-					{/* Title and Subtitle - Hide on success step */}
-					{currentStep !== 3 && (
-						<>
-							<h2 className="text-white text-xl md:text-2xl lg:text-3xl font-bold mb-3 md:mb-4 text-center">{getStepTitle()}</h2>
-							<h3 className="text-white/80 text-sm md:text-base mb-4 md:mb-6 text-center">{getStepSubtitle()}</h3>
-						</>
-					)}
-					
-					{/* Step Content */}
-					{renderStepContent()}
-				</div>
-			</div>
-		</div>
-	);
+      <img src={logo} alt="NusaCart Logo" className="mb-[62px] w-40 md:w-80" />
+      <div className="flex w-full max-w-[1200px] flex-col items-center justify-center rounded-3xl bg-white md:flex-row md:gap-[87px]">
+        <div className="relative flex min-h-[400px] w-full max-w-[500px] flex-col items-center justify-center rounded-3xl bg-[#E64646] px-6 py-8 shadow-xl sm:px-8 md:py-10">
+          {step !== 4 && (
+            <>
+              <button
+                type="button"
+                onClick={goBack}
+                aria-label="Kembali"
+                className="absolute left-4 top-6 text-white transition-colors hover:text-white/80"
+              >
+                <ArrowLeft size={24} />
+              </button>
+              <div className="mb-4 flex items-center justify-center md:mb-6" aria-label={`Langkah ${step} dari 3`}>
+                {[1, 2, 3].map((n) => (
+                  <React.Fragment key={n}>
+                    <div
+                      className={`flex h-8 w-8 items-center justify-center rounded-full text-sm font-bold ${
+                        n <= step ? "bg-white text-brand-600" : "bg-white/30 text-white/60"
+                      }`}
+                    >
+                      {n < step ? <CheckIcon className="h-4 w-4" /> : n}
+                    </div>
+                    {n < 3 && <div className={`mx-2 h-1 w-12 ${n < step ? "bg-white" : "bg-white/30"}`} />}
+                  </React.Fragment>
+                ))}
+              </div>
+              <h1 className="mb-3 text-center text-xl font-bold text-white md:mb-4 md:text-2xl lg:text-3xl">{STEP_TITLES[step]}</h1>
+              <p className="mb-4 text-center text-sm text-white/80 md:mb-6 md:text-base">{STEP_SUBTITLES[step]}</p>
+            </>
+          )}
+          {renderStep()}
+        </div>
+      </div>
+    </div>
+  );
 }

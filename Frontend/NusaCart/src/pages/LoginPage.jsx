@@ -1,203 +1,119 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import logo from "../assets/Logo.png";
 import asset from "../assets/loginNregister.png";
+import AuthBanner from "../components/auth/AuthBanner";
 import useAuthStore from "../stores/authStore";
-import { useNavigate, useLocation } from "react-router-dom";
-import { useState } from "react";
+import { saveRegistration } from "../stores/registerStore";
+import { getErrorMessage } from "../services/api";
+
+const INPUT_CLASS =
+  "w-full px-4 md:px-6 py-2 md:py-3 rounded-2xl bg-white text-black focus:outline-none focus:ring-2 focus:ring-white/60 text-sm md:text-base";
+
+/** Hanya path internal yang boleh jadi tujuan redirect (mencegah open redirect ke situs lain). */
+function safeRedirect(value) {
+  return typeof value === "string" && value.startsWith("/") && !value.startsWith("//") && !value.startsWith("/\\")
+    ? value
+    : "/home";
+}
 
 export default function LoginPage() {
-	const { isAuthenticated: isLoggedIn, login } = useAuthStore();
-	const navigate = useNavigate();
-	const location = useLocation();
-	const [formData, setFormData] = useState({
-		email: "",
-		password: ""
-	});
-	const [error, setError] = useState("");
-	const [success, setSuccess] = useState("");
-	const [isLoading, setIsLoading] = useState(false);
+  const isLoggedIn = useAuthStore((state) => state.isAuthenticated);
+  const login = useAuthStore((state) => state.login);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const redirectTo = safeRedirect(searchParams.get("redirect"));
+  const [formData, setFormData] = useState({ email: "", password: "" });
+  const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
 
-	useEffect(() => {
-		if (isLoggedIn) {
-			navigate("/home");
-		}
-	}, [isLoggedIn, navigate]);
+  useEffect(() => {
+    if (isLoggedIn) navigate(redirectTo, { replace: true });
+  }, [isLoggedIn, navigate, redirectTo]);
 
-	// Handle state message from verification page
-	useEffect(() => {
-		if (location.state?.message) {
-			if (location.state.type === "info") {
-				setSuccess(location.state.message);
-			} else {
-				setError(location.state.message);
-			}
-			// Clear the state to prevent showing the message again on refresh
-			navigate(location.pathname, { replace: true });
-		}
-	}, [location.state, navigate, location.pathname]);
+  // Pesan dari halaman lain (mis. "akun sudah terverifikasi"), ditampilkan sekali.
+  useEffect(() => {
+    if (location.state?.message) {
+      if (location.state.type === "info") setInfo(location.state.message);
+      else setError(location.state.message);
+      navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+    }
+  }, [location.state, location.pathname, location.search, navigate]);
 
-	// Auto hide success message after 4 seconds
-	useEffect(() => {
-		if (success) {
-			const timer = setTimeout(() => {
-				setSuccess("");
-			}, 4000);
-			return () => clearTimeout(timer);
-		}
-	}, [success]);
+  const handleChange = (e) => {
+    const { name, value } = e.target;
+    setFormData((prev) => ({ ...prev, [name]: value }));
+    // Error tetap tampil sampai pengguna mengubah isian.
+    setError("");
+  };
 
-	// Auto hide error message after 4 seconds
-	useEffect(() => {
-		if (error) {
-			const timer = setTimeout(() => {
-				setError("");
-			}, 4000);
-			return () => clearTimeout(timer);
-		}
-	}, [error]);
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError("");
+    setInfo("");
+    setIsLoading(true);
+    try {
+      const result = await login(formData);
+      if (!result?.user?.verified) {
+        // Akun belum terverifikasi: lanjutkan verifikasi dengan token dari backend.
+        saveRegistration({ email: formData.email, registrationToken: result?.registrationToken, startedAt: null });
+        navigate(`/verify-registration?email=${encodeURIComponent(formData.email)}`);
+      }
+      // Login berhasil: efek di atas mengarahkan ke tujuan begitu status auth berubah.
+    } catch (err) {
+      setError(getErrorMessage(err, "Login gagal"));
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
-	const handleChange = (e) => {
-		const { name, value } = e.target;
-		setFormData(prev => ({
-			...prev,
-			[name]: value
-		}));
-	};
+  return (
+    <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-white px-4 md:gap-[72px]">
+      <AuthBanner info={info} onDismiss={() => setInfo("")} />
 
-	const handleSubmit = async (e) => {
-		e.preventDefault();
-		setError("");
-		setSuccess("");
-		setIsLoading(true);
-		
-		try {
-			const result = await login(formData);
-			
-			const isUserVerified = result.verified !== undefined ? result.verified : result.user?.verified;
-			
-			if (result.user && !isUserVerified) {
-				setSuccess("User belum diverifikasi! Mengalihkan ke halaman verifikasi...");
-				setTimeout(() => {
-					navigate(`/verify-registration?email=${encodeURIComponent(result.user.email)}`);
-				}, 1500);
-			} else {
-				setSuccess("Login berhasil! Mengalihkan...");
-				setTimeout(() => {
-					navigate("/home");
-				}, 1500);
-			}
-
-		} catch (error) {
-			console.error("Login error:", error);
-			if (error.response) {
-				if (error.response.status === 500) {
-					setError("Terjadi kesalahan pada server. Silakan coba lagi nanti.");
-				} else {
-					setError(`${error.response.data?.message || 'Login gagal'}`);
-				}
-			} else if (error.request) {
-				setError("Tidak dapat terhubung ke server. Periksa koneksi internet Anda.");
-			} else {
-				setError("Terjadi kesalahan yang tidak terduga. Silakan coba lagi.");
-			}
-		} finally {
-			setIsLoading(false);
-		}
-	};
-
-	return (
-		<div className="min-h-screen flex flex-col items-center justify-center bg-white gap-4 md:gap-[72px] px-4">
-			{/* Logo di atas, center */}
-			<img
-				src={logo}
-				alt="NusaCart Logo"
-				className="w-40 md:w-80"
-				onClick={() => navigate("/")}
-			/>
-			{/* Container dua kolom */}
-			<div className="flex flex-col md:flex-row items-center justify-center bg-white rounded-3xl md:gap-[87px] w-full max-w-[1200px] md:h-[600px]">
-				{/* Kiri: Ilustrasi */}
-				<div className="flex flex-col items-center justify-center bg-white mb-8 md:mb-0">
-					<img
-						src={asset}
-						alt="Illustration"
-						className="w-[280px] sm:w-[400px] md:w-[500px] mb-6 md:mb-10"
-					/>
-				</div>
-				{/* Kanan: Form Login */}
-				<div className="flex flex-col justify-center items-center bg-[#E64646] rounded-3xl shadow-xl w-full max-w-[500px] h-auto md:h-[500px] px-4 sm:px-6 py-6 md:py-8">
-					<h2 className="text-white text-2xl md:text-3xl font-bold mb-5 md:mb-7">Masuk</h2>
-					{error && (
-						<div className="w-full bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded-lg relative mb-4 animate-pulse" role="alert">
-							<div className="flex items-center">
-								<svg className="w-4 h-4 mr-2" fill="currentColor" viewBox="0 0 20 20">
-									<path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
-								</svg>
-								<span className="block sm:inline font-medium">{error}</span>
-								<button
-									onClick={() => setError("")}
-									className="ml-auto text-red-700 hover:text-red-900"
-								>
-									<svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-										<path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
-									</svg>
-								</button>
-							</div>
-						</div>
-					)}
-					{success && (
-						<div className="w-full bg-green-100 border border-green-400 text-green-700 px-4 py-3 rounded-lg relative mb-4 animate-pulse" role="alert">
-							<div className="flex items-center">
-								<svg className="w-4 h-4 mr-2" fill="currentColor" viewBox="0 0 20 20">
-									<path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-								</svg>
-								<span className="block sm:inline font-medium">{success}</span>
-							</div>
-						</div>
-					)}
-					<form className="w-full max-w-md space-y-3 md:space-y-4" onSubmit={handleSubmit}>
-						<div>
-							<label className="block text-white text-sm mb-2 text-left">Email</label>
-							<input
-								type="email"
-								name="email"
-								value={formData.email}
-								onChange={handleChange}
-								className="w-full px-4 md:px-6 py-2 md:py-3 rounded-2xl bg-white text-black focus:outline-none text-sm md:text-base"
-								placeholder="zacky@gmail.com"
-								required
-								disabled={isLoading}
-							/>
-						</div>
-						<div>
-							<label className="block text-white text-sm mb-2 text-left">Password</label>
-							<input
-								type="password"
-								name="password"
-								value={formData.password}
-								onChange={handleChange}
-								className="w-full px-4 md:px-6 py-2 md:py-3 rounded-2xl bg-white text-black focus:outline-none text-sm md:text-base"
-								placeholder="@Zacky25"
-								required
-								disabled={isLoading}
-							/>
-						</div>
-						<div className="flex justify-end">
-							<a href="/forgot" className="text-[#FFCE86] text-xs md:text-sm">Lupa password?</a>
-						</div>
-						<button
-							type="submit"
-							className="w-full py-2 md:py-3 rounded-2xl bg-[#3E3E3E] text-white font-bold text-base md:text-lg"
-							disabled={isLoading}
-						>
-							{isLoading ? "Masuk..." : "Masuk"}
-						</button>
-						<div className="text-center text-white text-xs md:text-sm">
-							Belum punya akun? <a href="/register" className="text-[#FFCE86] font-bold">Daftar</a>
-						</div>
-					</form>
-				</div>
-			</div>
-		</div>
-	);
+      <Link to="/">
+        <img src={logo} alt="NusaCart Logo" className="w-40 md:w-80" />
+      </Link>
+      <div className="flex w-full max-w-[1200px] flex-col items-center justify-center rounded-3xl bg-white md:h-[600px] md:flex-row md:gap-[87px]">
+        <div className="mb-8 flex flex-col items-center justify-center bg-white md:mb-0">
+          <img src={asset} alt="" className="mb-6 w-[280px] sm:w-[400px] md:mb-10 md:w-[500px]" />
+        </div>
+        <div className="flex h-auto w-full max-w-[500px] flex-col items-center justify-center rounded-3xl bg-[#E64646] px-4 py-6 shadow-xl sm:px-6 md:h-[500px] md:py-8">
+          <h1 className="mb-5 text-2xl font-bold text-white md:mb-7 md:text-3xl">Masuk</h1>
+          {error && (
+            <div className="mb-4 w-full rounded-lg border border-red-400 bg-red-100 px-4 py-3 font-medium text-red-700" role="alert">
+              {error}
+            </div>
+          )}
+          <form className="w-full max-w-md space-y-3 md:space-y-4" onSubmit={handleSubmit}>
+            <div>
+              <label htmlFor="login-email" className="mb-2 block text-left text-sm text-white">Email</label>
+              <input id="login-email" type="email" name="email" autoComplete="email" value={formData.email} onChange={handleChange}
+                className={INPUT_CLASS} placeholder="nama@email.com" required disabled={isLoading} />
+            </div>
+            <div>
+              <label htmlFor="login-password" className="mb-2 block text-left text-sm text-white">Password</label>
+              <input id="login-password" type="password" name="password" autoComplete="current-password" value={formData.password}
+                onChange={handleChange} className={INPUT_CLASS} placeholder="Password Anda" required disabled={isLoading} />
+            </div>
+            <div className="flex justify-end">
+              <Link to="/forgot" className="text-xs text-[#FFCE86] md:text-sm">Lupa password?</Link>
+            </div>
+            <button
+              type="submit"
+              className="w-full rounded-2xl bg-[#3E3E3E] py-2 text-base font-bold text-white disabled:opacity-50 md:py-3 md:text-lg"
+              disabled={isLoading}
+            >
+              {isLoading ? "Masuk..." : "Masuk"}
+            </button>
+            <div className="text-center text-xs text-white md:text-sm">
+              Belum punya akun? <Link to="/register" className="font-bold text-[#FFCE86]">Daftar</Link>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
 }

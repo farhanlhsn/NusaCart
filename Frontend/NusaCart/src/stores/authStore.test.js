@@ -159,3 +159,44 @@ describe('migrasi state persist lama', () => {
     expect(localStorage.getItem('userLoginStatus')).not.toContain('sari@contoh.id');
   });
 });
+
+describe('sinkronisasi antar tab', () => {
+  const emitStorage = (state) =>
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: 'userLoginStatus', newValue: state ? JSON.stringify({ state, version: 1 }) : null }),
+    );
+
+  it('logout di tab lain membersihkan sesi di tab ini tanpa notifikasi', () => {
+    useAuthStore.setState({ isAuthenticated: true, user: { userId: 7, name: 'Sari', roles: ['USER'] } });
+    useCartStore.setState({ products: [{ id: 1 }] });
+
+    emitStorage({ isAuthenticated: false, user: null });
+
+    expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: false, user: null });
+    expect(useCartStore.getState().products).toEqual([]);
+    expect(notify.error).not.toHaveBeenCalled();
+  });
+
+  it('login di tab lain diikuti di tab ini, dan ganti akun membuang data akun sebelumnya', () => {
+    emitStorage({ isAuthenticated: true, user: { userId: 7, name: 'Sari', roles: ['USER'], profilePicture: null } });
+    expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: true, user: { userId: 7, name: 'Sari' } });
+
+    useCartStore.setState({ products: [{ id: 1 }] });
+    emitStorage({ isAuthenticated: true, user: { userId: 8, name: 'Budi', roles: ['USER'], profilePicture: null } });
+    expect(useAuthStore.getState().user.userId).toBe(8);
+    expect(useCartStore.getState().products).toEqual([]);
+  });
+
+  it('perubahan nama dari tab lain digabung tanpa menghilangkan email di memori', () => {
+    useAuthStore.setState({ isAuthenticated: true, user: { userId: 7, name: 'Sari', email: 'sari@contoh.id', roles: ['USER'] } });
+    emitStorage({ isAuthenticated: true, user: { userId: 7, name: 'Sari Baru', roles: ['USER'], profilePicture: null } });
+    expect(useAuthStore.getState().user).toMatchObject({ name: 'Sari Baru', email: 'sari@contoh.id' });
+  });
+
+  it('mengabaikan kunci lain dan nilai rusak', () => {
+    useAuthStore.setState({ isAuthenticated: true, user: { userId: 7, name: 'Sari', roles: ['USER'] } });
+    window.dispatchEvent(new StorageEvent('storage', { key: 'cart-storage', newValue: null }));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'userLoginStatus', newValue: '{rusak' }));
+    expect(useAuthStore.getState().isAuthenticated).toBe(true);
+  });
+});

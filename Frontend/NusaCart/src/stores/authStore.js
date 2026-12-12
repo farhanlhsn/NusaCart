@@ -28,6 +28,7 @@ function toPersistedUser(user) {
   };
 }
 
+const PERSIST_KEY = 'userLoginStatus';
 const sameUser = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 const useAuthStore = create(
@@ -114,7 +115,7 @@ const useAuthStore = create(
       },
     }),
     {
-      name: 'userLoginStatus',
+      name: PERSIST_KEY,
       version: 1,
       partialize: (state) => ({
         isAuthenticated: state.isAuthenticated,
@@ -138,6 +139,51 @@ configureAuthHandlers({
   isAuthenticated: () => useAuthStore.getState().isAuthenticated,
   onSessionExpired: () => useAuthStore.getState().expireSession(),
 });
+
+// ========================
+// SINKRONISASI ANTAR TAB
+// ========================
+
+/**
+ * Terapkan perubahan sesi yang ditulis tab lain ke localStorage. Logout di tab lain membersihkan sesi di sini
+ * tanpa notifikasi; login (atau ganti akun) di tab lain diikuti di sini. Karena tab ini ikut berubah, tab usang
+ * tidak lagi menulis ulang state lama di atas state yang lebih baru.
+ */
+export function applyExternalAuthChange(rawValue) {
+  let persistedState = null;
+  try {
+    persistedState = rawValue ? JSON.parse(rawValue)?.state : null;
+  } catch {
+    return;
+  }
+  const { isAuthenticated, user } = useAuthStore.getState();
+  const nextAuthenticated = Boolean(persistedState?.isAuthenticated && persistedState.user);
+
+  if (!nextAuthenticated) {
+    if (isAuthenticated) useAuthStore.getState().clearSession();
+    return;
+  }
+  if (!isAuthenticated || user?.userId !== persistedState.user.userId) {
+    // Pengguna lain masuk di tab lain: buang data milik sesi sebelumnya.
+    resetUserScopedStores();
+    useAuthStore.setState({
+      user: toSessionUser(persistedState.user),
+      isAuthenticated: true,
+      loading: false,
+      error: null,
+    });
+    return;
+  }
+  const merged = toSessionUser({ ...user, ...persistedState.user });
+  if (!sameUser(merged, user)) useAuthStore.setState({ user: merged });
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    // `key === null` berarti localStorage dikosongkan sepenuhnya.
+    if (event.key === PERSIST_KEY || event.key === null) applyExternalAuthChange(event.newValue);
+  });
+}
 
 // ========================
 // TIMER SESI

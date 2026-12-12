@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { cartAPI, orderAPI, tokoAPI } from '../services/api';
 import { assetUrl } from '../config';
+import { getSessionGeneration } from './sessionGeneration';
 
 const useCartStore = create(
   persist(
@@ -48,6 +49,7 @@ const useCartStore = create(
         const currentState = get();
         if (currentState.isLoading) return; // Prevent concurrent calls
         
+        const generation = getSessionGeneration();
         set({ isLoading: true, error: null });
         try {
           const response = await cartAPI.get();
@@ -96,9 +98,12 @@ const useCartStore = create(
               : "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=400&q=80"
           }));
           
+          // Sesi berganti saat request berjalan: jangan isi ulang keranjang milik sesi sebelumnya.
+          if (generation !== getSessionGeneration()) return;
           set({ products: cartItems, isLoading: false });
         } catch (error) {
           console.error('Error fetching cart:', error);
+          if (generation !== getSessionGeneration()) return;
           set({ 
             error: error.response?.data?.message || 'Failed to fetch cart items',
             isLoading: false 

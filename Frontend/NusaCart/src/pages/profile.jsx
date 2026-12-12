@@ -1,167 +1,132 @@
-import React, { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import EditProfile from "../components/EditProfile";
-import useAuthStore from "../stores/authStore";	
+import useAuthStore from "../stores/authStore";
 import AddressList from "../components/AddressList";
 import SellerRegistrationModal from "../components/SellerRegistrationModal";
+import { useConfirm } from "../hooks/useConfirm";
+import Button from "../components/ui/Button";
 
-const PlaceholderContent = ({ title }) => (
-    <div className="flex items-center justify-center h-full bg-gray-50 rounded-2xl shadow-inner">
-        <div className="text-center p-10">
-            <h2 className="text-2xl font-semibold text-gray-700">{title}</h2>
-            <p className="text-gray-500 mt-2">Fitur ini sedang dalam pengembangan.</p>
-        </div>
-    </div>
-);
+const TABS = [
+  { id: "profile", label: "Profil Saya" },
+  { id: "address", label: "Daftar Alamat" },
+];
+const LINKS = [
+  { to: "/cart", label: "Keranjang Saya" },
+  { to: "/wishlist", label: "Wishlist Saya" },
+  { to: "/orders", label: "Pesanan Saya" },
+];
 
+const tabClass = (active) =>
+  `whitespace-nowrap rounded px-4 py-2 text-left ${active ? "font-semibold text-red-500" : "text-gray-500 hover:text-gray-800"}`;
 
 export default function Profile() {
-    const navigate = useNavigate();
-    const { user, logout, isAuthenticated: isLoggedIn } = useAuthStore();
-    const [activeMenu, setActiveMenu] = useState('profile');
-    const [isLoggingOut, setIsLoggingOut] = useState(false);
-    const [showSellerModal, setShowSellerModal] = useState(false);
-    const [pendingNavigation, setPendingNavigation] = useState(null);
+  const navigate = useNavigate();
+  const confirm = useConfirm();
+  const user = useAuthStore((state) => state.user);
+  const logout = useAuthStore((state) => state.logout);
+  const [activeMenu, setActiveMenu] = useState("profile");
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [showSellerModal, setShowSellerModal] = useState(false);
 
-    useEffect(() => {
-        if (!isLoggedIn) {
-            navigate('/login');
-        }
-    }, [isLoggedIn, navigate]);
+  const hasSellerRole = user?.roles?.includes("SELLER");
+  const activeLabel = TABS.find((tab) => tab.id === activeMenu)?.label;
 
-    useEffect(() => {
-        if (pendingNavigation) {
-            switch (pendingNavigation) {
-                case 'cart':
-                    navigate('/cart');
-                    break;
-                case 'wishlist':
-                    navigate('/wishlist');
-                    break;
-                case 'orders':
-                    navigate('/orders');
-                    break;
-                default:
-                    break;
-            }
-            setPendingNavigation(null);
-        }
-    }, [pendingNavigation, navigate]);
+  const handleLogout = async () => {
+    const ok = await confirm({
+      title: "Keluar dari akun?",
+      message: "Anda perlu masuk kembali untuk berbelanja.",
+      confirmText: "Keluar",
+    });
+    if (!ok) return;
+    setIsLoggingOut(true);
+    try {
+      await logout();
+      navigate("/login");
+    } finally {
+      setIsLoggingOut(false);
+    }
+  };
 
-    const menuItems = [
-        { id: 'profile', label: 'Profil Saya' },
-        { id: 'address', label: 'Daftar Alamat' },
-        { id: 'cart', label: 'Keranjang Saya' },
-        { id: 'wishlist', label: 'Wishlist Saya' },
-        { id: 'orders', label: 'Pesanan Saya' }
-    ];
+  const sellerButton = hasSellerRole ? (
+    <Button size="lg" onClick={() => navigate("/seller")} className="w-full">Pergi ke Toko</Button>
+  ) : (
+    <Button size="lg" onClick={() => setShowSellerModal(true)} className="w-full">Buat Toko</Button>
+  );
 
-    const getMenuLabel = (menuId) => menuItems.find(item => item.id === menuId)?.label || 'Profil Saya';
-
-    const handleLogout = async () => {
-        console.log('Logout clicked');
-        if (window.confirm('Apakah Anda yakin ingin keluar?')) {
-            setIsLoggingOut(true);
-            try {
-                await new Promise(resolve => setTimeout(resolve, 500));
-                await logout();
-                navigate('/login');
-            } catch (error) {
-                console.error('Logout error:', error);
-            } finally {
-                setIsLoggingOut(false);
-                console.log('Logout finished');
-            }
-        }
-    };
-
-    const hasSellerRole = user?.roles?.includes('SELLER');
-
-    const renderContent = () => {
-        switch (activeMenu) {
-            case 'profile':
-                return <EditProfile />;
-            case 'address':
-                return <AddressList />;
-            default:
-                return <EditProfile />;
-        }
-    };
-
-    return (
-        <div className="min-h-screen bg-gray-50 p-4">
-            <div className="bg-white rounded-2xl shadow-xl overflow-hidden">
-                <div className="ml-6 mr-6 mt-3">
-                    <div className="flex justify-between items-center text-sm">
-                        <div className="flex items-center space-x-2 text-gray-600">
-                            <button onClick={() => navigate('/')} className="hover:text-red-600 cursor-pointer transition-colors">Beranda</button>
-                            <span>|</span>
-                            <span>Akun Saya</span>
-                            <span>|</span>
-                            <span className="text-black">{getMenuLabel(activeMenu)}</span>
-                        </div>
-                        <div className="text-black">
-                            Selamat Datang! <span className="text-red-500">{user?.name || 'User'}</span>
-                        </div>
-                    </div>
-                </div>
-                <div className="flex">
-                    {/* Sidebar */}
-                    <div className="w-80 bg-white p-6 ">
-                        <h3 className="text-lg font-semibold mb-1">Kelola Akun Saya</h3>
-                        <ul className="space-y-3 mb-2">
-                            {menuItems.slice(0, 3).map((item) => (
-                                <li key={item.id}>
-                                    <button
-                                        onClick={() => setActiveMenu(item.id)}
-                                        className={`w-full text-left px-8 rounded ${ activeMenu === item.id ? 'text-red-500 font-semibold' : 'text-gray-400 hover:text-gray-800' } ${ item.id === 'payment' ? 'cursor-not-allowed opacity-50' : ''}`}
-                                    >
-                                        {item.label}
-                                    </button>
-                                </li>
-                            ))}
-                        </ul>
-                        
-                        <h3 className="text-lg font-semibold mb-1">Pesanan Saya</h3>
-                        <ul className="space-y-3 mb-3">
-                            {menuItems.slice(3, 5).map((item) => (
-                                <li key={item.id}>
-                                    <button
-                                        onClick={() => setPendingNavigation(item.id)}
-                                        className={`w-full text-left px-8 rounded ${activeMenu === item.id ? 'text-red-500 font-semibold' : 'text-gray-400 hover:text-gray-800'}`}
-                                    >
-                                        {item.label}
-                                    </button>
-                                </li>
-                            ))}
-                        </ul>
-
-                        {hasSellerRole ? (
-                            <button onClick={() => navigate('/seller')} className="w-full bg-red-500 text-white py-3 px-4 rounded-lg font-medium hover:bg-red-600 transition-colors flex items-center justify-center gap-2 mb-3">
-                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" /></svg>
-                                Pergi ke Toko
-                            </button>
-                        ) : (
-                            <button onClick={() => setShowSellerModal(true)} className="w-full bg-red-500 text-white py-3 px-4 rounded-lg font-medium hover:bg-red-600 transition-colors flex items-center justify-center gap-2 mb-3">
-                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z" /></svg>
-                                Buat Toko
-                            </button>
-                        )}
-
-                        <button onClick={handleLogout} disabled={isLoggingOut} className={`w-full py-3 px-4 rounded-lg font-medium transition-colors flex items-center justify-center gap-2 ${ isLoggingOut ? 'bg-gray-400 cursor-not-allowed' : 'bg-gray-500 hover:bg-gray-600' } text-white`}>
-                            {isLoggingOut ? <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div> : <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" /></svg>}
-                            {isLoggingOut ? 'Keluar...' : 'Logout'}
-                        </button>
-                    </div>
-
-                    {/* Main Content (now dynamic) */}
-                    <div className="flex-1 p-6 bg-gray-50">
-                        {renderContent()}
-                    </div>
-                </div>
-            </div>
-
-            <SellerRegistrationModal show={showSellerModal} onClose={() => setShowSellerModal(false)} />
+  return (
+    <div className="min-h-screen bg-gray-50 p-4">
+      <div className="overflow-hidden rounded-2xl bg-white shadow-xl">
+        <div className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 text-sm sm:mx-6">
+          <nav aria-label="Breadcrumb" className="flex items-center space-x-2 text-gray-600">
+            <Link to="/" className="transition-colors hover:text-red-600">Beranda</Link>
+            <span aria-hidden="true">|</span>
+            <span>Akun Saya</span>
+            <span aria-hidden="true">|</span>
+            <span className="text-black">{activeLabel}</span>
+          </nav>
+          <div className="text-black">
+            Selamat Datang! <span className="text-red-500">{user?.name || "User"}</span>
+          </div>
         </div>
-    );
+
+        <div className="flex flex-col lg:flex-row">
+          {/* Tab horizontal di bawah lg */}
+          <nav aria-label="Menu akun" className="flex gap-1 overflow-x-auto border-b border-gray-200 px-4 py-2 lg:hidden">
+            {TABS.map((tab) => (
+              <button key={tab.id} type="button" onClick={() => setActiveMenu(tab.id)}
+                aria-current={activeMenu === tab.id ? "page" : undefined} className={tabClass(activeMenu === tab.id)}>
+                {tab.label}
+              </button>
+            ))}
+            {LINKS.map((link) => (
+              <Link key={link.to} to={link.to} className={tabClass(false)}>{link.label}</Link>
+            ))}
+          </nav>
+
+          {/* Sidebar di lg ke atas */}
+          <aside className="hidden w-80 shrink-0 bg-white p-6 lg:block">
+            <h3 className="mb-1 text-lg font-semibold">Kelola Akun Saya</h3>
+            <ul className="mb-2 space-y-3">
+              {TABS.map((tab) => (
+                <li key={tab.id}>
+                  <button type="button" onClick={() => setActiveMenu(tab.id)} aria-current={activeMenu === tab.id ? "page" : undefined}
+                    className={`w-full px-8 text-left ${activeMenu === tab.id ? "font-semibold text-red-500" : "text-gray-400 hover:text-gray-800"}`}>
+                    {tab.label}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <h3 className="mb-1 text-lg font-semibold">Belanja Saya</h3>
+            <ul className="mb-3 space-y-3">
+              {LINKS.map((link) => (
+                <li key={link.to}>
+                  <Link to={link.to} className="block w-full px-8 text-left text-gray-400 hover:text-gray-800">{link.label}</Link>
+                </li>
+              ))}
+            </ul>
+            <div className="space-y-3">
+              {sellerButton}
+              <Button size="lg" variant="secondary" onClick={handleLogout} loading={isLoggingOut} className="w-full">
+                {isLoggingOut ? "Keluar..." : "Logout"}
+              </Button>
+            </div>
+          </aside>
+
+          <main className="flex-1 bg-gray-50 p-4 sm:p-6">
+            {activeMenu === "address" ? <AddressList /> : <EditProfile />}
+            {/* Aksi akun untuk layar kecil (di lg ada di sidebar) */}
+            <div className="mt-6 flex flex-col gap-3 sm:flex-row lg:hidden">
+              {sellerButton}
+              <Button size="lg" variant="secondary" onClick={handleLogout} loading={isLoggingOut} className="w-full">
+                {isLoggingOut ? "Keluar..." : "Logout"}
+              </Button>
+            </div>
+          </main>
+        </div>
+      </div>
+
+      <SellerRegistrationModal show={showSellerModal} onClose={() => setShowSellerModal(false)} />
+    </div>
+  );
 }

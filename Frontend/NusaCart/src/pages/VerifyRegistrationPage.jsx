@@ -1,657 +1,305 @@
-import React, { useState, useEffect, useRef } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import React, { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { ArrowLeft, Edit3, Phone, RefreshCw } from "lucide-react";
 import logo from "../assets/Logo.png";
 import asset from "../assets/loginNregister.png";
 import successIconSvg from "../assets/successIcon.svg";
-import { ArrowLeft, RefreshCw, Edit3, Phone } from "lucide-react";
-import { authAPI, maskPhoneNumber } from "../services/api";
+import AuthBanner from "../components/auth/AuthBanner";
+import {
+  RESEND_COOLDOWN_SECONDS,
+  clearRegistration,
+  loadRegistration,
+  remainingCooldown,
+  saveRegistration,
+} from "../stores/registerStore";
+import { authAPI, getErrorMessage } from "../services/api";
 
-// Add custom CSS for animations
-const toastStyles = `
-  @keyframes slideDown {
-    from {
-      transform: translate(-50%, -100%);
-      opacity: 0;
+const SECONDARY_BUTTON =
+  "flex-1 rounded-lg bg-white/20 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-white/30";
+const PRIMARY_BUTTON =
+  "flex-1 rounded-lg bg-[#3E3E3E] px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-[#2a2a2a] disabled:cursor-not-allowed disabled:opacity-50";
+const LINK_BUTTON =
+  "mx-auto flex items-center justify-center text-sm font-medium text-[#FFCE86] hover:text-[#FFD700] disabled:cursor-not-allowed disabled:opacity-50";
+
+export default function VerifyRegistrationPage() {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const email = searchParams.get("email");
+  // Dibaca sekali per email: token dari /register atau dari login akun belum terverifikasi.
+  const registration = useMemo(() => (email ? loadRegistration(email) : null), [email]);
+  const registrationToken = registration?.registrationToken ?? null;
+
+  const [step, setStep] = useState(1);
+  const [verificationCode, setVerificationCode] = useState("");
+  const [maskedPhone, setMaskedPhone] = useState("");
+  const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
+  const [busy, setBusy] = useState(""); // "verify" | "resend" | "phone" | "email"
+  const [countdown, setCountdown] = useState(() => remainingCooldown(registration));
+  const [editing, setEditing] = useState(""); // "" | "phone" | "email"
+  const [newPhoneNumber, setNewPhoneNumber] = useState("");
+  const [newEmail, setNewEmail] = useState("");
+
+  useEffect(() => {
+    if (!email) navigate("/register", { replace: true });
+  }, [email, navigate]);
+
+  // Info registrasi (nomor tersamar) sekali per email/token.
+  useEffect(() => {
+    if (!email || !registrationToken) return undefined;
+    let cancelled = false;
+    authAPI
+      .getRegistrationInfo({ email, registrationToken })
+      .then((response) => {
+        if (!cancelled) setMaskedPhone(response.data?.maskedPhone || "");
+      })
+      .catch((err) => {
+        if (!cancelled) setError(getErrorMessage(err, "Data registrasi tidak ditemukan. Silakan daftar ulang."));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [email, registrationToken]);
+
+  useEffect(() => {
+    if (countdown <= 0) return undefined;
+    const timer = setTimeout(() => setCountdown((value) => value - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [countdown]);
+
+  if (!email) return null;
+
+  const begin = (kind) => {
+    setError("");
+    setInfo("");
+    setBusy(kind);
+  };
+
+  const handleVerify = async (e) => {
+    e.preventDefault();
+    if (!/^\d{6}$/.test(verificationCode)) {
+      setError("Kode verifikasi harus 6 digit angka.");
+      return;
     }
-    to {
-      transform: translate(-50%, 0);
-      opacity: 1;
+    begin("verify");
+    try {
+      // String, bukan angka: kode berawalan nol harus tetap utuh.
+      await authAPI.verifyRegistration({ email, verificationCode });
+      clearRegistration();
+      setStep(2);
+    } catch (err) {
+      setError(getErrorMessage(err, "Kode verifikasi tidak valid."));
+    } finally {
+      setBusy("");
     }
-  }
-  
-  .animate-slide-down {
-    animation: slideDown 0.3s ease-out;
-  }
-`;
+  };
 
-// Inject styles
-if (typeof document !== 'undefined') {
-  const styleSheet = document.createElement("style");
-  styleSheet.type = "text/css";
-  styleSheet.innerText = toastStyles;
-  document.head.appendChild(styleSheet);
-}
+  const handleResend = async () => {
+    begin("resend");
+    try {
+      const response = await authAPI.resendRegistrationOTP({ email, registrationToken });
+      if (response.data?.maskedPhone) setMaskedPhone(response.data.maskedPhone);
+      setInfo("Kode verifikasi baru telah dikirim ke WhatsApp Anda.");
+      setCountdown(RESEND_COOLDOWN_SECONDS);
+    } catch (err) {
+      setError(getErrorMessage(err, "Gagal mengirim ulang kode verifikasi."));
+      if (err.response?.status === 429) setCountdown(RESEND_COOLDOWN_SECONDS);
+    } finally {
+      setBusy("");
+    }
+  };
 
-// CheckIcon component using the imported SVG
-const CheckIcon = ({ className }) => (
-    <img src={successIconSvg} alt="Success" className={className} />
-);
+  const handleUpdatePhone = async (e) => {
+    e.preventDefault();
+    if (!newPhoneNumber.trim()) {
+      setError("Nomor telepon tidak boleh kosong.");
+      return;
+    }
+    begin("phone");
+    try {
+      const response = await authAPI.updatePhoneRegistration({ email, registrationToken, newPhoneNumber: newPhoneNumber.trim() });
+      if (response.data?.maskedPhone) setMaskedPhone(response.data.maskedPhone);
+      setInfo(response.data?.message || "Nomor telepon diperbarui. Kode baru dikirim ke nomor tersebut.");
+      setEditing("");
+      setNewPhoneNumber("");
+      setCountdown(RESEND_COOLDOWN_SECONDS);
+    } catch (err) {
+      setError(getErrorMessage(err, "Gagal memperbarui nomor telepon."));
+    } finally {
+      setBusy("");
+    }
+  };
 
-const VerifyRegistrationPage = () => {
-    const navigate = useNavigate();
-    const [searchParams] = useSearchParams();
-    const email = searchParams.get('email');
-    const fetchingRef = useRef(false);
-    
-    const [currentStep, setCurrentStep] = useState(1);
-    const [verificationCode, setVerificationCode] = useState("");
-    const [isLoading, setIsLoading] = useState(false);
-    const [isResending, setIsResending] = useState(false);
-    const [error, setError] = useState("");
-    const [successMessage, setSuccessMessage] = useState("");
-    const [countdown, setCountdown] = useState(0);
-    const [showPhoneEdit, setShowPhoneEdit] = useState(false);
-    const [newPhoneNumber, setNewPhoneNumber] = useState("");
-    const [isUpdatingPhone, setIsUpdatingPhone] = useState(false);
-    const [phoneNumber, setPhoneNumber] = useState("");
-    const [isLoadingInfo, setIsLoadingInfo] = useState(true);
-    
-    // New states for email editing
-    const [showEmailEdit, setShowEmailEdit] = useState(false);
-    const [newEmail, setNewEmail] = useState("");
-    const [isUpdatingEmail, setIsUpdatingEmail] = useState(false);
-    
-    useEffect(() => {
-        if (!email) {
-            navigate('/register');
-            return;
-        }
-        
-        // Fetch registration info to get phone number
-        fetchRegistrationInfo();
-        
-        // Cleanup function to prevent multiple calls
-        return () => {
-            setIsLoadingInfo(false);
-            fetchingRef.current = false;
-        };
-    }, [email, navigate]);
+  const handleUpdateEmail = async (e) => {
+    e.preventDefault();
+    const value = newEmail.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+      setError("Format email tidak valid.");
+      return;
+    }
+    begin("email");
+    try {
+      const response = await authAPI.updateEmailRegistration({ oldEmail: email, newEmail: value, registrationToken });
+      const updatedEmail = response.data?.email || value;
+      saveRegistration({ email: updatedEmail, registrationToken, startedAt: null });
+      setEditing("");
+      setNewEmail("");
+      navigate(`/verify-registration?email=${encodeURIComponent(updatedEmail)}`, { replace: true });
+    } catch (err) {
+      setError(getErrorMessage(err, "Gagal memperbarui email."));
+    } finally {
+      setBusy("");
+    }
+  };
 
-    const fetchRegistrationInfo = async () => {
-        // Prevent multiple simultaneous calls
-        if (fetchingRef.current) {
-            return;
-        }
-        
-        try {
-            fetchingRef.current = true;
-            setIsLoadingInfo(true);
-            const response = await authAPI.getRegistrationInfo({ email });
-            if (response.data.phoneNumber) {
-                setPhoneNumber(response.data.phoneNumber);
-            }
-        } catch (error) {
-            console.error("Error fetching registration info:", error);
-            
-            // Handle specific error cases
-            if (error.response?.data?.message) {
-                const errorMessage = error.response.data.message;
-                if (errorMessage.includes("already registered and verified")) {
-                    // User is already verified, redirect immediately to login
-                    navigate('/login', { 
-                        replace: true,
-                        state: { 
-                            message: "Akun sudah terdaftar dan terverifikasi. Silakan login.",
-                            type: "info"
-                        }
-                    });
-                    return;
-                } else if (errorMessage.includes("Registration was incomplete")) {
-                    setError("Registrasi belum selesai. Silakan daftar ulang untuk menyelesaikan verifikasi.");
-                    setTimeout(() => {
-                        navigate('/register');
-                    }, 3000);
-                    return;
-                } else if (errorMessage.includes("No pending registration")) {
-                    setError("Sesi registrasi tidak ditemukan. Silakan daftar ulang.");
-                    setTimeout(() => {
-                        navigate('/register');
-                    }, 3000);
-                    return;
-                }
-            }
-            // If failed to get info, still allow user to proceed with default phone
-        } finally {
-            setIsLoadingInfo(false);
-            fetchingRef.current = false;
-        }
-    };
-    
-    useEffect(() => {
-        let timer;
-        if (countdown > 0) {
-            timer = setTimeout(() => setCountdown(countdown - 1), 1000);
-        }
-        return () => clearTimeout(timer);
-    }, [countdown]);
+  const goBack = () => navigate("/register");
 
-    // Auto hide notifications after 4 seconds
-    useEffect(() => {
-        if (error) {
-            const timer = setTimeout(() => {
-                setError("");
-            }, 4000);
-            return () => clearTimeout(timer);
-        }
-    }, [error]);
-
-    useEffect(() => {
-        if (successMessage && currentStep !== 2) {
-            const timer = setTimeout(() => {
-                setSuccessMessage("");
-            }, 4000);
-            return () => clearTimeout(timer);
-        }
-    }, [successMessage, currentStep]);
-    
-    const handleVerify = async (e) => {
-        e.preventDefault();
-        setError("");
-        setSuccessMessage("");
-        setIsLoading(true);
-        
-        try {
-            const response = await authAPI.verifyRegistration({
-                email: email,
-                verificationCode: parseInt(verificationCode)
-            });
-            
-            if (response.status === 200) {
-                setSuccessMessage("Verifikasi berhasil! Akun Anda telah aktif.");
-                setCurrentStep(2);
-            }
-        } catch (error) {
-            console.error("Verification error:", error);
-            
-            if (error.response) {
-                const errorMessage = error.response.data?.message || '';
-                const statusCode = error.response.status;
-                
-                if (statusCode === 400) {
-                    setError(errorMessage || "Kode verifikasi tidak valid.");
-                } else if (statusCode === 404) {
-                    setError("Tidak ada pendaftaran yang ditemukan untuk email ini.");
-                } else {
-                    setError(errorMessage || "Terjadi kesalahan saat verifikasi.");
-                }
-            } else {
-                setError("Tidak dapat terhubung ke server. Periksa koneksi internet Anda.");
-            }
-        } finally {
-            setIsLoading(false);
-        }
-    };
-    
-    const handleResendOTP = async () => {
-        setError("");
-        setSuccessMessage("");
-        setIsResending(true);
-        
-        try {
-            const response = await authAPI.resendRegistrationOTP({
-                email: email
-            });
-            
-            if (response.status === 200) {
-                setSuccessMessage("Kode verifikasi baru telah dikirim ke WhatsApp Anda:.");
-                // Update phone number if returned
-                if (response.data.phoneNumber) {
-                    setPhoneNumber(response.data.phoneNumber);
-                }
-                setCountdown(60); // 60 detik countdown
-            }
-        } catch (error) {
-            console.error("Resend OTP error:", error);
-            
-            if (error.response) {
-                const errorMessage = error.response.data?.message || '';
-                setError(errorMessage || "Gagal mengirim ulang kode verifikasi.");
-            } else {
-                setError("Tidak dapat terhubung ke server. Periksa koneksi internet Anda.");
-            }
-        } finally {
-            setIsResending(false);
-        }
-    };
-    
-    const handleUpdatePhoneNumber = async (e) => {
-        e.preventDefault();
-        if (!newPhoneNumber.trim()) {
-            setError('Nomor telepon tidak boleh kosong');
-            return;
-        }
-
-        setIsUpdatingPhone(true);
-        try {
-            const response = await authAPI.updatePhoneRegistration({
-                email: email,
-                phoneNumber: newPhoneNumber
-            });
-
-            if (response.data.status === 'phone_updated') {
-                setSuccessMessage(response.data.message);
-                setShowPhoneEdit(false);
-                setNewPhoneNumber('');
-                // Update phone number in state
-                if (response.data.phoneNumber) {
-                    setPhoneNumber(response.data.phoneNumber);
-                }
-                // Reset countdown untuk resend OTP
-                setCountdown(0);
-            }
-        } catch (error) {
-            const errorMessage = error.response?.data?.message || 'Gagal memperbarui nomor telepon';
-            setError(errorMessage);
-        } finally {
-            setIsUpdatingPhone(false);
-        }
-    };
-
-    const handleUpdateEmail = async (e) => {
-        e.preventDefault();
-        if (!newEmail.trim()) {
-            setError('Email tidak boleh kosong');
-            return;
-        }
-
-        // Validate email format
-        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-        if (!emailRegex.test(newEmail)) {
-            setError('Format email tidak valid');
-            return;
-        }
-
-        setIsUpdatingEmail(true);
-        try {
-            const response = await authAPI.updateEmailRegistration({
-                oldEmail: email,
-                newEmail: newEmail,
-                phoneNumber: phoneNumber
-            });
-
-            if (response.data.status === 'email_updated') {
-                setSuccessMessage(response.data.message);
-                setShowEmailEdit(false);
-                setNewEmail('');
-                
-                // Redirect to new email verification page
-                setTimeout(() => {
-                    navigate(`/verify-registration?email=${encodeURIComponent(newEmail)}`, { replace: true });
-                }, 2000);
-            }
-        } catch (error) {
-            const errorMessage = error.response?.data?.message || 'Gagal memperbarui email';
-            setError(errorMessage);
-        } finally {
-            setIsUpdatingEmail(false);
-        }
-    };
-
-    const goBack = () => {
-        if (currentStep > 1) {
-            setCurrentStep(currentStep - 1);
-            setError("");
-            setSuccessMessage("");
-        } else {
-            navigate('/register');
-        }
-    };
-
-    const getStepTitle = () => {
-        switch (currentStep) {
-            case 1: return "Verifikasi Akun";
-            case 2: return "Selamat! Akun Anda Berhasil Diverifikasi";
-            default: return "Verifikasi Akun";
-        }
-    };
-
-    const getStepSubtitle = () => {
-        switch (currentStep) {
-            case 1: return `Masukkan kode verifikasi yang telah dikirim ke WhatsApp Anda${phoneNumber ? ': ' + maskPhoneNumber(phoneNumber) : ''}`;
-            case 2: return "Silakan masuk untuk mengakses NusaCart";
-            default: return "";
-        }
-    };
-
-    const renderStepContent = () => {
-        switch (currentStep) {
-            case 1:
-                return (
-                    <div className="w-full max-w-md space-y-4 md:space-y-6">
-                        {/* Email Info */}
-                        <div className="text-center mb-4">
-                            <p className="text-white/80 text-sm">
-                                Email: <span className="font-medium">
-                                    {isLoadingInfo ? "Loading..." : email}
-                                </span>
-                            </p>
-                        </div>
-
-                        {/* Form */}
-                        <form onSubmit={handleVerify} className="space-y-6">
-                            <div>
-                                <label className="block text-white text-sm mb-2 text-left">
-                                    Kode Verifikasi
-                                </label>
-                                <input
-                                    type="text"
-                                    value={verificationCode}
-                                    onChange={(e) => setVerificationCode(e.target.value)}
-                                    className="w-full px-4 md:px-6 py-2 md:py-3 rounded-2xl bg-white text-black focus:outline-none text-sm md:text-base text-center tracking-widest"
-                                    placeholder="Masukkan 4 digit kode"
-                                    maxLength="4"
-                                    pattern="[0-9]{4}"
-                                    required
-                                    disabled={isLoading}
-                                />
-                            </div>
-                            
-                            <button
-                                type="submit"
-                                disabled={isLoading || verificationCode.length !== 4}
-                                className="w-full py-2 md:py-3 rounded-2xl bg-[#3E3E3E] text-white font-bold text-base md:text-lg hover:bg-[#2a2a2a] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                            >
-                                {isLoading ? (
-                                    <div className="flex items-center justify-center">
-                                        <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white mr-2"></div>
-                                        Memverifikasi...
-                                    </div>
-                                ) : (
-                                    "Verifikasi Akun"
-                                )}
-                            </button>
-                        </form>
-                        
-                        {/* Phone Number Edit Form */}
-                        {showPhoneEdit && (
-                            <div className="mt-6 p-4 bg-white/10 rounded-2xl">
-                                <h3 className="text-white text-sm font-medium mb-3 flex items-center">
-                                    <Phone className="w-4 h-4 mr-2" />
-                                    Ganti Nomor Telepon
-                                </h3>
-                                <form onSubmit={handleUpdatePhoneNumber} className="space-y-3">
-                                    <input
-                                        type="tel"
-                                        value={newPhoneNumber}
-                                        onChange={(e) => setNewPhoneNumber(e.target.value)}
-                                        className="w-full px-3 py-2 rounded-lg bg-white text-black focus:outline-none text-sm"
-                                        placeholder="08123456789 atau 6281234567890"
-                                        required
-                                        disabled={isUpdatingPhone}
-                                    />
-                                    <p className="text-white/70 text-xs">
-                                        Format: 08xxxxxxxxx atau 62xxxxxxxxx
-                                    </p>
-                                    <div className="flex space-x-2">
-                                        <button
-                                            type="submit"
-                                            disabled={isUpdatingPhone || !newPhoneNumber.trim()}
-                                            className="flex-1 bg-[#3E3E3E] text-white py-2 px-3 rounded-lg text-sm font-medium hover:bg-[#2a2a2a] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                                        >
-                                            {isUpdatingPhone ? (
-                                                <div className="flex items-center justify-center">
-                                                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
-                                                    Memperbarui...
-                                                </div>
-                                            ) : (
-                                                "Perbarui"
-                                            )}
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                setShowPhoneEdit(false);
-                                                setNewPhoneNumber("");
-                                            }}
-                                            className="flex-1 bg-white/20 text-white py-2 px-3 rounded-lg text-sm font-medium hover:bg-white/30 transition-colors"
-                                        >
-                                            Batal
-                                        </button>
-                                    </div>
-                                </form>
-                            </div>
-                        )}
-                        
-                        {/* Resend OTP and Change Phone */}
-                        <div className="mt-6 text-center space-y-3">
-                            <p className="text-white/70 text-sm mb-3">
-                                Tidak menerima kode?
-                            </p>
-                            <div className="flex flex-col space-y-2">
-                                <button
-                                    onClick={handleResendOTP}
-                                    disabled={isResending || countdown > 0}
-                                    className="text-[#FFCE86] hover:text-[#FFD700] font-medium text-sm disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center mx-auto"
-                                >
-                                    <RefreshCw className={`w-4 h-4 mr-1 ${isResending ? 'animate-spin' : ''}`} />
-                                    {countdown > 0 ? (
-                                        `Kirim ulang dalam ${countdown}s`
-                                    ) : isResending ? (
-                                        "Mengirim..."
-                                    ) : (
-                                        "Kirim ulang kode"
-                                    )}
-                                </button>
-                                
-                                <button
-                                    onClick={() => setShowPhoneEdit(!showPhoneEdit)}
-                                    className="text-[#FFCE86] hover:text-[#FFD700] font-medium text-sm flex items-center justify-center mx-auto"
-                                >
-                                    <Edit3 className="w-4 h-4 mr-1" />
-                                    {showPhoneEdit ? "Tutup" : "Ganti Nomor Telepon"}
-                                </button>
-                            </div>
-                        </div>
-                        
-                        {/* Email Edit Form */}
-                        {showEmailEdit && (
-                            <div className="mt-6 p-4 bg-white/10 rounded-2xl">
-                                <h3 className="text-white text-sm font-medium mb-3 flex items-center">
-                                    <Edit3 className="w-4 h-4 mr-2" />
-                                    Ganti Email
-                                </h3>
-                                <form onSubmit={handleUpdateEmail} className="space-y-3">
-                                    <input
-                                        type="email"
-                                        value={newEmail}
-                                        onChange={(e) => setNewEmail(e.target.value)}
-                                        className="w-full px-3 py-2 rounded-lg bg-white text-black focus:outline-none text-sm"
-                                        placeholder="email@example.com"
-                                        required
-                                        disabled={isUpdatingEmail}
-                                    />
-                                    <p className="text-white/70 text-xs">
-                                        Nomor telepon akan tetap sama: {maskPhoneNumber(phoneNumber)}
-                                    </p>
-                                    <div className="flex space-x-2">
-                                        <button
-                                            type="submit"
-                                            disabled={isUpdatingEmail || !newEmail.trim()}
-                                            className="flex-1 bg-[#3E3E3E] text-white py-2 px-3 rounded-lg text-sm font-medium hover:bg-[#2a2a2a] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                                        >
-                                            {isUpdatingEmail ? (
-                                                <div className="flex items-center justify-center">
-                                                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
-                                                    Memperbarui...
-                                                </div>
-                                            ) : (
-                                                "Perbarui Email"
-                                            )}
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                setShowEmailEdit(false);
-                                                setNewEmail("");
-                                            }}
-                                            className="flex-1 bg-white/20 text-white py-2 px-3 rounded-lg text-sm font-medium hover:bg-white/30 transition-colors"
-                                        >
-                                            Batal
-                                        </button>
-                                    </div>
-                                </form>
-                            </div>
-                        )}
-                        
-                        {/* Change Email Button */}
-                        <div className="mt-4 text-center">
-                            <button
-                                onClick={() => setShowEmailEdit(!showEmailEdit)}
-                                className="text-[#FFCE86] hover:text-[#FFD700] font-medium text-sm flex items-center justify-center mx-auto"
-                            >
-                                <Edit3 className="w-4 h-4 mr-1" />
-                                {showEmailEdit ? "Tutup" : "Ganti Email"}
-                            </button>
-                        </div>
-                        
-                        {/* Back to Register */}
-                        <div className="text-center text-white/70 text-xs md:text-sm mt-4">
-                            Ingin daftar ulang? <button onClick={() => navigate('/register')} className="text-[#FFCE86] font-bold">Daftar Ulang</button>
-                        </div>
-                    </div>
-                );
-
-            case 2:
-                return (
-                    <div className="w-full max-w-md text-center">
-                        {/* Success Icon */}
-                        <div className="flex justify-center mb-6">
-                            <div className="w-20 h-20 md:w-24 md:h-24 rounded-full flex items-center justify-center">
-                                <CheckIcon className="w-20 h-20 md:w-24 md:h-24" />
-                            </div>
-                        </div>
-                        
-                        {/* Success Title */}
-                        <h2 className="text-white text-xl md:text-2xl lg:text-3xl font-bold mb-3 md:mb-4">
-                            {getStepTitle()}
-                        </h2>
-                        
-                        {/* Success Subtitle */}
-                        <h3 className="text-white/80 text-sm md:text-base mb-6">
-                            {getStepSubtitle()}
-                        </h3>
-                        
-                        <div className="pt-2">
-                            <button
-                                onClick={() => navigate("/login")}
-                                className="w-full py-2 md:py-3 rounded-2xl bg-[#3E3E3E] text-white font-bold text-base md:text-lg hover:bg-[#2a2a2a] transition-colors"
-                            >
-                                Masuk
-                            </button>
-                        </div>
-                    </div>
-                );
-
-            default:
-                return null;
-        }
-    };
-    
-    return (
-        <div className="min-h-screen flex flex-col items-center justify-center bg-white gap-4 md:gap-[10px] relative">
-            {/* Toast Notifications */}
-            {error && (
-                <div className="fixed top-4 left-1/2 transform -translate-x-1/2 z-50 w-full max-w-md mx-4">
-                    <div className="bg-red-500 text-white px-6 py-4 rounded-lg shadow-lg animate-slide-down">
-                        <div className="flex items-center justify-between">
-                            <div className="flex items-center">
-                                <svg className="w-5 h-5 mr-3" fill="currentColor" viewBox="0 0 20 20">
-                                    <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
-                                </svg>
-                                <span className="font-medium">{error}</span>
-                            </div>
-                            <button
-                                onClick={() => setError("")}
-                                className="ml-4 text-white hover:text-red-200 transition-colors"
-                            >
-                                <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
-                                    <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
-                                </svg>
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {successMessage && currentStep !== 2 && (
-                <div className="fixed top-4 left-1/2 transform -translate-x-1/2 z-50 w-full max-w-md mx-4">
-                    <div className="bg-green-500 text-white px-6 py-4 rounded-lg shadow-lg animate-slide-down">
-                        <div className="flex items-center justify-between">
-                            <div className="flex items-center">
-                                <svg className="w-5 h-5 mr-3" fill="currentColor" viewBox="0 0 20 20">
-                                    <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                                </svg>
-                                <span className="font-medium">{successMessage}</span>
-                            </div>
-                            <button
-                                onClick={() => setSuccessMessage("")}
-                                className="ml-4 text-white hover:text-green-200 transition-colors"
-                            >
-                                <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
-                                    <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
-                                </svg>
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* Logo di atas, center */}
-            <img
-                src={logo}
-                alt="NusaCart Logo"
-                className="w-40 md:w-80 mb-8"
-                onClick={() => navigate("/")}
-            />
-            
-            <div className="flex flex-col md:flex-row items-center justify-center bg-white rounded-3xl md:gap-[87px] w-full max-w-[1200px]">
-                {/* Kiri: Ilustrasi - Hide on success step */}
-                {currentStep !== 2 && (
-                    <div className="flex flex-col items-center justify-center bg-white mb-8 md:mb-0">
-                        <img
-                            src={asset}
-                            alt="Illustration"
-                            className="w-[280px] sm:w-[400px] md:w-[500px] mb-6 md:mb-10"
-                        />
-                    </div>
-                )}
-                
-                {/* Kanan: Form Verifikasi */}
-                <div className="relative flex flex-col justify-center items-center bg-[#E64646] rounded-3xl shadow-xl w-full max-w-[500px] min-h-[400px] px-6 sm:px-8 py-8 md:py-10">
-                    {/* Back Button - Hide on success step */}
-                    {currentStep !== 2 && (
-                        <button
-                            onClick={goBack}
-                            className="absolute top-6 left-4 text-white hover:text-white/80 transition-colors"
-                        >
-                            <ArrowLeft size={24} />
-                        </button>
-                    )}
-
-                    {/* Title and Subtitle - Hide on success step */}
-                    {currentStep !== 2 && (
-                        <>
-                            <h2 className="text-white text-xl md:text-2xl lg:text-3xl font-bold mb-3 md:mb-4 text-center">{getStepTitle()}</h2>
-                            <h3 className="text-white/80 text-sm md:text-base mb-4 md:mb-6 text-center">{getStepSubtitle()}</h3>
-                        </>
-                    )}
-                    
-                    {/* Step Content */}
-                    {renderStepContent()}
-                </div>
+  const renderEditForm = () => {
+    if (editing === "phone") {
+      return (
+        <div className="mt-6 rounded-2xl bg-white/10 p-4">
+          <h2 className="mb-3 flex items-center text-sm font-medium text-white"><Phone className="mr-2 h-4 w-4" />Ganti Nomor Telepon</h2>
+          <form onSubmit={handleUpdatePhone} className="space-y-3">
+            <label htmlFor="verify-new-phone" className="sr-only">Nomor telepon baru</label>
+            <input id="verify-new-phone" type="tel" value={newPhoneNumber} onChange={(e) => setNewPhoneNumber(e.target.value)}
+              className="w-full rounded-lg bg-white px-3 py-2 text-sm text-black focus:outline-none" placeholder="08123456789 atau 6281234567890"
+              required disabled={busy === "phone"} />
+            <div className="flex gap-2">
+              <button type="submit" disabled={busy === "phone"} className={PRIMARY_BUTTON}>{busy === "phone" ? "Memperbarui..." : "Perbarui"}</button>
+              <button type="button" onClick={() => setEditing("")} className={SECONDARY_BUTTON}>Batal</button>
             </div>
+          </form>
         </div>
-    );
-};
+      );
+    }
+    if (editing === "email") {
+      return (
+        <div className="mt-6 rounded-2xl bg-white/10 p-4">
+          <h2 className="mb-3 flex items-center text-sm font-medium text-white"><Edit3 className="mr-2 h-4 w-4" />Ganti Email</h2>
+          <form onSubmit={handleUpdateEmail} className="space-y-3">
+            <label htmlFor="verify-new-email" className="sr-only">Email baru</label>
+            <input id="verify-new-email" type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)}
+              className="w-full rounded-lg bg-white px-3 py-2 text-sm text-black focus:outline-none" placeholder="email@contoh.com"
+              required disabled={busy === "email"} />
+            {maskedPhone && <p className="text-xs text-white/70">Nomor telepon tetap sama: {maskedPhone}</p>}
+            <div className="flex gap-2">
+              <button type="submit" disabled={busy === "email"} className={PRIMARY_BUTTON}>{busy === "email" ? "Memperbarui..." : "Perbarui Email"}</button>
+              <button type="button" onClick={() => setEditing("")} className={SECONDARY_BUTTON}>Batal</button>
+            </div>
+          </form>
+        </div>
+      );
+    }
+    return null;
+  };
 
-export default VerifyRegistrationPage;
+  const renderVerification = () => {
+    if (!registrationToken) {
+      return (
+        <div className="w-full max-w-md space-y-4 text-center text-white">
+          <p>Sesi verifikasi untuk {email} tidak ditemukan di perangkat ini.</p>
+          <p className="text-sm text-white/80">Masuk dengan akun Anda untuk melanjutkan verifikasi, atau daftar ulang.</p>
+          <div className="flex justify-center gap-4 font-bold text-[#FFCE86]">
+            <Link to="/login">Masuk</Link>
+            <Link to="/register">Daftar Ulang</Link>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className="w-full max-w-md space-y-4 md:space-y-6">
+        <p className="mb-4 text-center text-sm text-white/80">Email: <span className="font-medium">{email}</span></p>
+        <form onSubmit={handleVerify} className="space-y-6">
+          <div>
+            <label htmlFor="verify-code" className="mb-2 block text-left text-sm text-white">Kode Verifikasi</label>
+            <input
+              id="verify-code"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              value={verificationCode}
+              onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, ""))}
+              className="w-full rounded-2xl bg-white px-4 py-2 text-center text-sm tracking-widest text-black focus:outline-none md:px-6 md:py-3 md:text-base"
+              placeholder="Masukkan 6 digit kode"
+              maxLength={6}
+              required
+              disabled={busy === "verify"}
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={busy === "verify" || verificationCode.length !== 6}
+            className="w-full rounded-2xl bg-[#3E3E3E] py-2 text-base font-bold text-white transition-colors hover:bg-[#2a2a2a] disabled:cursor-not-allowed disabled:opacity-50 md:py-3 md:text-lg"
+          >
+            {busy === "verify" ? "Memverifikasi..." : "Verifikasi Akun"}
+          </button>
+        </form>
+
+        {renderEditForm()}
+
+        <div className="mt-6 space-y-3 text-center">
+          <p className="text-sm text-white/70">Tidak menerima kode?</p>
+          <button type="button" onClick={handleResend} disabled={busy === "resend" || countdown > 0} className={LINK_BUTTON}>
+            <RefreshCw className={`mr-1 h-4 w-4 ${busy === "resend" ? "animate-spin" : ""}`} />
+            {countdown > 0 ? `Kirim ulang dalam ${countdown} detik` : busy === "resend" ? "Mengirim..." : "Kirim ulang kode"}
+          </button>
+          <button type="button" onClick={() => setEditing(editing === "phone" ? "" : "phone")} className={LINK_BUTTON}>
+            <Edit3 className="mr-1 h-4 w-4" />{editing === "phone" ? "Tutup" : "Ganti Nomor Telepon"}
+          </button>
+          <button type="button" onClick={() => setEditing(editing === "email" ? "" : "email")} className={LINK_BUTTON}>
+            <Edit3 className="mr-1 h-4 w-4" />{editing === "email" ? "Tutup" : "Ganti Email"}
+          </button>
+        </div>
+        <p className="mt-4 text-center text-xs text-white/70 md:text-sm">
+          Ingin daftar ulang? <Link to="/register" className="font-bold text-[#FFCE86]">Daftar Ulang</Link>
+        </p>
+      </div>
+    );
+  };
+
+  return (
+    <div className="relative flex min-h-screen flex-col items-center justify-center gap-4 bg-white px-4 md:gap-[10px]">
+      <AuthBanner error={error} info={info} onDismiss={() => { setError(""); setInfo(""); }} />
+
+      <Link to="/">
+        <img src={logo} alt="NusaCart Logo" className="mb-8 w-40 md:w-80" />
+      </Link>
+      <div className="flex w-full max-w-[1200px] flex-col items-center justify-center rounded-3xl bg-white md:flex-row md:gap-[87px]">
+        {step === 1 && (
+          <div className="mb-8 flex flex-col items-center justify-center bg-white md:mb-0">
+            <img src={asset} alt="" className="mb-6 w-[280px] sm:w-[400px] md:mb-10 md:w-[500px]" />
+          </div>
+        )}
+        <div className="relative flex min-h-[400px] w-full max-w-[500px] flex-col items-center justify-center rounded-3xl bg-[#E64646] px-6 py-8 shadow-xl sm:px-8 md:py-10">
+          {step === 1 ? (
+            <>
+              <button type="button" onClick={goBack} aria-label="Kembali" className="absolute left-4 top-6 text-white hover:text-white/80">
+                <ArrowLeft size={24} />
+              </button>
+              <h1 className="mb-3 text-center text-xl font-bold text-white md:mb-4 md:text-2xl lg:text-3xl">Verifikasi Akun</h1>
+              <p className="mb-4 text-center text-sm text-white/80 md:mb-6 md:text-base">
+                Masukkan kode verifikasi yang dikirim ke WhatsApp Anda{maskedPhone ? `: ${maskedPhone}` : ""}
+              </p>
+              {renderVerification()}
+            </>
+          ) : (
+            <div className="w-full max-w-md text-center">
+              <div className="mb-6 flex justify-center">
+                <img src={successIconSvg} alt="Berhasil" className="h-20 w-20 md:h-24 md:w-24" />
+              </div>
+              <h1 className="mb-3 text-xl font-bold text-white md:mb-4 md:text-2xl lg:text-3xl">Selamat! Akun Anda Berhasil Diverifikasi</h1>
+              <p className="mb-6 text-sm text-white/80 md:text-base">Silakan masuk untuk mengakses NusaCart</p>
+              <button
+                type="button"
+                onClick={() => navigate("/login")}
+                className="w-full rounded-2xl bg-[#3E3E3E] py-2 text-base font-bold text-white transition-colors hover:bg-[#2a2a2a] md:py-3 md:text-lg"
+              >
+                Masuk
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

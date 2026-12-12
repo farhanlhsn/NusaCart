@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { wishlistAPI } from '../services/api';
+import { getSessionGeneration } from './sessionGeneration';
 
 const useWishlistStore = create(
   persist(
@@ -26,10 +27,13 @@ const useWishlistStore = create(
 
       // Fetch user's wishlist
       fetchWishlist: async (userId) => {
+        const generation = getSessionGeneration();
+        const stale = () => generation !== getSessionGeneration();
         set({ loading: true, error: null });
         try {
           // Try to get current user's wishlist from backend
           const response = await wishlistAPI.getAll();
+          if (stale()) return null;
           console.log('Wishlist API Response:', response.data);
           
           let wishlistData = null;
@@ -58,6 +62,7 @@ const useWishlistStore = create(
           
           return wishlistData;
         } catch (error) {
+          if (stale()) return null;
           console.log('Wishlist fetch error:', error);
           
           // If there's a 404 or other error, create empty wishlist structure
@@ -106,10 +111,13 @@ const useWishlistStore = create(
       // Add product to wishlist
       addToWishlist: async (productId) => {
         const { wishlist, wishlistItems } = get();
-        
+        const generation = getSessionGeneration();
+        const stale = () => generation !== getSessionGeneration();
+
         set({ loading: true, error: null });
         try {
           const response = await wishlistAPI.addProduct(productId);
+          if (stale()) return null;
           console.log('Add to wishlist response:', response.data);
           
           // Handle nested response structure
@@ -125,6 +133,7 @@ const useWishlistStore = create(
           setTimeout(() => set({ notification: null }), 3000);
           return updatedWishlist;
         } catch (error) {
+          if (stale()) return null;
           console.log('Add to wishlist error:', error);
           
           // If backend is not available, use local storage as fallback
@@ -192,9 +201,12 @@ const useWishlistStore = create(
           return;
         }
 
+        const generation = getSessionGeneration();
+        const stale = () => generation !== getSessionGeneration();
         set({ loading: true, error: null });
         try {
           const response = await wishlistAPI.removeProduct(productId);
+          if (stale()) return null;
           console.log('Remove from wishlist response:', response.data);
           
           // Handle nested response structure
@@ -210,6 +222,7 @@ const useWishlistStore = create(
           setTimeout(() => set({ notification: null }), 3000);
           return updatedWishlist;
         } catch (error) {
+          if (stale()) return null;
           const errorMessage = error.response?.data?.message || 'Failed to remove product from wishlist';
           set({
             error: errorMessage,

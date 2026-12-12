@@ -220,7 +220,7 @@ export const userAPI = {
   updateProfile: (data) => api.put('/api/user/update_profile', data),
   /** `{changeType: PHONE|EMAIL|PASSWORD, currentPassword, newEmail?, newPhoneNumber?}` */
   requestProfileOtp: (data) => api.post('/api/user/request-profile-otp', data),
-  /** `{changeType, code (6 digit string), updateData?: {newPassword, confirmPassword}}` */
+  /** `{changeType, verificationCode (6 digit string), updateData?: {newPassword, confirmPassword}}` */
   verifyProfileOtp: (data) => api.post('/api/user/verify-profile-otp', data),
 };
 
