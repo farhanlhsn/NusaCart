@@ -75,6 +75,23 @@ class AddressTest {
     }
 
     @Test
+    void rejectsMalformedPhoneAndPostalCode() throws Exception {
+        UserEntity user = fx.buyer();
+        Map<String, Object> badPhone = body("Rumah", null);
+        badPhone.put("phoneNumber", "abc");
+        mockMvc.perform(post(BASE + "/new_address").with(as(user)).contentType(MediaType.APPLICATION_JSON).content(json(badPhone)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.phoneNumber").value("Nomor telepon harus 8-15 digit angka"));
+
+        Map<String, Object> badPostal = body("Rumah", null);
+        badPostal.put("kodePos", "12");
+        mockMvc.perform(post(BASE + "/new_address").with(as(user)).contentType(MediaType.APPLICATION_JSON).content(json(badPostal)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.kodePos").value("Kode pos harus 5 digit angka"));
+        assertThat(mainJalan(user)).isEmpty();
+    }
+
+    @Test
     void firstAddressBecomesPrimary() throws Exception {
         UserEntity user = fx.buyer();
 

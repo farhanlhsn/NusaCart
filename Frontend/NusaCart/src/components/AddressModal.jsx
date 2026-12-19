@@ -2,10 +2,11 @@ import { useState } from 'react';
 import useAddressStore from '../stores/addressStore';
 import Modal from './ui/Modal';
 import Button from './ui/Button';
+import { cleanPhone, validateAddress } from '../utils/address';
 
 const FIELDS = [
   { name: 'namaPenerima', label: 'Nama Penerima', autoComplete: 'name' },
-  { name: 'phoneNumber', label: 'Nomor Telepon', type: 'tel', autoComplete: 'tel' },
+  { name: 'phoneNumber', label: 'Nomor Telepon', type: 'tel', autoComplete: 'tel', inputMode: 'tel', hint: '8-15 digit angka, mis. 081234567890' },
 ];
 const AREA_FIELDS = [
   { name: 'kelurahan', label: 'Kelurahan/Desa' },
@@ -46,11 +47,17 @@ export default function AddressModal({ address, onClose, onSaved }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (submitting) return;
+    const invalid = validateAddress(formData);
+    if (invalid) {
+      setError(invalid);
+      return;
+    }
     setError('');
     setSubmitting(true);
     try {
-      if (address) await updateAddress(address.addressId, formData);
-      else await addAddress(formData);
+      const payload = { ...formData, phoneNumber: cleanPhone(formData.phoneNumber), kodePos: formData.kodePos.trim() };
+      if (address) await updateAddress(address.addressId, payload);
+      else await addAddress(payload);
       onSaved?.();
       onClose();
     } catch (err) {
@@ -59,7 +66,7 @@ export default function AddressModal({ address, onClose, onSaved }) {
     }
   };
 
-  const input = ({ name, label, type = 'text', autoComplete }) => (
+  const input = ({ name, label, type = 'text', autoComplete, inputMode, maxLength, hint }) => (
     <div key={name}>
       <label htmlFor={`address-${name}`} className="mb-1 block text-sm font-medium text-gray-700">{label}</label>
       <input
@@ -69,9 +76,12 @@ export default function AddressModal({ address, onClose, onSaved }) {
         value={formData[name]}
         onChange={handleChange}
         autoComplete={autoComplete}
+        inputMode={inputMode}
+        maxLength={maxLength}
         className={INPUT}
         required
       />
+      {hint && <p className="mt-1 text-xs text-gray-500">{hint}</p>}
     </div>
   );
 
@@ -97,7 +107,7 @@ export default function AddressModal({ address, onClose, onSaved }) {
           <textarea id="address-jalan" name="jalan" value={formData.jalan} onChange={handleChange} className={INPUT} rows="2" required />
         </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">{AREA_FIELDS.map(input)}</div>
-        {input({ name: 'kodePos', label: 'Kode Pos' })}
+        {input({ name: 'kodePos', label: 'Kode Pos', inputMode: 'numeric', maxLength: 5, hint: '5 digit angka' })}
         <div className="flex items-center">
           <input type="checkbox" id="address-isUtama" name="isUtama" checked={formData.isUtama} onChange={handleChange} className="h-4 w-4 rounded border-gray-300 text-brand-600 focus:ring-brand-600" />
           <label htmlFor="address-isUtama" className="ml-2 text-sm text-gray-900">Jadikan alamat utama</label>
