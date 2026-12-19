@@ -15,6 +15,11 @@ const LABEL_CLASS = "block text-white text-sm md:text-base font-medium mb-2 text
 const SUBMIT_CLASS =
   "w-full py-3 rounded-2xl bg-[#3E3E3E] text-white font-bold text-base md:text-lg disabled:opacity-50 hover:bg-[#2E2E2E] transition-colors";
 
+const LINK_BUTTON =
+  "mx-auto flex items-center justify-center text-sm font-medium text-[#FFCE86] hover:text-[#FFD700] disabled:cursor-not-allowed disabled:opacity-50";
+/** Jeda kirim ulang; sama dengan batas server (satu kode per 60 detik per nomor). */
+const RESEND_COOLDOWN_SECONDS = 60;
+
 const STEP_TITLES = {
   1: "Lupa Password?",
   2: "Verifikasi Kode",
@@ -41,6 +46,13 @@ export default function ForgetPasswordPage() {
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [countdown, setCountdown] = useState(0);
+
+  useEffect(() => {
+    if (countdown <= 0) return undefined;
+    const timer = setTimeout(() => setCountdown((value) => value - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [countdown]);
 
   useEffect(() => {
     if (isLoggedIn) navigate("/home");
@@ -65,8 +77,28 @@ export default function ForgetPasswordPage() {
       await authAPI.forgotPassword({ email: email.trim() });
       // Respons selalu generik: tidak membocorkan apakah email terdaftar.
       setInfo("Jika email terdaftar, kode verifikasi telah dikirim ke WhatsApp Anda.");
+      setCountdown(RESEND_COOLDOWN_SECONDS);
       setStep(2);
     }, "Terjadi kesalahan saat mengirim kode verifikasi.");
+  };
+
+  /** Meminta kode baru tanpa kembali ke langkah 1; kode lama tidak berlaku lagi. */
+  const handleResendCode = async () => {
+    setError("");
+    setInfo("");
+    setIsLoading(true);
+    try {
+      await authAPI.forgotPassword({ email: email.trim() });
+      setOtp("");
+      setInfo("Jika email terdaftar, kode verifikasi baru telah dikirim ke WhatsApp Anda.");
+      setCountdown(RESEND_COOLDOWN_SECONDS);
+    } catch (err) {
+      // 429: server masih menahan pengiriman; tahan tombol agar tidak ditekan berulang.
+      if (err.response?.status === 429) setCountdown(RESEND_COOLDOWN_SECONDS);
+      setError(getErrorMessage(err, "Terjadi kesalahan saat mengirim kode verifikasi."));
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const handleVerifyOtp = (e) => {
@@ -159,6 +191,12 @@ export default function ForgetPasswordPage() {
           <button type="submit" className={SUBMIT_CLASS} disabled={isLoading}>
             {isLoading ? "Memverifikasi..." : "Verifikasi"}
           </button>
+          <div className="space-y-2 text-center">
+            <p className="text-sm text-white">Tidak menerima kode?</p>
+            <button type="button" onClick={handleResendCode} disabled={isLoading || countdown > 0} className={LINK_BUTTON}>
+              {countdown > 0 ? `Kirim ulang dalam ${countdown} detik` : "Kirim ulang kode"}
+            </button>
+          </div>
         </form>
       );
     }

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 vi.mock('../services/api', async (importOriginal) => {
@@ -71,6 +71,35 @@ describe('ForgetPasswordPage', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Terlalu banyak percobaan');
     expect(screen.getByLabelText('Kode Verifikasi')).toBeInTheDocument();
+  });
+
+  it('langkah 2: kirim ulang kode terkunci selama jeda, lalu meminta kode baru untuk email yang sama', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      authAPI.forgotPassword.mockResolvedValue({ data: {} });
+      renderPage();
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'sari@contoh.id' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Kirim Kode' }));
+
+      const waiting = await screen.findByRole('button', { name: /Kirim ulang dalam \d+ detik/ });
+      expect(waiting).toBeDisabled();
+      fireEvent.change(screen.getByLabelText('Kode Verifikasi'), { target: { value: '123' } });
+
+      for (let i = 0; i < 60; i += 1) {
+        await act(async () => { vi.advanceTimersByTime(1000); });
+      }
+      const resend = screen.getByRole('button', { name: 'Kirim ulang kode' });
+      expect(resend).toBeEnabled();
+      fireEvent.click(resend);
+
+      await waitFor(() => expect(authAPI.forgotPassword).toHaveBeenCalledTimes(2));
+      expect(authAPI.forgotPassword).toHaveBeenLastCalledWith({ email: 'sari@contoh.id' });
+      expect(await screen.findByText(/kode verifikasi baru telah dikirim/)).toBeInTheDocument();
+      expect(screen.getByLabelText('Kode Verifikasi')).toHaveValue('');
+      expect(screen.getByRole('button', { name: /Kirim ulang dalam \d+ detik/ })).toBeDisabled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('menolak konfirmasi password yang tidak sama tanpa memanggil API', async () => {
