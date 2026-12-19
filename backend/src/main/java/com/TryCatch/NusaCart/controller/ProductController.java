@@ -1,12 +1,12 @@
 package com.TryCatch.NusaCart.controller;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
-import org.springframework.beans.factory.annotation.Autowired;
-
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -18,36 +18,43 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
+import com.TryCatch.NusaCart.dto.PageResponseDTO;
 import com.TryCatch.NusaCart.dto.ProductCreateDTO;
 import com.TryCatch.NusaCart.dto.ProductDTO;
 import com.TryCatch.NusaCart.dto.ProductUpdateDTO;
 import com.TryCatch.NusaCart.enums.GeneralCategory;
 import com.TryCatch.NusaCart.service.ImageUploadService;
 import com.TryCatch.NusaCart.service.ProductService;
-import org.springframework.web.multipart.MultipartFile;
+import com.TryCatch.NusaCart.service.ProductService.ProductFilter;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.Valid;
+import jakarta.validation.Validator;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
+/**
+ * Semua GET publik dan hanya menampilkan produk aktif, kecuali {@code GET /my} (produk seller sendiri).
+ * Listing memakai {@link PageResponseDTO}. Tulis hanya untuk SELLER pemilik toko.
+ */
 @RestController
 @RequestMapping("/api/products")
+@RequiredArgsConstructor
 @Slf4j
 public class ProductController {
 
-    @Autowired
-    private ProductService productService;
-    
-    @Autowired
-    private ImageUploadService imageUploadService;
-    
-    public ProductController(ProductService productService) {
-        this.productService = productService;
-    }
-    
-    // Get all products with pagination and optional filters
+    private final ProductService productService;
+    private final ImageUploadService imageUploadService;
+    private final ObjectMapper objectMapper;
+    private final Validator validator;
+
     @GetMapping
-    public ResponseEntity<?> getAllProducts(
+    public PageResponseDTO<ProductDTO> getAllProducts(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
             @RequestParam(required = false) Integer categoryId,
@@ -58,318 +65,189 @@ public class ProductController {
             @RequestParam(required = false) String productName,
             @RequestParam(required = false) GeneralCategory generalCategory,
             @RequestParam(required = false) String sortBy,
-            @RequestParam(required = false) String sortDirection,
-            @RequestParam(defaultValue = "true") Boolean activeOnly) {
-        
-        log.info("GET request to fetch products with pagination and filters - page: {}, size: {}, categoryId: {}, tokoId: {}, minPrice: {}, maxPrice: {}, minStock: {}, productName: {}, generalCategory: {}, sortBy: {}, sortDirection: {}, activeOnly: {}", 
-                page, size, categoryId, tokoId, minPrice, maxPrice, minStock, productName, generalCategory, sortBy, sortDirection, activeOnly);
-        
-        // Validate pagination parameters
-        if (page < 0) {
-            return ResponseEntity.badRequest().body(Map.of(
-                "status", "error",
-                "message", "Page number cannot be negative"
-            ));
-        }
-        
-        if (size <= 0 || size > 100) {
-            return ResponseEntity.badRequest().body(Map.of(
-                "status", "error",
-                "message", "Size must be between 1 and 100"
-            ));
-        }
-        
-        // Validate price range
+            @RequestParam(required = false) String sortDirection) {
         if (minPrice != null && maxPrice != null && minPrice > maxPrice) {
-            return ResponseEntity.badRequest().body(Map.of(
-                "status", "error",
-                "message", "Minimum price cannot be greater than maximum price"
-            ));
+            throw new IllegalArgumentException("Harga minimum tidak boleh lebih besar dari harga maksimum");
         }
-        
-        // Validate sort direction
-        if (sortDirection != null && !sortDirection.equalsIgnoreCase("asc") && !sortDirection.equalsIgnoreCase("desc")) {
-            return ResponseEntity.badRequest().body(Map.of(
-                "status", "error",
-                "message", "Sort direction must be 'asc' or 'desc'"
-            ));
-        }
-        
-        Map<String, Object> response = productService.getPaginatedProductsWithFilters(
-            page, size, categoryId, tokoId, minPrice, maxPrice, minStock, productName, generalCategory, sortBy, sortDirection, activeOnly);
-        return ResponseEntity.ok(response);
+        ProductFilter filter = new ProductFilter(categoryId, tokoId, null, minPrice, maxPrice, minStock, productName,
+                generalCategory);
+        return productService.listPublic(filter, Pagination.of(page, size, ProductService.sort(sortBy, sortDirection)));
     }
-    
-    // Get product by ID
-    @GetMapping("/{productId}")
-    public ResponseEntity<ProductDTO> getProductById(@PathVariable Integer productId) {
-        log.info("GET request to fetch product with ID: {}", productId);
-        ProductDTO product = productService.getProductById(productId);
-        return ResponseEntity.ok(product);
-    }
-    
-    // Get products by toko ID with pagination
-    @GetMapping("/toko/{idToko}")
-    public ResponseEntity<?> getProductsByTokoId(
-            @PathVariable Integer idToko,
+
+    /** Produk milik seller yang login (termasuk nonaktif), terbaru dulu. */
+    @GetMapping("/my")
+    public PageResponseDTO<ProductDTO> getMyProducts(
+            @RequestParam(required = false) String search,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
-        log.info("GET request to fetch products for toko with ID: {} (paginated)", idToko);
-        
-        // Validate pagination parameters
-        if (page < 0) {
-            return ResponseEntity.badRequest().body(Map.of(
-                "status", "error",
-                "message", "Page number cannot be negative"
-            ));
-        }
-        
-        if (size <= 0 || size > 100) {
-            return ResponseEntity.badRequest().body(Map.of(
-                "status", "error",
-                "message", "Size must be between 1 and 100"
-            ));
-        }
-        
-        Map<String, Object> response = productService.getPaginatedProductsByTokoId(idToko, page, size);
-        return ResponseEntity.ok(response);
+        return productService.listMine(search, Pagination.of(page, size, ProductService.sort(null, null)));
     }
-    
-    // Get products by category ID
+
+    @GetMapping("/{productId}")
+    public ProductDTO getProductById(@PathVariable Integer productId) {
+        return productService.getProductById(productId);
+    }
+
+    @GetMapping("/toko/{idToko}")
+    public PageResponseDTO<ProductDTO> getProductsByTokoId(
+            @PathVariable Integer idToko,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) String sortBy,
+            @RequestParam(required = false) String sortDirection) {
+        return productService.listByToko(idToko, Pagination.of(page, size, ProductService.sort(sortBy, sortDirection)));
+    }
+
     @GetMapping("/category/{idCategory}")
-    public ResponseEntity<List<ProductDTO>> getProductsByCategoryId(@PathVariable Integer idCategory) {
-        log.info("GET request to fetch products for category with ID: {}", idCategory);
-        List<ProductDTO> products = productService.getProductsByCategoryId(idCategory);
-        return ResponseEntity.ok(products);
+    public PageResponseDTO<ProductDTO> getProductsByCategoryId(
+            @PathVariable Integer idCategory,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        return productService.listByCategory(idCategory, Pagination.of(page, size, ProductService.sort(null, null)));
     }
-    
-    // Search products by name
+
     @GetMapping("/search")
-    public ResponseEntity<List<ProductDTO>> searchProductsByName(@RequestParam String name) {
-        log.info("GET request to search products with name: {}", name);
-        
-        if (name == null || name.trim().isEmpty()) {
-            return ResponseEntity.badRequest().build();
+    public PageResponseDTO<ProductDTO> searchProductsByName(
+            @RequestParam(required = false) String name,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) String sortBy,
+            @RequestParam(required = false) String sortDirection) {
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("Kata kunci pencarian wajib diisi");
         }
-        
-        List<ProductDTO> products = productService.searchProductsByName(name.trim());
-        return ResponseEntity.ok(products);
+        return productService.listPublic(ProductFilter.byName(name),
+                Pagination.of(page, size, ProductService.sort(sortBy, sortDirection)));
     }
-    
-    // Get active products
+
     @GetMapping("/active")
-    public ResponseEntity<List<ProductDTO>> getActiveProducts() {
-        log.info("GET request to fetch all active products");
-        List<ProductDTO> products = productService.getActiveProducts();
-        return ResponseEntity.ok(products);
+    public PageResponseDTO<ProductDTO> getActiveProducts(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        return productService.listPublic(ProductFilter.none(), Pagination.of(page, size, ProductService.sort(null, null)));
     }
-    
-    // Get products by seller user ID
+
     @GetMapping("/seller/{sellerId}")
-    public ResponseEntity<List<ProductDTO>> getProductsBySellerUserId(@PathVariable Integer sellerId) {
-        log.info("GET request to fetch products for seller with user ID: {}", sellerId);
-        List<ProductDTO> products = productService.getProductsBySellerUserId(sellerId);
-        return ResponseEntity.ok(products);
+    public PageResponseDTO<ProductDTO> getProductsBySellerUserId(
+            @PathVariable Integer sellerId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        return productService.listPublic(ProductFilter.bySeller(sellerId),
+                Pagination.of(page, size, ProductService.sort(null, null)));
     }
-    
-    // Create new product with images
+
+    /**
+     * Multipart: {@code productData} (JSON {@link ProductCreateDTO} tanpa imageUrls) dan 1..5 file {@code images}.
+     * Data divalidasi sebelum file disimpan; file yang sudah tersimpan dihapus lagi jika pembuatan gagal.
+     */
     @PostMapping
-    public ResponseEntity<?> createProduct(
-            @Valid @RequestParam("productData") String productDataJson,
-            @RequestParam("images") MultipartFile[] images) {
-        
-        log.info("POST request to create new product with {} images", images.length);
-        
+    public ResponseEntity<ProductDTO> createProduct(
+            @RequestParam("productData") String productDataJson,
+            @RequestParam(value = "images", required = false) MultipartFile[] images) {
+        ProductCreateDTO dto = parse(productDataJson, ProductCreateDTO.class);
+        validate(dto, "imageUrls");
+        if (images == null || images.length == 0) {
+            throw new IllegalArgumentException("Produk harus memiliki minimal 1 foto");
+        }
+        requireAtMostMaxImages(images);
+
+        List<String> imageUrls = store(images);
+        dto.setImageUrls(imageUrls);
         try {
-            // Validasi minimal 1 foto
-            if (images == null || images.length == 0) {
-                return ResponseEntity.badRequest().body(Map.of(
-                    "status", "error",
-                    "message", "Produk harus memiliki minimal 1 foto"
-                ));
-            }
-            
-            // Parse JSON data
-            ObjectMapper objectMapper = new ObjectMapper();
-            ProductCreateDTO productCreateDTO = objectMapper.readValue(productDataJson, ProductCreateDTO.class);
-            
-            // Upload images first
-            List<String> imageUrls = new ArrayList<>();
-            for (MultipartFile image : images) {
-                Map<String, String> uploadResult = imageUploadService.uploadAndCompressImage(
-                    image, 
-                    ImageUploadService.ImageType.PRODUCT, 
-                    null
-                );
-                
-                if ("success".equals(uploadResult.get("status"))) {
-                    imageUrls.add(uploadResult.get("imageUrl"));
-                } else {
-                    // If any image fails, delete already uploaded images
-                    for (String uploadedUrl : imageUrls) {
-                        imageUploadService.deleteImage(uploadedUrl);
-                    }
-                    return ResponseEntity.badRequest().body(Map.of(
-                        "status", "error",
-                        "message", "Gagal mengupload gambar: " + uploadResult.get("message")
-                    ));
-                }
-            }
-            
-            // Set image URLs to DTO
-            productCreateDTO.setImageUrls(imageUrls);
-            
-            try {
-                // Create product in database
-                ProductDTO createdProduct = productService.createProduct(productCreateDTO);
-                return new ResponseEntity<>(createdProduct, HttpStatus.CREATED);
-                
-            } catch (Exception e) {
-                // If product creation fails, delete all uploaded images (rollback)
-                log.warn("Product creation failed, rolling back uploaded images: {}", e.getMessage());
-                for (String uploadedUrl : imageUrls) {
-                    boolean deleted = imageUploadService.deleteImage(uploadedUrl);
-                    if (deleted) {
-                        log.info("Successfully deleted image during rollback: {}", uploadedUrl);
-                    } else {
-                        log.error("Failed to delete image during rollback: {}", uploadedUrl);
-                    }
-                }
-                
-                // Re-throw the exception to be handled by outer catch block
-                throw e;
-            }
-            
-        } catch (Exception e) {
-            log.error("Error creating product: {}", e.getMessage());
-            return ResponseEntity.badRequest().body(Map.of(
-                "status", "error",
-                "message", e.getMessage()
-            ));
+            return new ResponseEntity<>(productService.createProduct(dto), HttpStatus.CREATED);
+        } catch (RuntimeException e) {
+            imageUrls.forEach(imageUploadService::deleteQuietly);
+            throw e;
         }
     }
-    
-    // Update product with optional new images
+
+    /**
+     * Multipart: {@code productData} (JSON {@link ProductUpdateDTO}, field null = tidak diubah) dan file
+     * {@code images} baru (opsional). Gambar akhir = {@code existingImageUrls} + gambar baru.
+     */
     @PutMapping("/{productId}")
-    public ResponseEntity<?> updateProduct(
+    public ProductDTO updateProduct(
             @PathVariable Integer productId,
             @RequestParam("productData") String productDataJson,
             @RequestParam(value = "images", required = false) MultipartFile[] images) {
-        
-        log.info("PUT request to update product with ID: {}", productId);
-        
+        ProductUpdateDTO dto = parse(productDataJson, ProductUpdateDTO.class);
+        validate(dto);
+        if (images == null || images.length == 0) {
+            return productService.updateProduct(productId, dto);
+        }
+        requireAtMostMaxImages(images);
+
+        List<String> newImageUrls = store(images);
+        // Gambar yang dipertahankan (existingImageUrls) + gambar baru; yang tidak dikirim akan dihapus
+        // oleh service setelah commit (hanya jika memang milik produk ini).
+        List<String> allImageUrls = new ArrayList<>();
+        if (dto.getExistingImageUrls() != null) {
+            allImageUrls.addAll(dto.getExistingImageUrls());
+        }
+        allImageUrls.addAll(newImageUrls);
+        dto.setImageUrls(allImageUrls);
         try {
-            // Parse JSON data
-            ObjectMapper objectMapper = new ObjectMapper();
-            ProductUpdateDTO productUpdateDTO = objectMapper.readValue(productDataJson, ProductUpdateDTO.class);
-            
-            // If new images are provided, upload them
-            if (images != null && images.length > 0) {
-                List<String> newImageUrls = new ArrayList<>();
-                
-                for (MultipartFile image : images) {
-                    Map<String, String> uploadResult = imageUploadService.uploadAndCompressImage(
-                        image, 
-                        ImageUploadService.ImageType.PRODUCT, 
-                        null
-                    );
-                    
-                    if ("success".equals(uploadResult.get("status"))) {
-                        newImageUrls.add(uploadResult.get("imageUrl"));
-                    } else {
-                        // If any image fails, delete already uploaded images
-                        for (String uploadedUrl : newImageUrls) {
-                            imageUploadService.deleteImage(uploadedUrl);
-                        }
-                        return ResponseEntity.badRequest().body(Map.of(
-                            "status", "error",
-                            "message", "Gagal mengupload gambar: " + uploadResult.get("message")
-                        ));
-                    }
-                }
-                
-                // Combine existing images with new images
-                List<String> allImageUrls = new ArrayList<>();
-                
-                // Add existing images if provided
-                if (productUpdateDTO.getExistingImageUrls() != null) {
-                    allImageUrls.addAll(productUpdateDTO.getExistingImageUrls());
-                }
-                
-                // Add new images
-                allImageUrls.addAll(newImageUrls);
-                
-                // Set combined image URLs
-                productUpdateDTO.setImageUrls(allImageUrls);
-                
-                try {
-                    // Update product in database
-                    ProductDTO updatedProduct = productService.updateProduct(productId, productUpdateDTO);
-                    return ResponseEntity.ok(updatedProduct);
-                    
-                } catch (Exception e) {
-                    // If product update fails, delete newly uploaded images (rollback)
-                    log.warn("Product update failed, rolling back newly uploaded images: {}", e.getMessage());
-                    for (String uploadedUrl : newImageUrls) {
-                        boolean deleted = imageUploadService.deleteImage(uploadedUrl);
-                        if (deleted) {
-                            log.info("Successfully deleted image during rollback: {}", uploadedUrl);
-                        } else {
-                            log.error("Failed to delete image during rollback: {}", uploadedUrl);
-                        }
-                    }
-                    
-                    // Re-throw the exception to be handled by outer catch block
-                    throw e;
-                }
-            } else {
-                // No new images, just update product data
-                ProductDTO updatedProduct = productService.updateProduct(productId, productUpdateDTO);
-                return ResponseEntity.ok(updatedProduct);
-            }
-            
-        } catch (Exception e) {
-            log.error("Error updating product: {}", e.getMessage());
-            return ResponseEntity.badRequest().body(Map.of(
-                "status", "error",
-                "message", e.getMessage()
-            ));
+            return productService.updateProduct(productId, dto);
+        } catch (RuntimeException e) {
+            newImageUrls.forEach(imageUploadService::deleteQuietly);
+            throw e;
         }
     }
-    
-    // Update product (JSON only - for backward compatibility)
+
+    /** Update tanpa file (JSON). */
     @PutMapping("/{productId}/json")
-    public ResponseEntity<?> updateProductJson(
-            @PathVariable Integer productId,
+    public ProductDTO updateProductJson(@PathVariable Integer productId,
             @Valid @RequestBody ProductUpdateDTO productUpdateDTO) {
-        log.info("PUT request to update product with ID: {} (JSON only)", productId);
-        
+        return productService.updateProduct(productId, productUpdateDTO);
+    }
+
+    /** Soft delete. */
+    @DeleteMapping("/{productId}")
+    public Map<String, String> deleteProduct(@PathVariable Integer productId) {
+        return productService.deleteProduct(productId);
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private <T> T parse(String json, Class<T> type) {
         try {
-            ProductDTO updatedProduct = productService.updateProduct(productId, productUpdateDTO);
-            return ResponseEntity.ok(updatedProduct);
-        } catch (RuntimeException e) {
-            log.error("Error updating product: {}", e.getMessage());
-            return ResponseEntity.badRequest().body(Map.of(
-                "status", "error",
-                "message", e.getMessage()
-            ));
+            T value = objectMapper.readValue(json, type);
+            if (value == null) {
+                throw new IllegalArgumentException("Data produk wajib diisi");
+            }
+            return value;
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException("Data produk tidak valid");
         }
     }
-    
-    // Delete product
-    @DeleteMapping("/{productId}")
-    public ResponseEntity<?> deleteProduct(@PathVariable Integer productId) {
-        log.info("DELETE request to delete product with ID: {}", productId);
-        
-        try {
-            Map<String, String> response = productService.deleteProduct(productId);
-            return ResponseEntity.ok(response);
-        } catch (RuntimeException e) {
-            log.error("Error deleting product: {}", e.getMessage());
-            return ResponseEntity.badRequest().body(Map.of(
-                "status", "error",
-                "message", e.getMessage()
-            ));
+
+    /** Validasi bean DTO dari part multipart; pelanggaran menjadi 400 dengan {@code fieldErrors}. */
+    private void validate(Object dto, String... ignoredFields) {
+        Set<String> ignored = Set.of(ignoredFields);
+        Set<ConstraintViolation<Object>> violations = new HashSet<>(validator.validate(dto));
+        violations.removeIf(violation -> ignored.contains(violation.getPropertyPath().toString()));
+        if (!violations.isEmpty()) {
+            throw new ConstraintViolationException(violations);
         }
+    }
+
+    private static void requireAtMostMaxImages(MultipartFile[] images) {
+        if (images.length > ProductService.MAX_IMAGES) {
+            throw new IllegalArgumentException("Maksimal " + ProductService.MAX_IMAGES + " foto produk");
+        }
+    }
+
+    /** Menyimpan semua file; jika satu gagal, file yang sudah tersimpan dihapus lagi. */
+    private List<String> store(MultipartFile[] images) {
+        List<String> urls = new ArrayList<>();
+        try {
+            for (MultipartFile image : Arrays.asList(images)) {
+                urls.add(imageUploadService.store(image, ImageUploadService.ImageType.PRODUCT));
+            }
+        } catch (RuntimeException e) {
+            urls.forEach(imageUploadService::deleteQuietly);
+            throw e;
+        }
+        return urls;
     }
 }

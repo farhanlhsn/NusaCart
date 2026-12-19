@@ -1,39 +1,31 @@
 import React from 'react';
 import { MessageCircle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import useChatStore from '../stores/chatStore';
 import useAuthStore from '../stores/authStore';
+import { notify } from '../lib/notify';
+import { loginRedirect } from '../utils/catalog';
 
-const ChatButton = ({ 
-  storeId, 
-  storeName, 
+/** Membuka halaman chat dengan penjual toko `storeId` (`/chat?toko=<id>`). */
+const ChatButton = ({
+  storeId,
   className = "",
   size = "default",
   variant = "primary",
-  children 
+  children
 }) => {
   const navigate = useNavigate();
-  const { user } = useAuthStore();
-  const { startConversation, setCurrentConversation } = useChatStore();
 
-  const handleStartChat = async (e) => {
+  const handleStartChat = (e) => {
     e.preventDefault();
     e.stopPropagation();
 
-    if (!user) {
-      navigate('/login');
+    const target = `?toko=${storeId}`;
+    if (!useAuthStore.getState().isAuthenticated) {
+      notify.info('Silakan masuk terlebih dahulu.', { id: 'login-required' });
+      navigate(loginRedirect('/chat', target));
       return;
     }
-
-    try {
-      const conversation = await startConversation(storeId, storeName);
-      setCurrentConversation(conversation);
-      navigate('/chat');
-    } catch (error) {
-      console.error('Failed to start conversation:', error);
-      // Still navigate to chat page even if there's an error
-      navigate('/chat');
-    }
+    navigate(`/chat${target}`);
   };
 
   const sizeClasses = {

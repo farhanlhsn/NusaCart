@@ -11,6 +11,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+/** Produk di respons wishlist. {@code ratingAvg} null jika belum ada ulasan. */
 @Data
 @Builder
 @NoArgsConstructor
@@ -30,6 +31,8 @@ public class ProductResponseDTO {
     private Boolean isActive;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+    private Double ratingAvg;
+    private Long ratingCount;
     
     // Constructor to convert entity to DTO
     public ProductResponseDTO(ProductEntity product) {

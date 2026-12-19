@@ -1,5 +1,7 @@
 package com.TryCatch.NusaCart.entity;
 
+import java.time.LocalDateTime;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
@@ -33,6 +35,19 @@ public class ReportChatEntity {
     @Column(name = "description")
     private String description;
 
+    /** Jam laporan versi lama ({@code "HH:mm"}); baris baru memakai {@link #createdAt}. */
     @Column(name = "timestamp")
     private String timestamp;
+
+    /** Waktu laporan; null untuk baris lama. */
+    @Column(name = "created_at")
+    private LocalDateTime createdAt;
+
+    /** Waktu admin menandai laporan selesai; null berarti laporan masih terbuka. */
+    @Column(name = "handled_at")
+    private LocalDateTime handledAt;
+
+    /** Admin yang menandai laporan selesai; null selama laporan terbuka. */
+    @Column(name = "handled_by")
+    private Integer handledBy;
 }

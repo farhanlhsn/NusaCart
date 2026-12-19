@@ -19,6 +19,8 @@ public class AuthResponseDTO {
     private LocalDateTime expires_in;
     private String refresh_token;
     private UserBasicDTO user;
+    // Hanya untuk akun yang belum terverifikasi: dipakai di halaman verifikasi registrasi
+    private String registrationToken;
 
     // Constructor untuk respons sukses tanpa token (misalnya untuk logout)
     public AuthResponseDTO(UserBasicDTO user, String message) {

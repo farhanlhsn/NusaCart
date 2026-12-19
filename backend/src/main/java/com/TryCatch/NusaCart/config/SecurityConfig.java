@@ -1,9 +1,12 @@
 package com.TryCatch.NusaCart.config;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
+import org.springframework.http.HttpMethod;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -16,19 +19,42 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import java.util.Arrays;
+import java.util.List;
 
 import com.TryCatch.NusaCart.security.JwtAuthenticationEntryPoint;
 import com.TryCatch.NusaCart.security.JwtAuthenticationFilter;
+import com.TryCatch.NusaCart.security.RateLimitFilter;
 
 @Configuration
 @EnableWebSecurity
+@EnableMethodSecurity
 public class SecurityConfig {
-    
+
+    /** GET/HEAD khusus seller; harus dicocokkan sebelum {@link #PUBLIC_READS}. */
+    private static final String[] SELLER_ONLY_READS = {
+        "/api/toko/my-stores", "/api/categories/my-categories", "/api/products/my"
+    };
+
+    private static final String[] PUBLIC_READS = {
+        "/uploads/**", "/api/discounts", "/api/discounts/*",
+        "/api/products/**", "/api/toko/**", "/api/categories/**",
+        "/api/general-categories/**", "/api/reviews/**", "/api/payment-methods/**"
+    };
+
     @Autowired
     private JwtAuthenticationEntryPoint jwtAuthEntryPoint;
     
     @Autowired
     private JwtAuthenticationFilter jwtAuthFilter;
+
+    @Autowired
+    private RateLimitFilter rateLimitFilter;
+
+    @Autowired
+    private AppProperties appProperties;
+
+    @Value("${springdoc.api-docs.enabled:false}")
+    private boolean swaggerEnabled;
     
     @Bean
     public PasswordEncoder passwordEncoder() {
@@ -42,44 +68,47 @@ public class SecurityConfig {
     
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+        // CSRF dimatikan: sesi memakai cookie access_token dengan SameSite=Lax dan
+        // CORS dibatasi ke origin frontend yang dikonfigurasi, sehingga permintaan
+        // lintas-situs tidak membawa kredensial. Tidak ada form HTML bersesi server.
         http
             .csrf(csrf -> csrf.disable())
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
-            .exceptionHandling(exception -> exception.authenticationEntryPoint(jwtAuthEntryPoint))
+            .exceptionHandling(exception -> exception
+                .authenticationEntryPoint(jwtAuthEntryPoint)
+                .accessDeniedHandler(jwtAuthEntryPoint))
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            .authorizeHttpRequests(authorize -> authorize
-                .requestMatchers("/api/auth/**", "/error", "/favicon.ico", "/favicon.png").permitAll()
-                .requestMatchers("/api/public/**").permitAll()
-                .requestMatchers("/uploads/**").permitAll() // Allow access to uploaded files
-                .requestMatchers("/api/toko").permitAll() // Public endpoints for viewing stores
-                .requestMatchers("/api/toko/{idToko}").permitAll() // Public endpoint for viewing a specific store
-                .requestMatchers("/api/toko/search").permitAll() // Public endpoint for searching stores
-                .requestMatchers("/api/toko/my-stores").hasRole("SELLER")
-                .requestMatchers("/api/categories").permitAll() // Public endpoint for viewing all categories
-                .requestMatchers("/api/categories/{idCategory}").permitAll() // Public endpoint for viewing a specific category
-                .requestMatchers("/api/categories/toko/{idToko}").permitAll() // Public endpoint for viewing categories of a specific store
-                .requestMatchers("/api/categories/search").permitAll() // Public endpoint for searching categories
-                .requestMatchers("/api/categories/my-categories").hasRole("SELLER") // Endpoint for seller to view their categories
-                .requestMatchers("/api/payment-methods/**").permitAll() // Public endpoint for viewing payment methods
-                .requestMatchers("/api/payments/**").hasAnyRole("USER", "SELLER") // Payment management endpoints
-                .requestMatchers("/api/seller/register").hasRole("USER")
-                .requestMatchers("/api/toko/my-stores").hasRole("SELLER") // For seller to manage their own stores
-                .requestMatchers("/api/toko").hasRole("SELLER") // POST to create a store
-                .requestMatchers("/api/toko/{idToko}").hasRole("SELLER") // PUT/DELETE to update/delete a store
-                .requestMatchers("/api/categories").hasRole("SELLER") // POST to create a category
-                .requestMatchers("/api/categories/{idCategory}").hasRole("SELLER") // PUT/DELETE to update/delete a category
-                .requestMatchers("/api/images/**").hasAnyRole("USER", "SELLER") // Image upload endpoints
-                .requestMatchers("/api/user/**").hasAnyRole("USER", "SELLER") // User endpoints accessible by all logged in users
-                .requestMatchers("/api/products/{productId}").hasAnyRole("USER", "SELLER") // Product detail endpoint requires authentication for wishlist status
-                .requestMatchers("/api/products/**").permitAll() // Other product endpoints accessible by all users
-                .requestMatchers("/api/discounts/**").permitAll() // Promo endpoints accessible by all users
-                .requestMatchers("/api/reviews/**").permitAll()
+            .authorizeHttpRequests(authorize -> {
+                authorize
+                    .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                    .requestMatchers("/error", "/favicon.ico", "/favicon.png").permitAll()
+                    // Termasuk logout: harus tetap bisa saat access token sudah kedaluwarsa.
+                    .requestMatchers("/api/auth/**").permitAll()
+                    .requestMatchers("/api/public/**").permitAll();
+                if (swaggerEnabled) {
+                    authorize.requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll();
+                }
+                authorize
+                    .requestMatchers("/api/admin/**").hasRole("ADMIN");
+                // HEAD diperlakukan sama dengan GET (Spring MVC menjawab HEAD lewat handler GET).
+                for (HttpMethod read : List.of(HttpMethod.GET, HttpMethod.HEAD)) {
+                    authorize
+                        // Endpoint khusus seller yang berupa GET harus didahulukan sebelum GET publik
+                        .requestMatchers(read, SELLER_ONLY_READS).hasRole("SELLER")
+                        .requestMatchers(read, PUBLIC_READS).permitAll();
+                }
+                authorize
+                    // Promo: baca publik (di atas), tulis hanya ADMIN
+                    .requestMatchers("/api/discounts/**").hasRole("ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/api/seller/register").hasRole("USER")
+                    .requestMatchers("/api/seller/**").hasRole("SELLER")
+                    .requestMatchers("/api/products/**", "/api/toko/**", "/api/categories/**").hasRole("SELLER")
+                    .anyRequest().authenticated();
+            });
 
-                //.requestMatchers("/**").permitAll() //Hapus ini ya nanti
-                .anyRequest().authenticated()
-            );
-            
+        // Rate limit sebelum autentikasi: permintaan yang ditolak tidak menyentuh DB.
         http.addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
+        http.addFilterBefore(rateLimitFilter, JwtAuthenticationFilter.class);
         
         return http.build();
     }
@@ -87,8 +116,8 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOrigins(Arrays.asList("http://localhost:5173")); // URL frontend Anda
-        configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "OPTIONS"));
+        configuration.setAllowedOrigins(appProperties.getCors().getAllowedOrigins());
+        configuration.setAllowedMethods(Arrays.asList("GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(Arrays.asList("*"));
         configuration.setAllowCredentials(true);
         

@@ -2,12 +2,15 @@ package com.TryCatch.NusaCart.entity;
 
 import java.time.LocalDateTime;
 
+import org.hibernate.annotations.DynamicUpdate;
+
+import com.TryCatch.NusaCart.entity.converter.UserRoleConverter;
 import com.TryCatch.NusaCart.enums.UserRole;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.ElementCollection;
@@ -21,6 +24,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import lombok.ToString;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -29,7 +33,9 @@ import java.util.Set;
 @NoArgsConstructor
 @Builder
 @Entity
-@Table(name = "users") 
+@Table(name = "users")
+// Hanya kolom yang berubah yang ditulis: entity yang dibaca sebelum reset password tidak menimpa hash baru.
+@DynamicUpdate
 public class UserEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -39,11 +45,16 @@ public class UserEntity {
 
     @Column(unique = true, length = 64, nullable = false)
     private String email;
+
+    /** Hash BCrypt; tidak pernah ikut toString() (log, pesan error). */
+    @ToString.Exclude
     private String password;
 
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "user_roles", joinColumns = @JoinColumn(name = "user_id"))
-    @Enumerated(EnumType.STRING)
+    // Converter + VARCHAR, bukan @Enumerated (ENUM di MySQL); kolom lama diperlebar oleh SchemaCompatibility.
+    @Convert(converter = UserRoleConverter.class)
+    @Column(name = "roles", length = 32, nullable = false)
     @Builder.Default
     private Set<UserRole> roles = new HashSet<>(); 
 
@@ -65,6 +76,19 @@ public class UserEntity {
     @Builder.Default
     private boolean isVerified = false;
 
+    /**
+     * Versi sesi. Disematkan sebagai claim {@code tv} di setiap token; token dengan versi lama ditolak.
+     * Dinaikkan saat login, logout, ganti password/email/nomor, reset password, dan saat refresh token
+     * dipakai ulang. Kolom nullable untuk baris lama: null dianggap 0.
+     * Hanya diubah lewat {@code UserRepository.incrementTokenVersion} (atomik); {@code updatable = false}
+     * mencegah entity usang menulis balik nilai lama.
+     */
+    @JsonIgnore
+    @ToString.Exclude
+    @Column(name = "token_version", updatable = false)
+    @Builder.Default
+    private Integer tokenVersion = 0;
+
     // --- JPA Callback Method ---
     @PrePersist
     protected void onCreate() {
@@ -79,6 +103,10 @@ public class UserEntity {
 
     public void removeRole(UserRole role) {
         roles.remove(role);
+    }
+
+    public int tokenVersionOrZero() {
+        return tokenVersion == null ? 0 : tokenVersion;
     }
 
 }

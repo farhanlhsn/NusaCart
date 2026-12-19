@@ -1,405 +1,222 @@
 import { create } from 'zustand';
-import { chatAPI, tokoAPI } from '../services/api';
+import { chatAPI, tokoAPI, unwrap, getErrorMessage } from '../services/api';
 import useAuthStore from './authStore';
+import { assetUrl } from '../config';
+import { getSessionGeneration } from './sessionGeneration';
 
-const useChatStore = create((set, get) => ({
-      // State
-      conversations: [],
-      currentConversation: null,
-      messages: {},
-      loading: false,
-      error: null,
-      storeInfo: {},
-      lastFetchTime: null, // Add caching timestamp
+export const ACTIVE_POLL_MS = 5000;
+export const LIST_POLL_MS = 20000;
+const LIST_EVERY_N_TICKS = LIST_POLL_MS / ACTIVE_POLL_MS;
+const ATTACHMENT_LABEL = { order: 'Lampiran Pesanan', product: 'Lampiran Produk' };
 
-      // Actions
-      setLoading: (loading) => set({ loading }),
-      setError: (error) => set({ error }),
-      clearError: () => set({ error: null }),
+/** ConversationDTO → bentuk yang dipakai UI. `id` = id user lawan bicara (kunci riwayat). */
+const toConversation = (dto) => ({
+  id: dto.partnerId,
+  partnerId: dto.partnerId,
+  partnerName: dto.partnerName,
+  name: dto.tokoName || dto.partnerName || 'Pengguna',
+  avatar: dto.partnerAvatar ? assetUrl(dto.partnerAvatar) : null,
+  tokoId: dto.tokoId ?? null,
+  tokoName: dto.tokoName ?? null,
+  lastMessage: dto.lastMessage ?? '',
+  lastMessageAt: dto.lastMessageAt ?? null,
+});
 
-      // Get conversations - using mock data since backend doesn't have chat yet
-      fetchConversations: async (forceRefresh = false) => {
-        const { conversations, lastFetchTime } = get();
-        
-        // Cache for 5 minutes to prevent unnecessary refetches
-        const CACHE_DURATION = 5 * 60 * 1000; // 5 minutes
-        const now = Date.now();
-        
-        if (!forceRefresh && conversations.length > 0 && lastFetchTime && (now - lastFetchTime) < CACHE_DURATION) {
-          return conversations; // Return cached data
-        }
-        
-        set({ loading: true, error: null });
-        try {
-          // For now, use toko API to get stores and create mock conversations
-          const response = await tokoAPI.getAll(0, 10);
-          const stores = response.data.data || response.data.content || [];
-          
-          // Create mock conversations from stores with stable data
-          const baseTime = new Date('2024-01-15T10:00:00Z'); // Fixed base time
-          const mockConversations = stores.map((store, index) => {
-            // Create varied last messages
-            const lastMessages = [
-              'Halo, ada yang bisa saya bantu?',
-              'Selamat datang di toko kami!',
-              'Terima kasih sudah berkunjung',
-              'Ada pertanyaan tentang produk?',
-              'Silakan lihat koleksi terbaru kami',
-              'Produk ready stock ya!',
-              'Bisa chat untuk info lebih lanjut',
-              'Promo menarik hari ini!'
-            ];
-            
-            return {
-              id: store.idToko,
-              storeId: store.idToko,
-              storeName: store.namaToko,
-              storeAvatar: store.profilePictureToko 
-                ? (store.profilePictureToko.startsWith('http') 
-                   ? store.profilePictureToko 
-                   : `http://localhost:6060${store.profilePictureToko}`)
-                : `https://ui-avatars.com/api/?name=${encodeURIComponent(store.namaToko)}&background=ef4444&color=fff&size=100`,
-              lastMessage: lastMessages[index % lastMessages.length],
-              lastMessageTime: new Date(baseTime.getTime() - (index * 3600000)).toISOString(), // Stable time based on index
-              unreadCount: 0,
-              online: false, // Remove online status
-              type: 'store'
-            };
-          });
+/** BuyerSellerChatDTO → pesan UI. Pesan lama hanya punya `timestamp` "HH:mm". */
+const toMessage = (dto, userId) => ({
+  id: dto.chatId,
+  text: dto.message,
+  senderId: dto.senderId,
+  senderType: dto.senderId === userId ? 'user' : 'partner',
+  createdAt: dto.createdAt ?? null,
+  timestamp: dto.timestamp ?? null,
+  productId: dto.productId ?? null,
+  orderId: dto.orderId ?? null,
+});
 
-          set({
-            conversations: mockConversations,
-            loading: false,
-            lastFetchTime: Date.now()
-          });
+const preview = (text) => (text.length > 80 ? `${text.slice(0, 80)}...` : text);
 
-          return mockConversations;
-        } catch (error) {
-          console.log('Chat fetch error, using fallback:', error);
-          
-          // Fallback mock data with stable timestamps
-          const fallbackBaseTime = new Date('2024-01-15T10:00:00Z');
-          const fallbackConversations = [
-            {
-              id: 1,
-              storeId: 1,
-              storeName: 'Electronics Store',
-              storeAvatar: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=100&h=100&fit=crop&crop=face',
-              lastMessage: 'Halo, ada yang bisa saya bantu?',
-              lastMessageTime: fallbackBaseTime.toISOString(),
-              unreadCount: 0,
-              online: false,
-              type: 'store'
-            },
-            {
-              id: 2,
-              storeId: 2,
-              storeName: 'Fashion Outlet',
-              storeAvatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&h=100&fit=crop&crop=face',
-              lastMessage: 'Selamat datang di toko kami!',
-              lastMessageTime: new Date(fallbackBaseTime.getTime() - 3600000).toISOString(),
-              unreadCount: 0,
-              online: false,
-              type: 'store'
-            }
-          ];
+// Penjadwal polling (di luar state: bukan bagian dari data yang dirender).
+let intervalId = null;
+let polling = false;
+let tick = 0;
+const inFlightHistory = new Set();
+let listRequest = null; // { generation, promise } permintaan daftar yang sedang berjalan
 
-          set({
-            conversations: fallbackConversations,
-            loading: false,
-            lastFetchTime: Date.now()
-          });
+const isVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
+const clearTimer = () => {
+  if (intervalId !== null) clearInterval(intervalId);
+  intervalId = null;
+};
 
-          return fallbackConversations;
-        }
-      },
+const useChatStore = create((set, get) => {
+  const pollActive = () => {
+    const id = get().currentConversation?.id;
+    if (id) get().fetchHistory(id, { silent: true });
+  };
 
-      // Get messages for a conversation using real backend
-      fetchMessages: async (conversationId) => {
-        const { messages } = get();
-        
-        // Return cached messages if available
-        if (messages[conversationId] && messages[conversationId].length > 0) {
-          return messages[conversationId];
-        }
-        
-        set({ loading: true, error: null });
-        try {
-          const { user } = useAuthStore.getState();
-          // Get store info first
-          const storeInfo = await get().fetchStoreInfo(conversationId);
-          const sellerId = storeInfo?.idSeller || storeInfo?.seller?.userId || storeInfo?.sellerId || conversationId;
+  // Muat pertama kali (`silent: false`) menampilkan spinner/galat; muat ulang dan polling selalu senyap.
+  const armTimer = ({ silent = true } = {}) => {
+    clearTimer();
+    tick = 0;
+    get().fetchConversations({ silent });
+    pollActive();
+    intervalId = setInterval(() => {
+      tick += 1;
+      pollActive();
+      if (tick % LIST_EVERY_N_TICKS === 0) get().fetchConversations({ silent: true });
+    }, ACTIVE_POLL_MS);
+  };
 
-          if (!sellerId) {
-            console.error('Store info:', storeInfo);
-            console.error('Conversation ID:', conversationId);
-            throw new Error('Seller ID not found in store data');
-          }
-          
-          // Ambil userId lawan chat (sellerId) dan user login (user.userId)
-          const userId = user?.userId;
-          // Fetch real chat history from backend
-          const response = await chatAPI.getChatHistory(sellerId);
-          const chatHistory = response.data || [];
+  const onVisibilityChange = () => {
+    if (!polling) return;
+    if (isVisible()) armTimer();
+    else clearTimer();
+  };
 
-          // Transform backend data to frontend format
-          const transformedMessages = chatHistory.map(chat => ({
-            id: chat.chatId,
-            conversationId,
-            text: chat.message,
-            senderId: chat.senderId,
-            senderType: chat.senderId === userId ? 'user' : 'store',
-            timestamp: chat.timestamp,
-            status: 'read',
-            productId: chat.productId,
-            orderId: chat.orderId
-          }));
+  return {
+    conversations: [],
+    currentConversation: null,
+    messages: {},
+    loading: false,
+    historyLoading: false,
+    error: null,
 
-          // If no messages, create welcome message
-          if (transformedMessages.length === 0) {
-            const storeName = storeInfo?.namaToko || 'Toko Kami';
-            const storeLocation = storeInfo?.alamatToko || 'Indonesia';
-            
-            const welcomeMessage = {
-              id: Date.now(),
-              conversationId,
-              text: `Selamat datang di ${storeName}! 👋\n\nKami berlokasi di ${storeLocation}. Ada yang bisa kami bantu?`,
-              senderId: sellerId,
-              senderType: 'store',
-              timestamp: new Date().toISOString(),
-              status: 'read'
-            };
-            transformedMessages.push(welcomeMessage);
-          }
+    clearError: () => set({ error: null }),
 
-          set(state => ({
-            messages: {
-              ...state.messages,
-              [conversationId]: transformedMessages
-            },
-            loading: false
-          }));
-
-          return transformedMessages;
-        } catch (error) {
-          console.error('Error fetching messages:', error);
-          // Fallback to welcome message only
-          const fallbackMessages = [
-            {
-              id: Date.now(),
-              conversationId,
-              text: 'Selamat datang di toko kami! Ada yang bisa kami bantu?',
-              senderId: conversationId,
-              senderType: 'store',
-              timestamp: new Date().toISOString(),
-              status: 'read'
-            }
-          ];
-
-          set(state => ({
-            messages: {
-              ...state.messages,
-              [conversationId]: fallbackMessages
-            },
-            loading: false,
-            error: null
-          }));
-
-          return fallbackMessages;
-        }
-      },
-
-      // Send a message using real backend
-      sendMessage: async (conversationId, messagePayload) => {
-        // Handle both old string format and new object format
-        const isStringMessage = typeof messagePayload === 'string';
-        const messageText = isStringMessage ? messagePayload : messagePayload.text;
-        const orderId = isStringMessage ? null : messagePayload.orderId;
-        const productId = isStringMessage ? null : messagePayload.productId;
-
-        if (!messageText.trim() && !orderId && !productId) return;
-        
-        try {
-          const { user } = useAuthStore.getState();
-          // Get store info to get seller ID
-          const storeInfo = await get().fetchStoreInfo(conversationId);
-          const sellerId = storeInfo?.idSeller || storeInfo?.seller?.userId || storeInfo?.sellerId || conversationId;
-
-          if (!sellerId) {
-            console.error('Store info for sendMessage:', storeInfo);
-            console.error('Conversation ID:', conversationId);
-            throw new Error('Seller ID not found in store data');
-          }
-          
-          // receiverId = sellerId (userId lawan chat)
-          const messageData = {
-            receiverId: sellerId,
-            message: messageText.trim() || '',
-            productId: productId || null,
-            orderId: orderId || null
-          };
-
-          console.log('Sending message with payload:', messageData);
-
-          const response = await chatAPI.sendMessage(messageData);
-          const savedMessage = response.data;
-
-          // Transform backend response to frontend format
-          const newMessage = {
-            id: savedMessage.chatId,
-            conversationId,
-            text: savedMessage.message,
-            senderId: savedMessage.senderId,
-            senderType: savedMessage.senderId === user?.userId ? 'user' : 'store',
-            timestamp: savedMessage.timestamp,
-            status: 'sent',
-            productId: savedMessage.productId,
-            orderId: savedMessage.orderId
-          };
-
-          // Update last message preview
-          const lastMessageText = messageText.trim() || 
-            (orderId ? `Lampiran Pesanan #${orderId}` : '') ||
-            (productId ? `Lampiran Produk` : '');
-
-          set(state => ({
-            messages: {
-              ...state.messages,
-              [conversationId]: [
-                ...(state.messages[conversationId] || []),
-                newMessage
-              ]
-            },
-            conversations: state.conversations.map(conv =>
-              conv.id === conversationId 
-                ? { 
-                    ...conv, 
-                    lastMessage: lastMessageText.substring(0, 50) + (lastMessageText.length > 50 ? '...' : ''), 
-                    lastMessageTime: new Date().toISOString() 
-                  }
-                : conv
-            )
-          }));
-
-          return newMessage;
-        } catch (error) {
-          console.error('Error sending message:', error);
-          // Fallback to optimistic update if backend fails
-          const { user } = useAuthStore.getState();
-          const tempId = Date.now();
-          const fallbackMessage = {
-            id: tempId,
-            conversationId,
-            text: messageText.trim() || (orderId ? `Lampiran Pesanan #${orderId}` : '') || (productId ? `Lampiran Produk` : ''),
-            senderId: user?.userId || 'current_user',
-            senderType: 'user',
-            timestamp: new Date().toISOString(),
-            status: 'failed',
-            productId: productId || null,
-            orderId: orderId || null
-          };
-
-          set(state => ({
-            messages: {
-              ...state.messages,
-              [conversationId]: [
-                ...(state.messages[conversationId] || []),
-                fallbackMessage
-              ]
-            }
-          }));
-
-          return fallbackMessage;
-        }
-      },
-
-      // Start conversation with a store
-      startConversation: async (storeId, storeName) => {
-        try {
-          // Check if conversation already exists
-          const { conversations } = get();
-          const existingConversation = conversations.find(conv => conv.storeId === storeId);
-          
-          if (existingConversation) {
-            return existingConversation;
-          }
-
-          // Create new conversation
-          const newConversation = {
-            id: storeId,
-            storeId,
-            storeName,
-            storeAvatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(storeName)}&background=ef4444&color=fff&size=100`,
-            lastMessage: 'Mulai percakapan',
-            lastMessageTime: new Date().toISOString(),
-            unreadCount: 0,
-            online: false,
-            type: 'store'
-          };
-
-          set(state => ({
-            conversations: [newConversation, ...state.conversations]
-          }));
-
-          return newConversation;
-        } catch (error) {
-          set({ error: 'Failed to start conversation' });
-          throw error;
-        }
-      },
-
-      // Set current conversation
-      setCurrentConversation: (conversation) => {
-        set({ currentConversation: conversation });
-        
-        // Mark as read
-        if (conversation && conversation.unreadCount > 0) {
-          set(state => ({
-            conversations: state.conversations.map(conv =>
-              conv.id === conversation.id ? { ...conv, unreadCount: 0 } : conv
-            )
-          }));
-        }
-      },
-
-      // Get store info with caching
-      fetchStoreInfo: async (storeId) => {
-        const { storeInfo } = get();
-        
-        // Return cached data if available
-        if (storeInfo[storeId]) {
-          return storeInfo[storeId];
-        }
-        
-        try {
-          const response = await tokoAPI.getById(storeId);
-          const storeData = response.data;
-          
-          set(state => ({
-            storeInfo: {
-              ...state.storeInfo,
-              [storeId]: storeData
-            }
-          }));
-
-          return storeData;
-        } catch (error) {
-          console.log('Failed to fetch store info:', error);
-          return null;
-        }
-      },
-
-      // Clear chat data
-      clearChatData: () => {
-        set({
-          conversations: [],
-          currentConversation: null,
-          messages: {},
-          storeInfo: {},
-          error: null
-        });
+    /** Daftar percakapan nyata. `silent` (polling) tidak menyalakan spinner dan tidak menampilkan galat. */
+    fetchConversations: ({ silent = false } = {}) => {
+      const generation = getSessionGeneration();
+      // Permintaan daftar tidak ditumpuk: pemanggil memakai permintaan yang sedang berjalan.
+      if (listRequest && listRequest.generation === generation) {
+        if (!silent) set({ loading: true, error: null });
+        return listRequest.promise;
       }
-    })
-);
+      if (!silent) set({ loading: true, error: null });
+      const promise = (async () => {
+        try {
+          const list = (unwrap(await chatAPI.conversations()) ?? []).map(toConversation);
+          if (generation !== getSessionGeneration()) return [];
+          set((state) => {
+            const current = state.currentConversation;
+            const fresh = current ? list.find((c) => c.id === current.id) : null;
+            return { conversations: list, loading: false, error: null, currentConversation: fresh ?? current };
+          });
+          return list;
+        } catch (error) {
+          if (generation !== getSessionGeneration()) return [];
+          if (silent && !get().loading) return get().conversations;
+          set({ error: getErrorMessage(error, 'Percakapan belum bisa dimuat. Silakan coba lagi.'), loading: false });
+          return [];
+        } finally {
+          if (listRequest?.promise === promise) listRequest = null;
+        }
+      })();
+      listRequest = { generation, promise };
+      return promise;
+    },
 
-export default useChatStore; 
+    /** Riwayat dengan satu lawan bicara; selalu diambil dari server (tidak ada cache permanen). */
+    fetchHistory: async (partnerId, { silent = false } = {}) => {
+      if (!partnerId || inFlightHistory.has(partnerId)) return get().messages[partnerId] ?? [];
+      const generation = getSessionGeneration();
+      inFlightHistory.add(partnerId);
+      if (!silent) set({ historyLoading: true });
+      try {
+        const userId = useAuthStore.getState().user?.userId;
+        const items = (unwrap(await chatAPI.history(partnerId)) ?? []).map((dto) => toMessage(dto, userId));
+        if (generation !== getSessionGeneration()) return [];
+        set((state) => ({ messages: { ...state.messages, [partnerId]: items }, historyLoading: false }));
+        return items;
+      } catch (error) {
+        if (generation !== getSessionGeneration()) return [];
+        set({ historyLoading: false });
+        if (!silent) set({ error: getErrorMessage(error, 'Riwayat pesan belum bisa dimuat. Silakan coba lagi.') });
+        return get().messages[partnerId] ?? [];
+      } finally {
+        inFlightHistory.delete(partnerId);
+      }
+    },
+
+    /**
+     * Kirim pesan ke `partnerId` (id user). Menolak bila penerima belum diketahui; melempar galat
+     * (pesan dari server ada di `error.message`) sehingga UI bisa menampilkannya dan mempertahankan isi input.
+     */
+    sendMessage: async (partnerId, { text = '', orderId = null, productId = null } = {}) => {
+      if (!partnerId) throw new Error('Penerima pesan belum diketahui.');
+      const body = text.trim() || (orderId ? ATTACHMENT_LABEL.order : productId ? ATTACHMENT_LABEL.product : '');
+      if (!body) throw new Error('Pesan tidak boleh kosong.');
+
+      const generation = getSessionGeneration();
+      let saved;
+      try {
+        saved = unwrap(await chatAPI.send({ receiverId: partnerId, message: body, productId, orderId }));
+      } catch (error) {
+        throw new Error(getErrorMessage(error, 'Pesan belum terkirim. Silakan coba lagi.'));
+      }
+      if (generation !== getSessionGeneration()) return null;
+
+      const message = toMessage(saved, useAuthStore.getState().user?.userId);
+      set((state) => ({
+        messages: { ...state.messages, [partnerId]: [...(state.messages[partnerId] ?? []), message] },
+        conversations: state.conversations.map((c) =>
+          c.id === partnerId ? { ...c, lastMessage: preview(body), lastMessageAt: message.createdAt } : c,
+        ),
+      }));
+      if (!get().conversations.some((c) => c.id === partnerId)) get().fetchConversations({ silent: true });
+      return message;
+    },
+
+    /**
+     * Buka percakapan dengan seller toko `tokoId` (dari `/chat?toko=`). Hasil: `{status:'ok', conversation}`,
+     * `{status:'self'}` bila toko milik user sendiri, atau `{status:'error', message}`.
+     */
+    openTokoConversation: async (tokoId) => {
+      const generation = getSessionGeneration();
+      try {
+        const toko = unwrap(await tokoAPI.getById(tokoId));
+        if (generation !== getSessionGeneration()) return { status: 'error', message: '' };
+        const sellerId = toko?.idSeller;
+        if (!sellerId) return { status: 'error', message: 'Penjual toko ini tidak ditemukan.' };
+        if (sellerId === useAuthStore.getState().user?.userId) return { status: 'self' };
+
+        let conversation = get().conversations.find((c) => c.id === sellerId);
+        if (!conversation) {
+          // Belum ada riwayat: percakapan sementara sampai pesan pertama terkirim.
+          conversation = toConversation({
+            partnerId: sellerId,
+            partnerName: toko.sellerName,
+            partnerAvatar: toko.profilePictureToko,
+            tokoId: toko.idToko ?? tokoId,
+            tokoName: toko.namaToko,
+            lastMessage: '',
+          });
+        }
+        set({ currentConversation: conversation });
+        return { status: 'ok', conversation };
+      } catch (error) {
+        return { status: 'error', message: getErrorMessage(error, 'Toko tidak ditemukan atau belum bisa dibuka.') };
+      }
+    },
+
+    setCurrentConversation: (conversation) => set({ currentConversation: conversation }),
+
+    /** Mulai polling: percakapan aktif tiap 5 detik, daftar tiap 20 detik; berhenti selama tab tersembunyi. */
+    startPolling: () => {
+      if (polling) return;
+      polling = true;
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      if (isVisible()) armTimer({ silent: false });
+    },
+
+    stopPolling: () => {
+      polling = false;
+      clearTimer();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    },
+
+    clearChatData: () => set({ conversations: [], currentConversation: null, messages: {}, error: null }),
+  };
+});
+
+export default useChatStore;

@@ -15,7 +15,10 @@ import lombok.*;
 @NoArgsConstructor
 @Builder
 @Entity
-@Table(name = "review")
+// Satu ulasan per (user, produk). Pada DB lama yang sudah berisi duplikat, ddl-auto=update gagal menambah
+// constraint ini (hanya dicatat di log); ReviewService tetap menolak ulasan kedua dengan 409.
+@Table(name = "review", uniqueConstraints = @UniqueConstraint(name = "uk_review_user_product",
+        columnNames = {"user_id", "product_id"}))
 public class ReviewEntity {
 
     @Id

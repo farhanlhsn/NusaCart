@@ -8,5 +8,6 @@ import java.util.Optional;
 
 public interface CartRepository extends JpaRepository<CartEntity, Long> {
 
-    Optional<CartEntity> findByUser(UserEntity user);
+    /** Cart user. Data lama bisa punya lebih dari satu cart per user: yang tertua dipakai. */
+    Optional<CartEntity> findFirstByUserOrderByIdAsc(UserEntity user);
 }

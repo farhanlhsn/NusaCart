@@ -1,64 +1,67 @@
 import { create } from 'zustand';
-import api from '../services/api';
+import { productAPI, tokoAPI, getErrorMessage } from '../services/api';
+import { readPage } from '../utils/page';
+
+const EMPTY_PAGINATION = { currentPage: 0, totalPages: 0, totalElements: 0, size: 12 };
+const STORE_LIMIT = 20;
+
+// Hanya respons pencarian terbaru yang boleh mengisi state (hasil lama tidak menimpa hasil baru).
+let requestId = 0;
+
+const hasValue = (v) => v !== undefined && v !== null && v !== '';
 
 const useSearchStore = create((set) => ({
   results: [],
   stores: [],
+  pagination: EMPTY_PAGINATION,
   loading: false,
   error: '',
-  fetchSearchResults: async (searchName) => {
+
+  /**
+   * Cari produk dan toko. `options`: `page`, `size`, dan filter produk (`generalCategory`, `minPrice`, `maxPrice`,
+   * `sortBy`, `sortDirection`). Tanpa filter memakai `/api/products/search`; dengan filter memakai daftar
+   * produk yang menerima filter yang sama.
+   */
+  fetchSearchResults: async (searchName, options = {}) => {
+    const { page = 0, size = 12, ...filters } = options;
+    const name = (searchName || '').trim();
+    const id = ++requestId;
     set({ loading: true, error: '' });
     try {
-      // Fetch both products and stores in parallel
-      const [productsResponse, storesResponse] = await Promise.all([
-        api.get(`/api/products/search?name=${encodeURIComponent(searchName)}`),
-        api.get(`/api/toko/search?name=${encodeURIComponent(searchName)}&size=20`)
-      ]);
-      
-      // Extract products data
-      const products = Array.isArray(productsResponse.data) 
-        ? productsResponse.data 
-        : (productsResponse.data.content || productsResponse.data.products || productsResponse.data || []);
-      
-      // Extract stores data
-      const stores = Array.isArray(storesResponse.data) 
-        ? storesResponse.data 
-        : (storesResponse.data.content || storesResponse.data.data || storesResponse.data || []);
-      
-      set({
-        results: products,
-        stores: stores,
-        loading: false
-      });
+      const sort = { sortBy: filters.sortBy, sortDirection: filters.sortDirection };
+      const filtered = ['generalCategory', 'minPrice', 'maxPrice'].some((key) => hasValue(filters[key]));
+      const productRequest = filtered
+        ? productAPI.list({ ...filters, productName: name, page, size })
+        : productAPI.search({ name, page, size, ...sort });
+      // Toko hanya dicari pada halaman pertama; pindah halaman produk tidak memuat ulang toko.
+      const storeRequest =
+        page === 0 ? tokoAPI.search(name, 0, STORE_LIMIT) : Promise.resolve(null);
+      const [productsResponse, storesResponse] = await Promise.all([productRequest, storeRequest]);
+      if (id !== requestId) return;
+      const { items, pagination } = readPage(productsResponse, { page, size });
+      set((state) => ({
+        results: items,
+        pagination,
+        stores: storesResponse ? readPage(storesResponse).items : state.stores,
+        loading: false,
+      }));
     } catch (err) {
-      console.error('Search error:', err);
-      set({ 
-        error: 'Gagal mencari produk dan toko. Silakan coba lagi.', 
+      if (id !== requestId) return;
+      set({
+        error: getErrorMessage(err, 'Pencarian belum bisa dilakukan. Periksa koneksi Anda lalu coba lagi.'),
         loading: false,
         results: [],
-        stores: []
+        stores: [],
+        pagination: EMPTY_PAGINATION,
       });
     }
   },
-  setDummy: (searchName) => {
-    // Dummy data untuk development
-    if (searchName.toLowerCase() === 'baju') {
-      set({
-        results: [
-          { id: 1, name: 'Baju Batik Pria', price: 120000, image: 'https://images.unsplash.com/photo-1513708927688-890a1c7b6b5a?auto=format&fit=crop&w=400&q=80' },
-          { id: 2, name: 'Baju Muslim Wanita', price: 95000, image: 'https://images.unsplash.com/photo-1519125323398-675f0ddb6308?auto=format&fit=crop&w=400&q=80' },
-        ],
-        stores: [
-          { id: 1, name: 'Toko Batik Nusantara', image: 'https://randomuser.me/api/portraits/men/32.jpg' },
-        ],
-        loading: false,
-        error: ''
-      });
-    } else {
-      set({ results: [], stores: [], loading: false, error: '' });
-    }
+
+  clearError: () => set({ error: '' }),
+  reset: () => {
+    requestId += 1;
+    set({ results: [], stores: [], pagination: EMPTY_PAGINATION, loading: false, error: '' });
   },
-  clearError: () => set({ error: '' })
 }));
 
 export default useSearchStore;

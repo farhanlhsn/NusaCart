@@ -28,6 +28,7 @@ public class PaymentMethodEntity {
     private String iconUrl;
     
     @Column(name = "is_active", nullable = false)
+    @Builder.Default
     private Boolean isActive = true;
     
     @Column(nullable = false, length = 50)

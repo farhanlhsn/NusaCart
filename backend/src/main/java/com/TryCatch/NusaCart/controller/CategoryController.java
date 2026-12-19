@@ -1,9 +1,8 @@
 package com.TryCatch.NusaCart.controller;
 
-import java.util.List;
 import java.util.Map;
 
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -19,164 +18,73 @@ import org.springframework.web.bind.annotation.RestController;
 import com.TryCatch.NusaCart.dto.CategoryCreateDTO;
 import com.TryCatch.NusaCart.dto.CategoryDTO;
 import com.TryCatch.NusaCart.dto.CategoryUpdateDTO;
+import com.TryCatch.NusaCart.dto.PageResponseDTO;
 import com.TryCatch.NusaCart.service.CategoryService;
 
 import jakarta.validation.Valid;
-import lombok.extern.slf4j.Slf4j;
+import lombok.RequiredArgsConstructor;
 
+/** Kategori toko. Semua daftar memakai {@link PageResponseDTO}. */
 @RestController
 @RequestMapping("/api/categories")
-@Slf4j
+@RequiredArgsConstructor
 public class CategoryController {
 
-    @Autowired
-    private CategoryService categoryService;
-    
-    public CategoryController(CategoryService categoryService) {
-        this.categoryService = categoryService;
-    }
-    
-    // Get all categories with pagination
+    private static final Sort ORDER = Sort.by("idCategory");
+
+    private final CategoryService categoryService;
+
     @GetMapping
-    public ResponseEntity<?> getAllCategories(
+    public PageResponseDTO<CategoryDTO> getAllCategories(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
-        log.info("GET request to fetch categories with pagination - page: {}, size: {}", page, size);
-        
-        // Validate pagination parameters
-        if (page < 0) {
-            return ResponseEntity.badRequest().body(Map.of(
-                "status", "error",
-                "message", "Page number cannot be negative"
-            ));
-        }
-        
-        if (size <= 0 || size > 100) {
-            return ResponseEntity.badRequest().body(Map.of(
-                "status", "error",
-                "message", "Size must be between 1 and 100"
-            ));
-        }
-        
-        Map<String, Object> response = categoryService.getPaginatedCategories(page, size);
-        return ResponseEntity.ok(response);
+        return categoryService.search(null, null, Pagination.of(page, size, ORDER));
     }
-    
-    // Get category by ID
+
     @GetMapping("/{idCategory}")
-    public ResponseEntity<CategoryDTO> getCategoryById(@PathVariable Integer idCategory) {
-        log.info("GET request to fetch category with ID: {}", idCategory);
-        CategoryDTO category = categoryService.getCategoryById(idCategory);
-        return ResponseEntity.ok(category);
+    public CategoryDTO getCategoryById(@PathVariable Integer idCategory) {
+        return categoryService.getCategoryById(idCategory);
     }
-    
-    // Get categories by toko ID with pagination
+
     @GetMapping("/toko/{idToko}")
-    public ResponseEntity<?> getCategoriesByTokoId(
+    public PageResponseDTO<CategoryDTO> getCategoriesByTokoId(
             @PathVariable Integer idToko,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
-        log.info("GET request to fetch categories for toko with ID: {} (paginated)", idToko);
-        
-        // Validate pagination parameters
-        if (page < 0) {
-            return ResponseEntity.badRequest().body(Map.of(
-                "status", "error",
-                "message", "Page number cannot be negative"
-            ));
-        }
-        
-        if (size <= 0 || size > 100) {
-            return ResponseEntity.badRequest().body(Map.of(
-                "status", "error",
-                "message", "Size must be between 1 and 100"
-            ));
-        }
-        
-        Map<String, Object> response = categoryService.getPaginatedCategoriesByTokoId(idToko, page, size);
-        return ResponseEntity.ok(response);
+        return categoryService.getPaginatedCategoriesByTokoId(idToko, Pagination.of(page, size, ORDER));
     }
-    
-    // Search categories by name
+
+    /** {@code name} dan {@code toko} (ID toko) opsional. */
     @GetMapping("/search")
-    public ResponseEntity<List<CategoryDTO>> searchCategories(
+    public PageResponseDTO<CategoryDTO> searchCategories(
             @RequestParam(required = false) String name,
-            @RequestParam(required = false) Integer toko) {
-        log.info("GET request to search categories with name: {}", name);
-        
-        List<CategoryDTO> categories;
-        
-        // If no name parameter provided, return all categories
-        if (name == null || name.trim().isEmpty()) {
-            if (toko != null) {
-                log.info("Fetching all categories for toko with ID: {}", toko);
-                categories = categoryService.getCategoriesByTokoId(toko);
-            } else {
-                log.info("Fetching all categories");
-                categories = categoryService.getAllCategories();
-            }
-        } else {
-            // Search by name
-            if (toko != null) {
-                log.info("Searching in specific toko with ID: {}", toko);
-                categories = categoryService.searchCategoriesByNameAndTokoId(name, toko);
-            } else {
-                categories = categoryService.searchCategoriesByName(name);
-            }
-        }
-        
-        return ResponseEntity.ok(categories);
-    }
-    
-    // Get categories for current seller's stores with pagination
-    @GetMapping("/my-categories")
-    public ResponseEntity<?> getMyCategories(
+            @RequestParam(required = false) Integer toko,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
-        log.info("GET request to fetch categories for current seller's stores with pagination - page: {}, size: {}", page, size);
-        
-        // Validate pagination parameters
-        if (page < 0) {
-            return ResponseEntity.badRequest().body(Map.of(
-                "status", "error",
-                "message", "Page number cannot be negative"
-            ));
-        }
-        
-        if (size <= 0 || size > 100) {
-            return ResponseEntity.badRequest().body(Map.of(
-                "status", "error",
-                "message", "Size must be between 1 and 100"
-            ));
-        }
-        
-        Map<String, Object> response = categoryService.getPaginatedCategoriesForCurrentSeller(page, size);
-        return ResponseEntity.ok(response);
+        return categoryService.search(name, toko, Pagination.of(page, size, ORDER));
     }
-    
-    // Create a new category
+
+    @GetMapping("/my-categories")
+    public PageResponseDTO<CategoryDTO> getMyCategories(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        return categoryService.getPaginatedCategoriesForCurrentSeller(Pagination.of(page, size, ORDER));
+    }
+
     @PostMapping
     public ResponseEntity<CategoryDTO> createCategory(@Valid @RequestBody CategoryCreateDTO categoryCreateDTO) {
-        log.info("POST request to create a new category");
-        CategoryDTO createdCategory = categoryService.createCategory(categoryCreateDTO);
-        return new ResponseEntity<>(createdCategory, HttpStatus.CREATED);
+        return new ResponseEntity<>(categoryService.createCategory(categoryCreateDTO), HttpStatus.CREATED);
     }
-    
-    // Update a category
+
     @PutMapping("/{idCategory}")
-    public ResponseEntity<Map<String, Object>> updateCategory(
+    public Map<String, Object> updateCategory(
             @PathVariable Integer idCategory,
             @Valid @RequestBody CategoryUpdateDTO categoryUpdateDTO) {
-        log.info("PUT request to update category with ID: {}", idCategory);
-        Map<String, Object> response = categoryService.updateCategory(idCategory, categoryUpdateDTO);
-        return ResponseEntity.ok(response);
+        return categoryService.updateCategory(idCategory, categoryUpdateDTO);
     }
-    
-    // Delete a category
+
     @DeleteMapping("/{idCategory}")
-    public ResponseEntity<Map<String, String>> deleteCategory(@PathVariable Integer idCategory) {
-        log.info("DELETE request to delete category with ID: {}", idCategory);
-        Map<String, String> response = categoryService.deleteCategory(idCategory);
-        return ResponseEntity.ok(response);
+    public Map<String, String> deleteCategory(@PathVariable Integer idCategory) {
+        return categoryService.deleteCategory(idCategory);
     }
 }

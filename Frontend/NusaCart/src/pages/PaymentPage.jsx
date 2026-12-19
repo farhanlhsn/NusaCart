@@ -1,529 +1,235 @@
-import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate, useLocation } from 'react-router-dom';
-import useOrderStore from '../stores/orderStore';
-import usePaymentMethodStore from '../stores/paymentMethodStore';
-import useAuthStore from '../stores/authStore';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { orderAPI, unwrap, getErrorMessage } from '../services/api';
+import { notify } from '../lib/notify';
+import { formatRupiah, formatDate } from '../utils/format';
+import { ORDER_STATUS_LABEL, PAYMENT_STATUS_LABEL, REFUND_NOTE, sellerChatPath, statusBadgeClass } from '../utils/orderStatus';
+import useConfirm from '../hooks/useConfirm';
+import Button from '../components/ui/Button';
+import ErrorState from '../components/ui/ErrorState';
+import { PageSpinner } from '../components/ui/Spinner';
+
+const CARD = 'rounded-2xl border border-gray-100 bg-white p-4 shadow-md sm:p-6';
+
+const pad = (n) => String(n).padStart(2, '0');
+
+/** Sisa waktu "HH:MM:SS" dari milidetik. */
+function formatCountdown(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  return `${pad(Math.floor(total / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`;
+}
+
+// LocalDateTime server tanpa zona dibaca sebagai WIB (+07:00), sama seperti formatDate.
+const deadlineMs = (value) => {
+  if (!value) return null;
+  const text = String(value);
+  const time = Date.parse(/[zZ]|[+-]\d{2}:?\d{2}$/.test(text) ? text : `${text}+07:00`);
+  return Number.isNaN(time) ? null : time;
+};
 
 export default function PaymentPage() {
-  const { orderId } = useParams();
+  const { checkoutId } = useParams();
   const navigate = useNavigate();
-  const location = useLocation();
-  const orderData = location.state?.orderData;
+  const confirm = useConfirm();
+  const [checkout, setCheckout] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [marking, setMarking] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const expiryRefetched = useRef(false);
 
-  const { fetchOrders, loading, error } = useOrderStore();
-  const { activePaymentMethods, fetchActivePaymentMethods } = usePaymentMethodStore();
-  const { user } = useAuthStore();
-
-  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState('');
-  const [paymentDetails, setPaymentDetails] = useState({
-    cardNumber: '',
-    expiryDate: '',
-    cvv: '',
-    cardHolderName: '',
-    bankAccount: '',
-    ewallet: '',
-    qrisCode: ''
-  });
-  const [paymentStep, setPaymentStep] = useState('select'); // select, details, processing, success, failed
-  const [countdown, setCountdown] = useState(600); // 10 minutes in seconds
-  const [order, setOrder] = useState(null);
-
-  useEffect(() => {
-    if (!user) {
-      navigate('/login');
-      return;
-    }
-
-    fetchActivePaymentMethods();
-    
-    if (!orderData) {
-      navigate('/cart');
-    }
-  }, [orderId, user, navigate]);
-
-  useEffect(() => {
-    // Countdown timer for payment
-    if (paymentStep === 'details' && countdown > 0) {
-      const timer = setInterval(() => {
-        setCountdown(prev => {
-          if (prev <= 1) {
-            setPaymentStep('expired');
-            return 0;
-          }
-          return prev - 1;
-        });
-      }, 1000);
-
-      return () => clearInterval(timer);
-    }
-  }, [paymentStep, countdown]);
-
-  // Order details are passed via state from checkout page
-  useEffect(() => {
-    if (orderData) {
-      setOrder(orderData);
-      console.log('Order data received:', orderData);
-    }
-  }, [orderData]);
-
-  const formatTime = (seconds) => {
-    const minutes = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-  };
-
-  const handlePaymentMethodSelect = (methodId) => {
-    setSelectedPaymentMethod(methodId);
-    setPaymentStep('details');
-  };
-
-  const handlePaymentSubmit = async () => {
-    if (!selectedPaymentMethod) {
-      alert('Silakan pilih metode pembayaran');
-      return;
-    }
-
-    setPaymentStep('processing');
-
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
     try {
-      // Simulate payment processing for now
-      // In real implementation, this would call payment gateway API
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      
-      // For demo purposes, always succeed
-      setPaymentStep('success');
-      
-      // Clear checkout items and redirect after success
-      setTimeout(() => {
-        navigate('/orders');
-      }, 3000);
-      
-    } catch (error) {
-      console.error('Payment processing failed:', error);
-      setPaymentStep('failed');
+      setCheckout(unwrap(await orderAPI.getCheckout(checkoutId)));
+    } catch (err) {
+      setError(getErrorMessage(err, 'Informasi pembayaran belum bisa dimuat. Silakan coba lagi.'));
+    } finally {
+      setLoading(false);
+    }
+  }, [checkoutId]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const orders = checkout?.orders ?? [];
+  const activeOrders = orders.filter((o) => o.orderStatus !== 'CANCELLED');
+  const awaitingPayment = activeOrders.filter((o) => o.orderStatus === 'PENDING_PAYMENT' && o.paymentStatus === 'UNPAID');
+  const awaitingConfirmation = activeOrders.filter((o) => o.paymentStatus === 'WAITING_CONFIRMATION');
+  const deadline = deadlineMs(checkout?.paymentDeadline);
+  const remaining = deadline === null ? null : deadline - now;
+  const expired = awaitingPayment.length > 0 && remaining !== null && remaining <= 0;
+
+  // Saat tenggat lewat, muat ulang sekali agar status pembatalan dari server tampil.
+  useEffect(() => {
+    if (expired && !expiryRefetched.current) {
+      expiryRefetched.current = true;
+      load();
+    }
+  }, [expired, load]);
+
+  const handleMarkPaid = async () => {
+    if (marking) return;
+    const instructions = checkout?.paymentInstructions;
+    const ok = await confirm({
+      title: 'Sudah mentransfer?',
+      message: `Pastikan Anda sudah mentransfer ${formatRupiah(instructions?.amount ?? checkout?.grandTotal)} ke ${
+        instructions?.bankName ?? 'rekening tujuan'}; setelah ditandai, pembatalan hanya lewat penjual.`,
+      confirmText: 'Ya, Sudah Transfer',
+      cancelText: 'Belum',
+    });
+    if (!ok) return;
+    setMarking(true);
+    try {
+      setCheckout(unwrap(await orderAPI.markCheckoutPaid(checkoutId)));
+      notify.success('Terima kasih. Pembayaran Anda menunggu konfirmasi seller.');
+    } catch (err) {
+      notify.error(getErrorMessage(err, 'Pembayaran belum bisa ditandai. Silakan coba lagi.'));
+      // Status di server mungkin sudah berubah (mis. tenggat lewat atau dibatalkan): tampilkan yang terbaru.
+      load();
+    } finally {
+      setMarking(false);
     }
   };
 
-  const getPaymentMethodIcon = (method) => {
-    // Fallback emoji icons
-    switch (method.type) {
-      case 'credit_card':
-      case 'debit_card':
-        return '💳';
-      case 'bank_transfer':
-        return '🏦';
-      case 'ewallet':
-        return '📱';
-      case 'qris':
-        return '📱';
-      default:
-        return '💰';
-    }
-  };
-
-  const getPaymentMethodImageUrl = (method) => {
-    if (method.iconUrl) {
-      return method.iconUrl.startsWith('http') 
-        ? method.iconUrl 
-        : `http://localhost:6060${method.iconUrl}`;
-    }
-    return null;
-  };
-
-  const renderPaymentDetails = () => {
-    const method = activePaymentMethods.find(m => m.id === selectedPaymentMethod);
-    if (!method) {
-      return (
-        <div className="text-center py-8">
-          <p className="text-gray-500">Metode pembayaran tidak ditemukan</p>
-        </div>
-      );
-    }
-
-    // Always show method header with icon and name
-    const methodHeader = (
-      <div className="mb-6 p-4 bg-blue-50 rounded-lg">
-        <div className="flex items-center">
-          {method.iconUrl ? (
-            <img 
-              src={getPaymentMethodImageUrl(method)} 
-              alt={method.name}
-              className="w-8 h-8 mr-3 object-contain"
-              onError={(e) => {
-                e.target.style.display = 'none';
-                e.target.nextSibling.style.display = 'inline';
-              }}
-            />
-          ) : null}
-          <span className="text-2xl mr-3" style={{ display: method.iconUrl ? 'none' : 'inline' }}>
-            {getPaymentMethodIcon(method)}
-          </span>
-          <div>
-            <h3 className="font-semibold text-gray-800">{method.name}</h3>
-            <p className="text-sm text-gray-600">{method.description}</p>
-          </div>
-        </div>
-      </div>
-    );
-
-    switch (method.type) {
-      case 'credit_card':
-      case 'debit_card':
-        return (
-          <div>
-            {methodHeader}
-            <div className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Nomor Kartu
-                </label>
-                <input
-                  type="text"
-                  value={paymentDetails.cardNumber}
-                  onChange={(e) => setPaymentDetails(prev => ({ ...prev, cardNumber: e.target.value }))}
-                  placeholder="1234 5678 9012 3456"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                  maxLength="19"
-                />
-              </div>
-              
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
-                    Tanggal Kadaluarsa
-                  </label>
-                  <input
-                    type="text"
-                    value={paymentDetails.expiryDate}
-                    onChange={(e) => setPaymentDetails(prev => ({ ...prev, expiryDate: e.target.value }))}
-                    placeholder="MM/YY"
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                    maxLength="5"
-                  />
-                </div>
-                
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
-                    CVV
-                  </label>
-                  <input
-                    type="text"
-                    value={paymentDetails.cvv}
-                    onChange={(e) => setPaymentDetails(prev => ({ ...prev, cvv: e.target.value }))}
-                    placeholder="123"
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                    maxLength="4"
-                  />
-                </div>
-              </div>
-              
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Nama Pemegang Kartu
-                </label>
-                <input
-                  type="text"
-                  value={paymentDetails.cardHolderName}
-                  onChange={(e) => setPaymentDetails(prev => ({ ...prev, cardHolderName: e.target.value }))}
-                  placeholder="John Doe"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                />
-              </div>
-            </div>
-          </div>
-        );
-
-      case 'bank_transfer':
-        return (
-          <div>
-            {methodHeader}
-            <div className="space-y-4">
-              <div className="bg-blue-50 p-4 rounded-lg">
-                <h4 className="font-semibold text-blue-800 mb-2">Instruksi Transfer Bank</h4>
-                <div className="text-sm text-blue-700">
-                  <p>Bank: {method.name}</p>
-                  <p>No. Rekening: 1234567890</p>
-                  <p>Atas Nama: NusaCart Indonesia</p>
-                  <p className="mt-2 font-semibold">
-                    Jumlah: Rp {(orderData?.total || order?.total || 0).toLocaleString('id-ID')}
-                  </p>
-                </div>
-              </div>
-              
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Nomor Rekening Anda (untuk verifikasi)
-                </label>
-                <input
-                  type="text"
-                  value={paymentDetails.bankAccount}
-                  onChange={(e) => setPaymentDetails(prev => ({ ...prev, bankAccount: e.target.value }))}
-                  placeholder="Masukkan nomor rekening Anda"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                />
-              </div>
-            </div>
-          </div>
-        );
-
-      case 'ewallet':
-        return (
-          <div>
-            {methodHeader}
-            <div className="space-y-4">
-              <div className="bg-green-50 p-4 rounded-lg">
-                <h4 className="font-semibold text-green-800 mb-2">Pembayaran E-Wallet</h4>
-                <p className="text-sm text-green-700">
-                  Anda akan diarahkan ke aplikasi {method.name} untuk menyelesaikan pembayaran.
-                </p>
-              </div>
-              
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Nomor Handphone
-                </label>
-                <input
-                  type="text"
-                  value={paymentDetails.ewallet}
-                  onChange={(e) => setPaymentDetails(prev => ({ ...prev, ewallet: e.target.value }))}
-                  placeholder="Masukkan nomor handphone"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                />
-              </div>
-            </div>
-          </div>
-        );
-
-      case 'qris':
-        return (
-          <div>
-            {methodHeader}
-            <div className="space-y-4">
-              <div className="bg-purple-50 p-4 rounded-lg text-center">
-                <h4 className="font-semibold text-purple-800 mb-4">Scan QR Code untuk Membayar</h4>
-                <div className="bg-white p-4 inline-block rounded-lg shadow">
-                  <div className="w-48 h-48 bg-gray-200 flex items-center justify-center">
-                    <span className="text-gray-500">QR Code akan muncul di sini</span>
-                  </div>
-                </div>
-                <p className="text-sm text-purple-700 mt-4">
-                  Buka aplikasi mobile banking atau e-wallet Anda dan scan QR code ini
-                </p>
-              </div>
-            </div>
-          </div>
-        );
-
-      default:
-        return (
-          <div>
-            {methodHeader}
-            <div className="bg-yellow-50 p-4 rounded-lg text-center">
-              <p className="text-gray-600">
-                Silakan ikuti instruksi pembayaran untuk metode {method.name}
-              </p>
-            </div>
-          </div>
-        );
-    }
-  };
-
-  if (paymentStep === 'processing') {
+  if (loading && !checkout) return <PageSpinner />;
+  if (error && !checkout) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="bg-white p-8 rounded-lg shadow-lg text-center max-w-md">
-          <div className="animate-spin rounded-full h-16 w-16 border-b-2 border-blue-500 mx-auto mb-4"></div>
-          <h2 className="text-xl font-semibold text-gray-800 mb-2">Processing Payment</h2>
-          <p className="text-gray-600">Please wait while we process your payment...</p>
-        </div>
+      <div className="mx-auto max-w-xl p-4">
+        <ErrorState message={error} onRetry={load} />
       </div>
     );
   }
+  if (!checkout) return null;
 
-  if (paymentStep === 'success') {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="bg-white p-8 rounded-lg shadow-lg text-center max-w-md">
-          <div className="text-green-500 text-6xl mb-4">✅</div>
-          <h2 className="text-2xl font-semibold text-gray-800 mb-2">Payment Successful!</h2>
-          <p className="text-gray-600 mb-4">
-            Your payment has been processed successfully. You will be redirected to your orders page.
-          </p>
-          <button
-            onClick={() => navigate('/orders')}
-            className="bg-blue-500 text-white px-6 py-2 rounded-lg hover:bg-blue-600 transition-colors"
-          >
-            View Orders
-          </button>
-        </div>
-      </div>
-    );
-  }
+  const instructions = checkout.paymentInstructions;
+  const allCancelled = orders.length > 0 && activeOrders.length === 0;
+  const canMarkPaid = awaitingPayment.length > 0 && !expired;
+  // Setelah ditandai, rekening dan jumlah tetap terlihat (hanya baca) sampai penjual mengonfirmasi.
+  const showInstructions = Boolean(instructions) && (canMarkPaid || awaitingConfirmation.length > 0);
+  const refundOrders = orders.filter((o) => o.paymentStatus === 'REFUND_REQUIRED');
 
-  if (paymentStep === 'failed') {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="bg-white p-8 rounded-lg shadow-lg text-center max-w-md">
-          <div className="text-red-500 text-6xl mb-4">❌</div>
-          <h2 className="text-2xl font-semibold text-gray-800 mb-2">Payment Failed</h2>
-          <p className="text-gray-600 mb-4">
-            There was an issue processing your payment. Please try again.
-          </p>
-          <div className="space-y-2">
-            <button
-              onClick={() => setPaymentStep('select')}
-              className="w-full bg-blue-500 text-white px-6 py-2 rounded-lg hover:bg-blue-600 transition-colors"
-            >
-              Try Again
-            </button>
-            <button
-              onClick={() => navigate('/cart')}
-              className="w-full bg-gray-300 text-gray-700 px-6 py-2 rounded-lg hover:bg-gray-400 transition-colors"
-            >
-              Back to Cart
-            </button>
-          </div>
-        </div>
-      </div>
-    );
+  let banner;
+  if (allCancelled || expired) {
+    banner = {
+      tone: 'bg-gray-100 text-gray-800',
+      title: allCancelled ? 'Pesanan dibatalkan' : 'Batas waktu pembayaran telah habis',
+      text: refundOrders.length > 0
+        ? REFUND_NOTE
+        : 'Pesanan ini tidak dapat dibayar lagi. Anda bisa berbelanja kembali kapan saja.',
+      contacts: refundOrders.filter((o) => sellerChatPath(o)),
+    };
+  } else if (awaitingPayment.length === 0 && awaitingConfirmation.length > 0) {
+    banner = {
+      tone: 'bg-orange-50 text-orange-800',
+      title: 'Menunggu konfirmasi seller',
+      text: 'Seller sedang memeriksa pembayaran Anda. Status pesanan akan diperbarui setelah dikonfirmasi.',
+    };
+  } else if (awaitingPayment.length === 0) {
+    banner = { tone: 'bg-green-50 text-green-800', title: 'Pembayaran terkonfirmasi', text: 'Terima kasih, pesanan Anda sedang diproses.' };
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 py-8">
-      <div className="max-w-4xl mx-auto px-4">
-        {/* Header */}
-        <div className="bg-white rounded-lg shadow-md p-6 mb-6">
-          <div className="flex items-center justify-between">
-            <h1 className="text-2xl font-bold text-gray-800">Selesaikan Pembayaran</h1>
-            {paymentStep === 'details' && (
-              <div className="text-right">
-                <p className="text-sm text-gray-600">Waktu tersisa</p>
-                <p className="text-2xl font-bold text-red-500">{formatTime(countdown)}</p>
+    <div className="min-h-screen bg-gray-50 p-4">
+      <div className="mx-auto max-w-3xl space-y-6">
+        <h1 className="text-2xl font-bold text-gray-900 sm:text-3xl">Pembayaran</h1>
+
+        {banner && (
+          <div role="status" className={`rounded-xl p-4 ${banner.tone}`}>
+            <p className="font-semibold">{banner.title}</p>
+            <p className="text-sm">{banner.text}</p>
+            {banner.contacts?.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {banner.contacts.map((order) => (
+                  <Link key={order.id} to={sellerChatPath(order)}
+                    className="inline-flex items-center rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-800 hover:bg-gray-50">
+                    Hubungi Penjual{banner.contacts.length > 1 && order.storeName ? ` ${order.storeName}` : ''}
+                  </Link>
+                ))}
               </div>
             )}
           </div>
-        </div>
+        )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Payment Methods */}
-          <div className="lg:col-span-2">
-            <div className="bg-white rounded-lg shadow-md p-6">
-              {paymentStep === 'select' ? (
-                <>
-                  <h2 className="text-xl font-semibold text-gray-800 mb-4">Pilih Metode Pembayaran</h2>
-                  <div className="space-y-3">
-                    {activePaymentMethods.map((method) => (
-                      <button
-                        key={method.id}
-                        onClick={() => handlePaymentMethodSelect(method.id)}
-                        className="w-full p-4 border border-gray-200 rounded-lg hover:border-blue-500 hover:bg-blue-50 transition-colors text-left"
-                      >
-                        <div className="flex items-center">
-                          {method.iconUrl ? (
-                            <img 
-                              src={getPaymentMethodImageUrl(method)} 
-                              alt={method.name}
-                              className="w-8 h-8 mr-3 object-contain"
-                              onError={(e) => {
-                                e.target.style.display = 'none';
-                                e.target.nextSibling.style.display = 'inline';
-                              }}
-                            />
-                          ) : null}
-                          <span className="text-2xl mr-3" style={{ display: method.iconUrl ? 'none' : 'inline' }}>
-                            {getPaymentMethodIcon(method)}
-                          </span>
-                          <div>
-                            <h3 className="font-semibold text-gray-800">{method.name}</h3>
-                            <p className="text-sm text-gray-600">{method.description}</p>
-                          </div>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="flex items-center justify-between mb-4">
-                    <h2 className="text-xl font-semibold text-gray-800">Detail Pembayaran</h2>
-                    <button
-                      onClick={() => setPaymentStep('select')}
-                      className="text-blue-500 hover:text-blue-700 text-sm"
-                    >
-                      Ganti Metode
-                    </button>
-                  </div>
-                  
-                  {renderPaymentDetails()}
-                  
-                  <div className="mt-6">
-                    <button
-                      onClick={handlePaymentSubmit}
-                      disabled={loading}
-                      className="w-full bg-blue-500 text-white py-3 rounded-lg hover:bg-blue-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      {loading ? 'Memproses...' : 'Selesaikan Pembayaran'}
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
+        {showInstructions && (
+          <section className={CARD} aria-labelledby="pay-instructions">
+            <h2 id="pay-instructions" className="mb-4 text-xl font-bold text-gray-800">Instruksi Transfer</h2>
+            {!canMarkPaid && (
+              <p className="mb-4 rounded-lg bg-orange-50 p-3 text-sm text-orange-800">
+                Pembayaran sudah ditandai. Simpan bukti transfer; penjual akan mencocokkannya dengan data di bawah ini.
+              </p>
+            )}
+            <dl className="space-y-3">
+              <div className="flex justify-between gap-4"><dt className="text-gray-600">Metode</dt><dd className="font-medium">{checkout.paymentMethod?.name ?? 'Transfer Bank'}</dd></div>
+              <div className="flex justify-between gap-4"><dt className="text-gray-600">Bank</dt><dd className="font-medium">{instructions.bankName}</dd></div>
+              <div className="flex justify-between gap-4"><dt className="text-gray-600">Nomor Rekening</dt><dd className="font-mono text-lg font-semibold">{instructions.accountNumber}</dd></div>
+              <div className="flex justify-between gap-4"><dt className="text-gray-600">Atas Nama</dt><dd className="font-medium">{instructions.accountName}</dd></div>
+              <div className="flex justify-between gap-4 border-t pt-3"><dt className="text-gray-600">Jumlah Transfer</dt><dd className="text-xl font-bold text-brand-600">{formatRupiah(instructions.amount)}</dd></div>
+            </dl>
+            {canMarkPaid && remaining !== null && (
+              <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+                Selesaikan pembayaran dalam <strong aria-label="Sisa waktu pembayaran">{formatCountdown(remaining)}</strong>
+                {' '}(sebelum {formatDate(checkout.paymentDeadline, { withTime: true })}). Pesanan dibatalkan otomatis jika melewati batas waktu.
+              </p>
+            )}
+            {canMarkPaid && (
+              <Button className="mt-6 w-full" size="lg" onClick={handleMarkPaid} loading={marking}>
+                Saya Sudah Bayar
+              </Button>
+            )}
+          </section>
+        )}
+
+        <section className={CARD} aria-labelledby="pay-orders">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 id="pay-orders" className="text-xl font-bold text-gray-800">Ringkasan Pesanan</h2>
+            <p className="text-sm text-gray-600">Total: <strong className="text-gray-900">{formatRupiah(checkout.grandTotal)}</strong></p>
           </div>
-
-          {/* Order Summary */}
-          <div className="lg:col-span-1">
-            <div className="bg-white rounded-lg shadow-md p-6 sticky top-6">
-              <h2 className="text-xl font-semibold text-gray-800 mb-4">Ringkasan Pesanan</h2>
-              
-              {/* Order Items */}
-              {(orderData?.items || order?.items) && (
-                <div className="mb-4">
-                  <h3 className="font-medium text-gray-800 mb-2">Items:</h3>
-                  <div className="space-y-2">
-                    {(orderData?.items || order?.items || []).map((item, index) => (
-                      <div key={index} className="flex justify-between text-sm">
-                        <span className="text-gray-600">{item.name} x{item.qty}</span>
-                        <span>Rp {(item.price * item.qty).toLocaleString('id-ID')}</span>
-                      </div>
-                    ))}
-                  </div>
-                  <hr className="my-3" />
+          <div className="space-y-4">
+            {orders.map((order) => (
+              <div key={order.id} className="rounded-xl border border-gray-200">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 bg-gray-50 p-3">
+                  <span className="font-semibold text-gray-800">{order.storeName ?? 'Toko'}</span>
+                  <span className="flex flex-wrap gap-2">
+                    <span className={statusBadgeClass(order.orderStatus)}>{ORDER_STATUS_LABEL[order.orderStatus] ?? order.orderStatus}</span>
+                    <span className={statusBadgeClass(order.paymentStatus)}>{PAYMENT_STATUS_LABEL[order.paymentStatus] ?? order.paymentStatus}</span>
+                  </span>
                 </div>
-              )}
-              
-              <div className="space-y-2 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-gray-600">Subtotal</span>
-                  <span>Rp {((orderData?.subtotal || order?.subtotal || 0)).toLocaleString('id-ID')}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-gray-600">Pengiriman</span>
-                  <span>Gratis</span>
-                </div>
-                <hr className="my-2" />
-                <div className="flex justify-between font-semibold text-lg">
-                  <span>Total</span>
-                  <span>Rp {((orderData?.total || order?.total || 0)).toLocaleString('id-ID')}</span>
+                <ul className="divide-y p-3">
+                  {(order.items ?? []).map((item, index) => (
+                    <li key={`${item.productId}-${index}`} className="flex justify-between gap-4 py-2 text-sm">
+                      <span className="text-gray-700">{item.productName} <span className="text-gray-500">× {item.quantity}</span></span>
+                      <span className="font-medium">{formatRupiah(item.subtotal ?? item.unitPrice * item.quantity)}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="space-y-1 border-t p-3 text-sm">
+                  {order.discountAmount > 0 && (
+                    <div className="flex justify-between text-green-700"><span>Diskon</span><span>-{formatRupiah(order.discountAmount)}</span></div>
+                  )}
+                  <div className="flex justify-between font-semibold"><span>Total toko</span><span>{formatRupiah(order.total)}</span></div>
                 </div>
               </div>
-              
-              {/* Address */}
-              {(orderData?.address || order?.address) && (
-                <div className="mt-4 pt-4 border-t">
-                  <h3 className="font-medium text-gray-800 mb-2">Alamat Pengiriman:</h3>
-                  <div className="text-sm text-gray-600">
-                    <p className="font-medium">{orderData?.address?.namaPenerima || order?.address?.namaPenerima}</p>
-                    <p>{orderData?.address?.phoneNumber || order?.address?.phoneNumber}</p>
-                    <p>
-                      {orderData?.address?.jalan || order?.address?.jalan}, {orderData?.address?.kelurahan || order?.address?.kelurahan}, {orderData?.address?.kecamatan || order?.address?.kecamatan}, {orderData?.address?.kotaKabupaten || order?.address?.kotaKabupaten}, {orderData?.address?.provinsi || order?.address?.provinsi} {orderData?.address?.kodePos || order?.address?.kodePos}
-                    </p>
-                  </div>
-                </div>
-              )}
-            </div>
+            ))}
           </div>
+        </section>
+
+        <div className="flex flex-col gap-3 sm:flex-row">
+          {(allCancelled || expired) && (
+            <Button size="lg" onClick={() => navigate('/products')}>Belanja Lagi</Button>
+          )}
+          <Link to="/orders" className="inline-flex items-center justify-center rounded-lg border border-gray-300 bg-white px-6 py-3 text-base font-medium text-gray-800 hover:bg-gray-50">
+            Lihat Pesanan Saya
+          </Link>
         </div>
       </div>
     </div>
   );
-} 
+}

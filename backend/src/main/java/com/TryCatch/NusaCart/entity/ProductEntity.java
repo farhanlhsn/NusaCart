@@ -3,6 +3,8 @@ package com.TryCatch.NusaCart.entity;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import org.hibernate.annotations.DynamicUpdate;
+
 import com.TryCatch.NusaCart.enums.GeneralCategory;
 
 import jakarta.persistence.Column;
@@ -29,6 +31,9 @@ import lombok.NoArgsConstructor;
 @Builder
 @Entity
 @Table(name = "products")
+// Hanya kolom yang berubah yang ditulis: edit atau soft delete tidak menimpa stok yang sementara itu diubah
+// checkout/pembatalan lewat UPDATE atomik (ProductRepository.decrementStock/incrementStock).
+@DynamicUpdate
 public class ProductEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

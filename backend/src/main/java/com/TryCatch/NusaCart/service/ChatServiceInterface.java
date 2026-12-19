@@ -1,15 +1,22 @@
 package com.TryCatch.NusaCart.service;
 
-import com.TryCatch.NusaCart.dto.BuyerSellerChatDTO;
-import com.TryCatch.NusaCart.dto.ReportChatDTO;
-import com.TryCatch.NusaCart.entity.ReportChatEntity;
-
 import java.util.List;
 
-public interface ChatServiceInterface {
-    BuyerSellerChatDTO saveBuyerSellerChat(BuyerSellerChatDTO dto);
-    
-    ReportChatEntity reportChat(ReportChatDTO reportChatDTO, Integer reporterId);
+import com.TryCatch.NusaCart.dto.BuyerSellerChatDTO;
+import com.TryCatch.NusaCart.dto.ConversationDTO;
+import com.TryCatch.NusaCart.dto.ReportChatDTO;
 
-    List<BuyerSellerChatDTO> getChatsBetween(Integer senderId, Integer receiverId);
+public interface ChatServiceInterface {
+
+    /** Penerima harus ada dan bukan pengirim sendiri. */
+    BuyerSellerChatDTO send(Integer senderId, BuyerSellerChatDTO dto);
+
+    /** Yang dilaporkan harus ada dan bukan pelapor sendiri. */
+    void report(Integer reporterId, ReportChatDTO dto);
+
+    /** Riwayat pesan dua user, terlama dulu. */
+    List<BuyerSellerChatDTO> getChatsBetween(Integer userId, Integer partnerId);
+
+    /** Percakapan user (sebagai pembeli maupun seller), terbaru dulu. */
+    List<ConversationDTO> getConversations(Integer userId);
 }

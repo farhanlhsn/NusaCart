@@ -85,10 +85,11 @@ const Terms = () => {
             icon: <LuSendHorizontal className="w-5 h-5" />,
             content: [
                 "Semua transaksi dilakukan dalam mata uang Rupiah (IDR).",
-                "NusaCart bertindak sebagai perantara dalam transaksi.",
-                "Dana pembeli akan ditahan sampai konfirmasi penerimaan barang.",
-                "Biaya transaksi dan layanan akan dikenakan sesuai ketentuan berlaku.",
-                "Pembatalan pesanan hanya dapat dilakukan sebelum barang dikirim."
+                "NusaCart mempertemukan pembeli dan penjual; jual beli terjadi antara pembeli dan penjual di toko terkait.",
+                "Pembayaran dilakukan dengan transfer bank manual ke rekening penjual sesuai instruksi pada halaman pembayaran. Setelah mentransfer, pembeli menekan 'Saya Sudah Bayar' dan penjual mengonfirmasi pembayaran.",
+                "Pesanan yang belum dibayar akan dibatalkan otomatis setelah 24 jam, dan stok dikembalikan.",
+                "Biaya pengiriman tidak dihitung oleh platform; bicarakan dengan penjual melalui fitur chat sebelum membayar.",
+                "Pembeli dapat membatalkan pesanan sebelum pembayaran ditandai; sesudah itu pembatalan dilakukan penjual. Dana yang sudah ditransfer dikembalikan langsung oleh penjual."
             ]
         },
         {
@@ -146,15 +147,15 @@ const Terms = () => {
             <div className="max-w-4xl mx-auto px-4">
                 {/* Header */}
                 <div className="text-center mb-12">
-                    <div className="inline-flex items-center justify-center w-16 h-16 bg-red-100 rounded-full mb-4">
-                        <LuShoppingBag className="w-8 h-8 text-red-600" />
+                    <div className="inline-flex items-center justify-center w-16 h-16 bg-brand-100 rounded-full mb-4">
+                        <LuShoppingBag className="w-8 h-8 text-brand-600" />
                     </div>
                     <h1 className="text-4xl font-bold text-gray-900 mb-4">Syarat dan Ketentuan</h1>
                     <p className="text-xl text-gray-600 max-w-2xl mx-auto">
                         Silakan baca dengan seksama syarat dan ketentuan penggunaan platform NusaCart
                     </p>
                     <div className="mt-4 text-sm text-gray-500">
-                        Terakhir diperbarui: 1 Januari 2025
+                        Terakhir diperbarui: 12 Desember 2026
                     </div>
                 </div>
 
@@ -166,7 +167,7 @@ const Terms = () => {
                             <a
                                 key={section.id}
                                 href={`#${section.id}`}
-                                className="flex items-center gap-2 p-3 rounded-lg hover:bg-gray-50 transition-colors text-sm text-gray-700 hover:text-red-600"
+                                className="flex items-center gap-2 p-3 rounded-lg hover:bg-gray-50 transition-colors text-sm text-gray-700 hover:text-brand-600"
                             >
                                 {section.icon}
                                 <span>{section.title}</span>
@@ -178,10 +179,10 @@ const Terms = () => {
                 {/* Terms Content */}
                 <div className="space-y-8">
                     {sections.map((section) => (
-                        <div key={section.id} id={section.id} className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
-                            <div className="bg-red-50 px-6 py-4 border-b border-gray-200">
+                        <div key={section.id} id={section.id} className="scroll-mt-[calc(var(--navbar-h)+1rem)] bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
+                            <div className="bg-brand-50 px-6 py-4 border-b border-gray-200">
                                 <div className="flex items-center gap-3">
-                                    <div className="w-10 h-10 bg-red-100 rounded-full flex items-center justify-center">
+                                    <div className="w-10 h-10 bg-brand-100 rounded-full flex items-center justify-center">
                                         {section.icon}
                                     </div>
                                     <h2 className="text-xl font-semibold text-gray-900">{section.title}</h2>
@@ -192,7 +193,7 @@ const Terms = () => {
                                 <div className="space-y-4">
                                     {section.content.map((paragraph, index) => (
                                         <div key={index} className="flex gap-3">
-                                            <div className="w-2 h-2 bg-red-400 rounded-full mt-2 flex-shrink-0"></div>
+                                            <div className="w-2 h-2 bg-brand-400 rounded-full mt-2 flex-shrink-0"></div>
                                             <p className="text-gray-700 leading-relaxed">{paragraph}</p>
                                         </div>
                                     ))}
@@ -203,16 +204,16 @@ const Terms = () => {
                 </div>
 
                 {/* Contact and Home */}
-                <div className="mt-12 bg-gradient-to-r from-red-600 to-red-700 rounded-2xl p-8 text-white text-center">
+                <div className="mt-12 bg-gradient-to-r from-brand-600 to-brand-700 rounded-2xl p-8 text-white text-center">
                     <h3 className="text-2xl font-semibold mb-4">Pertanyaan tentang Syarat dan Ketentuan?</h3>
-                    <p className="text-red-100 mb-6">
+                    <p className="text-brand-100 mb-6">
                         Jika Anda memiliki pertanyaan atau memerlukan klarifikasi tentang syarat dan ketentuan ini, 
                         jangan ragu untuk menghubungi tim legal kami.
                     </p>
                     <div className="flex flex-col sm:flex-row gap-4 justify-center">
                         <button 
                             onClick={() => navigate('/kontak')}
-                            className="bg-white text-red-600 px-6 py-3 rounded-xl font-semibold hover:bg-gray-100 transition-colors"
+                            className="bg-white text-brand-600 px-6 py-3 rounded-xl font-semibold hover:bg-gray-100 transition-colors"
                         >
                             Hubungi Tim Legal
                         </button>
