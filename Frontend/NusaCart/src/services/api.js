@@ -409,4 +409,14 @@ export const chatAPI = {
   report: (data) => api.post('/api/chat/report', data),
 };
 
+// ========================
+// ADMIN: LAPORAN CHAT
+// ========================
+export const adminChatReportAPI = {
+  /** params: status (OPEN|RESOLVED), page, size → `{content, page, size, totalElements, totalPages}`, terbaru dulu. */
+  list: (params = {}) => api.get('/api/admin/chat-reports', { params: cleanParams(params) }),
+  resolve: (id) => api.put(`/api/admin/chat-reports/${id}/resolve`),
+  reopen: (id) => api.put(`/api/admin/chat-reports/${id}/reopen`),
+};
+
 export default api;

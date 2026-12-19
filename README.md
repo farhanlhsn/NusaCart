@@ -138,7 +138,7 @@ Email tidak diverifikasi, jadi alamat di `ADMIN_EMAILS` **dicadangkan**: pendaft
 
 1. Daftarkan dan verifikasi akun admin seperti pengguna biasa (OTP WhatsApp).
 2. **Baru setelah itu** tambahkan emailnya ke `ADMIN_EMAILS` (dipisah koma; bawaan kosong) dan restart backend.
-3. Akun tersebut mendapat peran ADMIN saat login berikutnya atau saat refresh token berikutnya (paling lama ±15 menit untuk sesi aktif), lalu dapat mengelola promo di `/admin/promos`.
+3. Akun tersebut mendapat peran ADMIN saat login berikutnya atau saat refresh token berikutnya (paling lama ±15 menit untuk sesi aktif), lalu dapat mengelola promo di `/admin/promos` dan meninjau laporan chat dari pengguna di `/admin/chat-reports` (daftar per status, tandai selesai, buka kembali; isi percakapan tidak ditampilkan).
 
 Menghapus email dari `ADMIN_EMAILS` mencabut peran ADMIN pada login atau refresh token berikutnya.
 

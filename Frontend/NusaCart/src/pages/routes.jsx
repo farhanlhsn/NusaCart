@@ -35,7 +35,9 @@ const ProductsTab = lazy(() => import("../features/seller/ProductsTab"));
 const CategoriesTab = lazy(() => import("../features/seller/CategoriesTab"));
 const AnalyticsTab = lazy(() => import("../features/seller/AnalyticsTab"));
 const StoreSettings = lazy(() => import("../features/seller/StoreSettings"));
+const AdminLayout = lazy(() => import("../features/admin/AdminLayout"));
 const PromoAdminPage = lazy(() => import("./admin/PromoAdminPage"));
+const ChatReportsAdminPage = lazy(() => import("./admin/ChatReportsAdminPage"));
 
 export const routes = [
   {
@@ -96,10 +98,11 @@ export const routes = [
               },
               {
                 path: "admin",
-                element: <RequireAuth roles={["ADMIN"]} />,
+                element: <RequireAuth roles={["ADMIN"]}><AdminLayout /></RequireAuth>,
                 children: [
                   { index: true, element: <Navigate to="/admin/promos" replace /> },
                   { path: "promos", element: <PromoAdminPage /> },
+                  { path: "chat-reports", element: <ChatReportsAdminPage /> },
                 ],
               },
               { path: "*", element: <ErrorPage /> },

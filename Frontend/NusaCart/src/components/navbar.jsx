@@ -94,7 +94,7 @@ export default function Navbar() {
                 <NavLink key={item.to} to={item.to} end={item.end} className={menuClass("menu-item")}>{item.label}</NavLink>
               ))}
               {user && <NavLink to="/orders" className={menuClass("menu-item")}>Pesanan</NavLink>}
-              {isAdmin && <NavLink to="/admin/promos" className={menuClass("menu-item")}>Admin Promo</NavLink>}
+              {isAdmin && <NavLink to="/admin" className={menuClass("menu-item")}>Admin</NavLink>}
             </div>
           </div>
 
@@ -169,7 +169,7 @@ export default function Navbar() {
                 <NavLink key={item.to} to={item.to} end={item.end} className={menuClass("mobile-menu-item")} onClick={closeMenu}>{item.label}</NavLink>
               ))}
               {isAdmin && (
-                <NavLink to="/admin/promos" className={menuClass("mobile-menu-item")} onClick={closeMenu}>Admin Promo</NavLink>
+                <NavLink to="/admin" className={menuClass("mobile-menu-item")} onClick={closeMenu}>Admin</NavLink>
               )}
             </div>
             <div className="mobile-icons-grid">

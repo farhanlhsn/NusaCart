@@ -53,11 +53,11 @@ describe('Navbar', () => {
     expect(screen.getAllByLabelText(/keranjang, 5 barang/i).length).toBeGreaterThan(0);
   });
 
-  it('menampilkan tautan Admin Promo hanya untuk ADMIN', () => {
+  it('menampilkan tautan Admin hanya untuk ADMIN', () => {
     renderNavbar();
-    expect(screen.queryByRole('link', { name: 'Admin Promo' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Admin' })).toBeNull();
     useAuthStore.setState({ user: { roles: ['ADMIN'] } });
     renderNavbar();
-    expect(screen.getAllByRole('link', { name: 'Admin Promo' }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('link', { name: 'Admin' })[0]).toHaveAttribute('href', '/admin');
   });
 });
