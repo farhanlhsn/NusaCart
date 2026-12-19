@@ -67,7 +67,7 @@ Status: **selesai belakangan**, **sebagian**, atau **terbuka**.
 - Task 7: #6 huge page number → 500 (offset overflow); cap page. → **selesai belakangan** — perbaikan akhir (BE-M4)
 - Task 7: #7 seller list N+1 via toResponseDTO (bounded by size 100). → **terbuka**
 - Task 7: #9 expiry test depends on global DB state. → **terbuka**
-- Task 8: delete promo races concurrent checkout (FK → 500); use lockByPromoCode in delete/update. → **terbuka**
+- Task 8: delete promo races concurrent checkout (FK → 500); use lockByPromoCode in delete/update. → **selesai belakangan** — hapus promo mengunci baris promo lebih dulu
 - Task 8: updatePromotion unlocked read-modify-write can overwrite concurrent decrementUsage. → **selesai belakangan** — perbaikan akhir (BE-I3)
 - Task 8: PUT requires promoCode in body though ignored; mismatch silently accepted. → Task 15 FE must send promoCode. → **selesai belakangan** — Tugas 15 (frontend mengirim promoCode)
 - Task 8: DiscountAdminTest leaks rows into shared H2; delete response lacks `deactivated` flag. → **terbuka**
@@ -92,7 +92,7 @@ Status: **selesai belakangan**, **sebagian**, atau **terbuka**.
 - Task 12: AuthBanner animation translate mismatch. → **terbuka**
 - Task 12: EditProfile doesn't validate new password length (≥8) before sending OTP. → **terbuka**
 - Task 12: VerifyRegistrationPage hides code input without token; wrong copy after unverified login (no OTP sent); 429 on update phone/email doesn't start countdown. → **terbuka**
-- Task 12: forgot-password step 2 has no resend button. → **terbuka**
+- Task 12: forgot-password step 2 has no resend button. → **selesai belakangan** — tombol "Kirim ulang kode" dengan jeda 60 detik
 - Task 12: field errors shown twice (getErrorMessage + inline). → **terbuka**
 - Task 12: weak tests (50 ms wait; no EMAIL/429/stale-overwrite tests); unused useRegisterStore. → **terbuka**
 - Task 13: ReviewSection eligibility fetches full GET /api/orders per product view (plan-mandated; consider backend flag). → **terbuka**
@@ -129,9 +129,11 @@ Status: **selesai belakangan**, **sebagian**, atau **terbuka**.
 - `originalStock`/`originalUsageLimit` opsional: klien yang tidak mengirimnya masih bisa menimpa stok/kuota dengan nilai basi (frontend selalu mengirim).
 - PaymentPage: panduan refund + "Hubungi Penjual" hanya tampil bila seluruh checkout batal/kedaluwarsa; riwayat pesanan sudah menanganinya per pesanan.
 - Tombol "Muat ulang" untuk 409 stok/kuota dikenali dari teks pesan server (regex).
-- Kebijakan cutover zona waktu (a) butuh mengubah `DB_URL`, tetapi `docker-compose.yml` menulis `DB_URL` secara langsung.
-- Tautan media sosial di footer masih placeholder.
+- ~~Kebijakan cutover zona waktu (a) butuh mengubah `DB_URL`, tetapi `docker-compose.yml` menulis `DB_URL` secara langsung.~~ Selesai: URL DB di compose bisa ditimpa lewat `COMPOSE_DB_URL` di `.env`.
+- ~~Tautan media sosial di footer masih placeholder.~~ Selesai: diambil dari env `VITE_SOCIAL_*`; yang kosong disembunyikan.
 - `OtpPhoneThrottle` dan rate limiter in-memory per instance (tidak berlaku bersama untuk deployment multi-instance).
-- Belum diuji melawan MySQL 8 sungguhan dan Docker: pelebaran kolom `user_roles.roles` (R17) dan jalur login lewat nginx (CD-C1). Jalankan sekali di staging dengan dump produksi.
+- Pelebaran kolom `user_roles.roles` (R17) sudah diuji sekali melawan MySQL 8.0 sungguhan: skema dibuat oleh versi `main`, diisi data lama, lalu versi ini dijalankan di atasnya; login, alur pesanan penuh, pesanan lama, hapus promo, dan checkout bersamaan (tanpa stok minus) berjalan. **Masih terbuka:** jalur lewat Docker/nginx (CD-C1) belum dijalankan, dan belum dicoba dengan dump produksi asli.
 - Rahasia lama tetap ada di riwayat git; wajib dirotasi (lihat README).
 - Model konfirmasi pembayaran (R19) menunggu keputusan pemilik.
+- Berkas unggahan contoh tidak lagi dilacak git (`uploads/`, `backend/uploads/`); `git pull` menghapusnya dari salinan kerja, jadi instalasi yang masih menyajikan berkas dari folder itu perlu menyalinnya dulu (masih ada di riwayat git).
+- Sisa `npm audit` hanya di dependensi dev (vitest 3 → perlu naik versi mayor); dependensi produksi bersih.

@@ -29,7 +29,9 @@ services:
         condition: service_healthy
     environment:
       TZ: Asia/Jakarta
-      DB_URL: jdbc:mysql://mysql:3306/nusacart
+      # DB_URL di .env menunjuk localhost (jalan tanpa Docker), jadi compose memakai variabel sendiri.
+      # Isi COMPOSE_DB_URL di .env untuk menambah parameter, mis. zona waktu saat cutover (lihat README).
+      DB_URL: ${COMPOSE_DB_URL:-jdbc:mysql://mysql:3306/nusacart}
       DB_USERNAME: root
       DB_PASSWORD: ${DB_PASSWORD}
       JWT_SECRET: ${JWT_SECRET:?isi JWT_SECRET di .env (openssl rand -hex 64)}
@@ -62,6 +64,11 @@ services:
         VITE_CONTACT_WHATSAPP: ${VITE_CONTACT_WHATSAPP:-}
         VITE_CONTACT_PHONE_DISPLAY: ${VITE_CONTACT_PHONE_DISPLAY:-}
         VITE_CONTACT_ADDRESS: ${VITE_CONTACT_ADDRESS:-}
+        # Media sosial resmi di footer; kosong = disembunyikan.
+        VITE_SOCIAL_INSTAGRAM: ${VITE_SOCIAL_INSTAGRAM:-}
+        VITE_SOCIAL_TWITTER: ${VITE_SOCIAL_TWITTER:-}
+        VITE_SOCIAL_FACEBOOK: ${VITE_SOCIAL_FACEBOOK:-}
+        VITE_SOCIAL_YOUTUBE: ${VITE_SOCIAL_YOUTUBE:-}
     restart: unless-stopped
     depends_on:
       - backend

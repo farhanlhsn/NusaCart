@@ -105,6 +105,7 @@ openssl rand -hex 64     # hasilnya (satu baris, 128 karakter) untuk JWT_SECRET
 | `SPRING_PROFILES_ACTIVE` | `dev` untuk pengembangan lokal: log verbose (`show-sql`, DEBUG) dan OTP WhatsApp **tidak dikirim** melainkan dicatat di log (WARN). Jangan dipakai di produksi |
 | `SERVER_FORWARD_HEADERS_STRATEGY` | `native` bila di balik reverse proxy (lihat Deployment) |
 | `VITE_CONTACT_EMAIL`, `VITE_CONTACT_WHATSAPP`, `VITE_CONTACT_PHONE_DISPLAY`, `VITE_CONTACT_ADDRESS` | Kontak resmi di frontend (tertanam saat build); kosong = disembunyikan. Detail di [Frontend/NusaCart/README.md](Frontend/NusaCart/README.md) |
+| `VITE_SOCIAL_INSTAGRAM`, `VITE_SOCIAL_TWITTER`, `VITE_SOCIAL_FACEBOOK`, `VITE_SOCIAL_YOUTUBE` | Tautan media sosial resmi di footer (URL https lengkap, tertanam saat build); kosong = disembunyikan |
 
 ### Dengan Docker Compose
 ```bash
@@ -163,7 +164,7 @@ Menghapus email dari `ADMIN_EMAILS` mencabut peran ADMIN pada login atau refresh
 ## 🕖 Cutover zona waktu
 Instalasi lama memakai `DB_URL` dengan `serverTimezone=UTC`, sedangkan setup ini menjalankan JVM dengan `TZ=Asia/Jakarta` dan `DB_URL` tanpa parameter itu. Driver MySQL menyimpan dan membaca `DATETIME` dalam zona koneksi, jadi tanpa penanganan, baris lama (tersimpan dalam UTC) terbaca 7 jam lebih awal dan pengelompokan per jam di analitik tidak sejajar. Pilih **satu** kebijakan sebelum memakai DB lama:
 
-- **(a) Pertahankan UTC di DB** (paling sederhana, tanpa mengubah data): tambahkan `?serverTimezone=UTC` ke `DB_URL` dan set `DB_TIME_ZONE=UTC`. Baris lama dan baru sama-sama tersimpan dalam UTC; aplikasi tetap bekerja dalam WIB, dan analitik mengonversi agregat per jam dari UTC.
+- **(a) Pertahankan UTC di DB** (paling sederhana, tanpa mengubah data): tambahkan `?serverTimezone=UTC` ke `DB_URL` (di Docker Compose: isi `COMPOSE_DB_URL=jdbc:mysql://mysql:3306/nusacart?serverTimezone=UTC` di `.env`) dan set `DB_TIME_ZONE=UTC`. Baris lama dan baru sama-sama tersimpan dalam UTC; aplikasi tetap bekerja dalam WIB, dan analitik mengonversi agregat per jam dari UTC.
 - **(b) Pindahkan DB ke WIB**: biarkan `DB_URL` tanpa `serverTimezone` dan `DB_TIME_ZONE` kosong, lalu **sekali saja**, dengan aplikasi berhenti dan **setelah backup** (`mysqldump`), geser semua kolom `DATETIME` baris lama `+ INTERVAL 7 HOUR` (`orders`: `created_at`, `payment_deadline`, `paid_at`, `buyer_marked_paid_at`, `shipped_at`, `completed_at`; `tracking.updated_at`; `users.registered_date`, `last_login`; `products`, `toko`, `category`: `created_at`, `updated_at`; `review`, `wishlist`, `report_chat`, `buyer_seller_chat`: `created_at`; `discount_promotion.valid_until`; hanya baris yang dibuat sebelum cutover — tabel sesi/OTP cukup dikosongkan).
 
 Uji kebijakan yang dipilih di staging dengan dump produksi (bandingkan waktu pesanan lama di riwayat pesanan dan grafik analitik harian) sebelum diterapkan. Repositori ini tidak berisi kode migrasi data. Untuk Docker Compose dengan MySQL baru (volume `mysql-data` kosong) tidak ada baris lama, jadi tidak perlu tindakan.
