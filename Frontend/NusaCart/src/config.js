@@ -30,6 +30,26 @@ export function buildContact(env = {}) {
 /** Kontak resmi NusaCart: dipakai bersama oleh footer, halaman Kontak, Tentang, dan Kebijakan Privasi. */
 export const CONTACT = buildContact(import.meta.env);
 
+const SOCIAL_CHANNELS = [
+  { key: 'instagram', env: 'VITE_SOCIAL_INSTAGRAM', label: 'Instagram NusaCart' },
+  { key: 'twitter', env: 'VITE_SOCIAL_TWITTER', label: 'Twitter NusaCart' },
+  { key: 'facebook', env: 'VITE_SOCIAL_FACEBOOK', label: 'Facebook NusaCart' },
+  { key: 'youtube', env: 'VITE_SOCIAL_YOUTUBE', label: 'YouTube NusaCart' },
+];
+
+/**
+ * Tautan media sosial resmi dari env build (`VITE_SOCIAL_INSTAGRAM`, `VITE_SOCIAL_TWITTER`,
+ * `VITE_SOCIAL_FACEBOOK`, `VITE_SOCIAL_YOUTUBE`), masing-masing URL https lengkap. Yang kosong atau bukan
+ * URL http(s) tidak ditampilkan, sehingga footer tidak pernah menaut ke akun yang bukan milik pengelola.
+ */
+export function buildSocials(env = {}) {
+  return SOCIAL_CHANNELS
+    .map(({ key, env: name, label }) => ({ key, label, href: clean(env[name]) }))
+    .filter((social) => /^https?:\/\/\S+$/i.test(social.href));
+}
+
+export const SOCIALS = buildSocials(import.meta.env);
+
 /** Tautan `tel:` dari nomor WhatsApp, atau dari tampilan telepon bila hanya itu yang diisi; kosong bila tidak ada. */
 export function phoneHref(contact) {
   if (contact.whatsapp) return `tel:+${contact.whatsapp}`;

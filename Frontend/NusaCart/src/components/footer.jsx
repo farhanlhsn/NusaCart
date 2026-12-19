@@ -4,18 +4,13 @@ import { FaInstagram, FaTwitter, FaFacebook, FaYoutube, FaEnvelope, FaPhone, FaM
 import { LuShoppingBag, LuHeart, LuUser } from "react-icons/lu";
 import NusaCartLogo from "../assets/NusaCartLogo.svg";
 import NusaCartTitle from "../assets/NusaCartTitle.svg";
-import { CONTACT, phoneHref } from "../config";
+import { CONTACT, SOCIALS, phoneHref } from "../config";
 import useAuthStore from "../stores/authStore";
 
 const LINK_CLASS = "flex w-full items-center gap-3 text-left text-white/90 transition-all duration-200 hover:translate-x-1 hover:text-white";
 const SOCIAL_CLASS = "flex h-10 w-10 items-center justify-center rounded-full bg-white/20 backdrop-blur-sm transition-all duration-200 hover:scale-110 hover:bg-white/30";
 
-const SOCIALS = [
-    { href: "https://instagram.com/nusacart", label: "Instagram NusaCart", icon: FaInstagram },
-    { href: "https://twitter.com/nusacart", label: "Twitter NusaCart", icon: FaTwitter },
-    { href: "https://facebook.com/nusacart", label: "Facebook NusaCart", icon: FaFacebook },
-    { href: "https://youtube.com/nusacart", label: "YouTube NusaCart", icon: FaYoutube },
-];
+const SOCIAL_ICONS = { instagram: FaInstagram, twitter: FaTwitter, facebook: FaFacebook, youtube: FaYoutube };
 
 export default function Footer() {
     const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
@@ -114,14 +109,19 @@ export default function Footer() {
                             </div>
                         </div>
 
-                        <div className="flex items-center gap-4">
-                            <span className="mr-2 text-sm text-white/90">Ikuti kami:</span>
-                            {SOCIALS.map((social) => (
-                                <a key={social.href} href={social.href} target="_blank" rel="noopener noreferrer" aria-label={social.label} className={SOCIAL_CLASS}>
-                                    <social.icon className="h-5 w-5" aria-hidden="true" />
-                                </a>
-                            ))}
-                        </div>
+                        {SOCIALS.length > 0 && (
+                            <div className="flex items-center gap-4">
+                                <span className="mr-2 text-sm text-white/90">Ikuti kami:</span>
+                                {SOCIALS.map((social) => {
+                                    const Icon = SOCIAL_ICONS[social.key];
+                                    return (
+                                        <a key={social.key} href={social.href} target="_blank" rel="noopener noreferrer" aria-label={social.label} className={SOCIAL_CLASS}>
+                                            <Icon className="h-5 w-5" aria-hidden="true" />
+                                        </a>
+                                    );
+                                })}
+                            </div>
+                        )}
 
                         <div className="text-center md:text-right">
                             <p className="text-sm text-white/90">© {new Date().getFullYear()} NusaCart. Hak cipta dilindungi.</p>

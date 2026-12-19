@@ -3,7 +3,9 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { MemoryRouter, createMemoryRouter, RouterProvider } from 'react-router-dom';
 // Kontak diatur lewat env (VITE_CONTACT_*); tes mengganti isinya per kasus.
 const contact = vi.hoisted(() => ({ email: '', whatsapp: '', phoneDisplay: '', address: '', configured: false }));
-vi.mock('../config', async (importOriginal) => ({ ...(await importOriginal()), CONTACT: contact }));
+// Media sosial juga dari env (VITE_SOCIAL_*); array yang sama diisi ulang per kasus.
+const socials = vi.hoisted(() => []);
+vi.mock('../config', async (importOriginal) => ({ ...(await importOriginal()), CONTACT: contact, SOCIALS: socials }));
 vi.mock('../services/api', async (importOriginal) => ({ ...(await importOriginal()), discountAPI: { list: vi.fn() } }));
 
 import { discountAPI } from '../services/api';
@@ -17,6 +19,7 @@ import Footer from '../components/footer';
 
 const setContact = (values) =>
   Object.assign(contact, { email: '', whatsapp: '', phoneDisplay: '', address: '', configured: false }, values);
+const setSocials = (values) => socials.splice(0, socials.length, ...values);
 const FULL_CONTACT = {
   email: 'halo@toko.test', whatsapp: '6281200001111', phoneDisplay: '+62 812 0000 1111', address: 'Bandung', configured: true,
 };
@@ -110,12 +113,20 @@ describe('Kontak dan footer', () => {
   });
 
   it('footer menautkan Toko ke /products dan memakai kontak yang sama', () => {
+    setSocials([{ key: 'instagram', label: 'Instagram NusaCart', href: 'https://instagram.com/toko' }]);
     render(<MemoryRouter><Footer /></MemoryRouter>);
     expect(screen.getByRole('link', { name: 'Toko' })).toHaveAttribute('href', '/products');
     expect(screen.getByText('+62 812 0000 1111')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'halo@toko.test' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Instagram NusaCart' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Instagram NusaCart' })).toHaveAttribute('href', 'https://instagram.com/toko');
     expect(screen.getByRole('link', { name: 'Masuk / Daftar' })).toHaveAttribute('href', '/login');
+  });
+
+  it('footer tanpa media sosial yang dikonfigurasi tidak menampilkan "Ikuti kami"', () => {
+    setSocials([]);
+    render(<MemoryRouter><Footer /></MemoryRouter>);
+    expect(screen.queryByText('Ikuti kami:')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Instagram NusaCart' })).not.toBeInTheDocument();
   });
 
   it('footer tanpa kontak tidak menampilkan email/telepon, dan tanpa "Masuk / Daftar" bila sudah login', () => {
