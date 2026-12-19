@@ -90,10 +90,17 @@ public class DiscountService {
                 .toList();
     }
 
-    /** Promo yang pernah dipakai pesanan hanya dinonaktifkan agar riwayat pesanan tetap utuh. */
+    /**
+     * Promo yang pernah dipakai pesanan hanya dinonaktifkan agar riwayat pesanan tetap utuh.
+     *
+     * <p>Baris promo dikunci lebih dulu: checkout memegang kunci baris yang sama saat memakai kuota, sehingga
+     * pemeriksaan "sudah pernah dipakai" di bawah tidak bisa disalip checkout yang berjalan bersamaan (yang
+     * sebelumnya berujung pelanggaran foreign key dan 500).
+     */
     @Transactional
     public Map<String, String> deletePromotion(String promoCode) {
-        DiscountEntity promo = find(promoCode);
+        DiscountEntity promo = repo.lockByPromoCode(promoCode)
+                .orElseThrow(() -> new NotFoundException("Kode promo tidak ditemukan"));
         if (orderRepository.existsByDiscountPromoCode(promo.getPromoCode())) {
             promo.setActive(false);
             repo.save(promo);
