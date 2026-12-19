@@ -42,4 +42,12 @@ public class ReportChatEntity {
     /** Waktu laporan; null untuk baris lama. */
     @Column(name = "created_at")
     private LocalDateTime createdAt;
+
+    /** Waktu admin menandai laporan selesai; null berarti laporan masih terbuka. */
+    @Column(name = "handled_at")
+    private LocalDateTime handledAt;
+
+    /** Admin yang menandai laporan selesai; null selama laporan terbuka. */
+    @Column(name = "handled_by")
+    private Integer handledBy;
 }
