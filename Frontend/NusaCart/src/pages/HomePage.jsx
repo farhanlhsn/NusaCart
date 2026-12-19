@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import productPlaceholder from "../assets/product-placeholder.svg";
+import { fallbackImage } from "../utils/image";
 import { Link } from "react-router-dom";
 import ProductCard from "../components/ProductCard";
 import ErrorState from "../components/ui/ErrorState";
@@ -37,7 +39,7 @@ export default function HomePage() {
 
     return (
         <div className="min-h-screen bg-gradient-to-b from-gray-50 to-gray-100">
-            <main className="max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8">
                 {/* Hero Section */}
                 <section className="py-10 md:py-16 relative overflow-hidden">
                     <div className="absolute inset-0 bg-gradient-to-r from-indigo-500 to-purple-600 opacity-10 transform rotate-6 scale-125"></div>
@@ -73,6 +75,7 @@ export default function HomePage() {
                                                     src={assetUrl(image)}
                                                     alt={product.productName}
                                                     loading={i === 0 ? undefined : "lazy"}
+                                                    onError={fallbackImage(productPlaceholder)}
                                                     className="rounded-xl w-full h-40 object-cover"
                                                 />
                                             </Link>
@@ -226,7 +229,7 @@ export default function HomePage() {
                         </>
                     )}
                 </section>
-            </main>
+            </div>
         </div>
     );
 }

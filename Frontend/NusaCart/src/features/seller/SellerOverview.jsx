@@ -6,6 +6,7 @@ import { readPage } from '../../utils/page';
 import { assetUrl } from '../../config';
 import { formatRupiah } from '../../utils/format';
 import placeholderImage from '../../assets/product-placeholder.svg';
+import { fallbackImage } from '../../utils/image';
 import ErrorState from '../../components/ui/ErrorState';
 import { Spinner } from '../../components/ui/Spinner';
 
@@ -88,6 +89,7 @@ export default function SellerOverview() {
             {state.recent.map((p) => (
               <li key={p.productId} className="flex items-center gap-3 py-2">
                 <img src={p.imageUrls?.[0] ? assetUrl(p.imageUrls[0]) : placeholderImage} alt="" loading="lazy"
+                  onError={fallbackImage(placeholderImage)}
                   className="h-12 w-12 flex-shrink-0 rounded-lg bg-gray-100 object-cover" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium text-gray-900">{p.productName}</p>

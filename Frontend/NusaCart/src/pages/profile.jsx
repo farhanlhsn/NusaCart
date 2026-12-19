@@ -113,7 +113,7 @@ export default function Profile() {
             </div>
           </aside>
 
-          <main className="flex-1 bg-gray-50 p-4 sm:p-6">
+          <div className="flex-1 bg-gray-50 p-4 sm:p-6">
             {activeMenu === "address" ? <AddressList /> : <EditProfile />}
             {/* Aksi akun untuk layar kecil (di lg ada di sidebar) */}
             <div className="mt-6 flex flex-col gap-3 sm:flex-row lg:hidden">
@@ -122,7 +122,7 @@ export default function Profile() {
                 {isLoggingOut ? "Keluar..." : "Keluar"}
               </Button>
             </div>
-          </main>
+          </div>
         </div>
       </div>
 

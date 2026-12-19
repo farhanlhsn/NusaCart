@@ -6,6 +6,7 @@ import { notify } from '../../lib/notify';
 import { assetUrl } from '../../config';
 import { formatRupiah } from '../../utils/format';
 import placeholderImage from '../../assets/product-placeholder.svg';
+import { fallbackImage } from '../../utils/image';
 import Button from '../../components/ui/Button';
 import EmptyState from '../../components/ui/EmptyState';
 import ErrorState from '../../components/ui/ErrorState';
@@ -25,7 +26,7 @@ function StatusBadge({ active }) {
 
 function Thumb({ product }) {
   const src = product.imageUrls?.[0] ? assetUrl(product.imageUrls[0]) : placeholderImage;
-  return <img src={src} alt="" loading="lazy" className="h-14 w-14 flex-shrink-0 rounded-lg bg-gray-100 object-cover" />;
+  return <img src={src} alt="" loading="lazy" onError={fallbackImage(placeholderImage)} className="h-14 w-14 flex-shrink-0 rounded-lg bg-gray-100 object-cover" />;
 }
 
 /** Menu Produk: cari produk milik toko (debounce 300 ms), tambah, ubah, dan nonaktifkan. */
