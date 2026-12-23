@@ -189,7 +189,8 @@ describe('OrdersTab', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Ya, Proses' }));
 
     await waitFor(() => expect(router.state.location.search).toBe('?status=PAID'));
-    expect(sellerOrderAPI.list).toHaveBeenLastCalledWith({ status: 'PAID', page: 0, size: 10 });
+    // Halaman 1 diminta lewat effect sesudah URL berubah, jadi permintaannya juga harus ditunggu.
+    await waitFor(() => expect(sellerOrderAPI.list).toHaveBeenLastCalledWith({ status: 'PAID', page: 0, size: 10 }));
     expect(await findCard(1)).toBeInTheDocument();
   });
 
