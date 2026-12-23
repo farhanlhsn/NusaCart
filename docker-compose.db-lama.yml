@@ -1,0 +1,12 @@
+# Tambahan untuk memakai volume MySQL dari compose lama. Aktifkan lewat COMPOSE_FILE di .env
+# (lihat README "Memakai DB dari compose lama"). Jangan dipakai untuk instalasi baru.
+services:
+  mysql:
+    # Data lama dibuat MySQL 8.0. mysql:8 kini 8.4 dan akan meng-upgrade isinya tanpa bisa kembali.
+    image: mysql:8.0
+
+volumes:
+  mysql-data:
+    name: ${MYSQL_VOLUME_NAME:?isi MYSQL_VOLUME_NAME di .env dengan nama volume MySQL lama}
+    # external: compose tidak pernah membuat atau menghapusnya, termasuk saat "docker compose down -v".
+    external: true

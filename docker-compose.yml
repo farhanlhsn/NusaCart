@@ -1,5 +1,6 @@
 # Jalankan: salin .env.example ke .env, isi nilainya, lalu `docker compose up --build`.
-# Aplikasi tersedia di http://localhost:8080 (nginx meneruskan /api dan /uploads ke backend).
+# Aplikasi tersedia di http://localhost:8080 (nginx meneruskan /api dan /uploads ke backend); ganti port lewat APP_PORT.
+# Sudah punya DB dari compose lama? Pakai juga docker-compose.db-lama.yml (lihat README "Memakai DB dari compose lama").
 services:
   mysql:
     image: mysql:8
@@ -73,7 +74,8 @@ services:
     depends_on:
       - backend
     ports:
-      - "8080:8080"
+      # Port di host; boleh dengan alamat, mis. APP_PORT=127.0.0.1:8088 bila di balik reverse proxy.
+      - "${APP_PORT:-8080}:8080"
 
 volumes:
   mysql-data:

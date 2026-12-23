@@ -95,6 +95,7 @@ openssl rand -hex 64     # hasilnya (satu baris, 128 karakter) untuk JWT_SECRET
 | `JWT_SECRET` | **Wajib**, minimal 64 byte. Aplikasi menolak start bila kosong/pendek |
 | `WHATSAPP_API_URL`, `WHATSAPP_API_USERNAME`, `WHATSAPP_API_PASSWORD` | Gateway WhatsApp untuk OTP |
 | `ADMIN_EMAILS` | Email ADMIN dipisah koma (bawaan kosong). Baca [Peran admin](#-peran-admin) sebelum mengisi |
+| `APP_PORT` | Khusus Docker Compose: port aplikasi di host (bawaan `8080`); boleh dengan alamat, mis. `127.0.0.1:8088` |
 | `CORS_ALLOWED_ORIGINS` | Origin publik frontend yang diizinkan (dipisah koma), termasuk saat di balik nginx/reverse proxy. Contoh: `http://localhost:5173,http://localhost:8080` |
 | `TZ` | Zona waktu JVM backend; `Asia/Jakarta` (sudah diatur di Docker) |
 | `DB_TIME_ZONE` | Zona nilai DATETIME di DB untuk analitik per jam; kosong = zona JVM. Lihat [Cutover zona waktu](#-cutover-zona-waktu) |
@@ -113,6 +114,8 @@ cp .env.example .env   # isi DB_PASSWORD, JWT_SECRET, dan rekening transfer (waj
 docker compose up --build
 ```
 Aplikasi di `http://localhost:8080`. nginx menyajikan frontend dan meneruskan `/api` dan `/uploads` ke backend (same-origin, dengan `Host` beserta port dan `X-Forwarded-Proto/-Port`), sehingga `VITE_API_BASE_URL` dikosongkan. `CORS_ALLOWED_ORIGINS` tetap harus memuat origin publik itu (`http://localhost:8080`, sudah ada di `.env.example`): backend memeriksa header `Origin` setiap POST/PUT/DELETE dan menolak origin yang tidak terdaftar dengan 403.
+
+**Port 8080 sudah dipakai?** Isi `APP_PORT` di `.env`, mis. `APP_PORT=8088`, atau `APP_PORT=127.0.0.1:8088` bila aplikasi hanya diakses lewat reverse proxy di host yang sama. Sesuaikan juga `CORS_ALLOWED_ORIGINS` (mis. `http://localhost:8088`, atau domain publiknya).
 
 **Mencoba tanpa gateway WhatsApp:** `WHATSAPP_API_URL=http://localhost:...` menunjuk ke dalam container backend sendiri, jadi registrasi gagal mengirim OTP. Untuk uji coba lokal, set `SPRING_PROFILES_ACTIVE=dev` di `.env`: kode OTP tidak dikirim tetapi dicatat di log backend (`docker compose logs backend`, baris WARN `[DEV] WhatsApp tidak dikirim`, nomor disamarkan). Mode ini hanya aktif di profil `dev`; di profil lain flag `app.whatsapp.log-only` diabaikan.
 
@@ -160,6 +163,17 @@ Menghapus email dari `ADMIN_EMAILS` mencabut peran ADMIN pada login atau refresh
 - **Unggahan**: simpan di volume persisten (`UPLOAD_DIR`); di Docker Compose berupa volume `uploads-data` (dimiliki user `app` di container). Saat pindah dari instalasi lama, salin berkas yang sudah ada ke volume itu, mis. `docker compose cp backend/uploads/. backend:/app/uploads/` lalu `docker compose exec -u root backend chown -R app:app /app/uploads`. Bila memakai bind mount sebagai pengganti volume, foldernya harus bisa ditulis user `app` (UID dari image) — tanpa itu unggahan gagal.
 - **Metode pembayaran lama**: checkout hanya menawarkan metode aktif bertipe `BANK_TRANSFER` (dibandingkan tanpa peka huruf besar/kecil). Periksa `SELECT id, name, type, is_active FROM payment_methods;` di DB lama: tipe lain tidak ditawarkan, dan bila tidak ada transfer bank aktif, backend membuatnya saat start.
 - **Skema database**: `spring.jpa.hibernate.ddl-auto=update`, sehingga perubahan skema harus **aditif saja** (tambah kolom/tabel; jangan hapus atau ubah tipe). Satu pengecualian yang disengaja: saat start (selain profil test), backend memeriksa `user_roles.roles` di MySQL/MariaDB; bila kolom itu masih `ENUM('SELLER','USER')` buatan versi lama (tanpa `ADMIN`), backend menjalankan sekali `ALTER TABLE user_roles MODIFY roles VARCHAR(32) NOT NULL` (non-destruktif; nilai lama tetap). Tanpa itu login admin gagal. Bila user DB tidak punya hak ALTER, jalankan perintah itu manual. Peran kini dipetakan dengan converter (VARCHAR), jadi peran baru berikutnya tidak butuh ALTER lagi. Adopsi Flyway (belum dikerjakan; butuh dump skema produksi): (1) ambil `mysqldump --no-data` dari produksi, (2) jadikan `V1__baseline.sql`, (3) tambahkan dependensi `flyway-core` dan `flyway-mysql`, set `spring.flyway.baseline-on-migrate=true` dan `spring.flyway.baseline-version=1`, (4) ubah `ddl-auto` menjadi `validate`, (5) tulis perubahan berikutnya sebagai `V2__...sql`.
+
+## 🗄️ Memakai DB dari compose lama
+Compose lama menyimpan MySQL di volume `mysql_data` (mis. `nusacart_mysql_data`), sedangkan compose ini memakai `mysql-data`. Tanpa langkah di bawah, compose membuat database baru yang **kosong**; data lama tidak terhapus, hanya tidak terpakai.
+
+1. Cari nama volumenya: `docker volume ls | grep mysql`.
+2. Hentikan container lama, lalu **backup** volumenya: `docker run --rm -v nusacart_mysql_data:/d:ro -v "$HOME":/b alpine tar czf /b/mysql-lama.tgz -C /d .` (hasilnya di folder home, sengaja di luar repo agar tidak ikut ter-commit)
+3. Di `.env`, isi `COMPOSE_FILE=docker-compose.yml:docker-compose.db-lama.yml` dan `MYSQL_VOLUME_NAME=nusacart_mysql_data`.
+4. Isi `DB_PASSWORD` dengan password `root` **lama**: MySQL mengabaikan `MYSQL_ROOT_PASSWORD` bila volumenya sudah berisi. Setelah berjalan, rotasi dengan `ALTER USER` lalu perbarui `.env`.
+5. Pilih kebijakan [Cutover zona waktu](#-cutover-zona-waktu) sebelum menjalankan backend, dan salin foto lama ke volume `uploads-data` (lihat butir **Unggahan** di atas).
+
+`docker-compose.db-lama.yml` memasang volume itu sebagai `external`, sehingga `docker compose down -v` tidak menghapusnya, dan mengunci MySQL di 8.0. Jangan memasang volume lama langsung ke `mysql:8` (kini 8.4): MySQL akan meng-upgrade isinya dan tidak bisa kembali ke 8.0. Upgrade ke 8.4 sebaiknya dilakukan terpisah, setelah backup.
 
 ## 🕖 Cutover zona waktu
 Instalasi lama memakai `DB_URL` dengan `serverTimezone=UTC`, sedangkan setup ini menjalankan JVM dengan `TZ=Asia/Jakarta` dan `DB_URL` tanpa parameter itu. Driver MySQL menyimpan dan membaca `DATETIME` dalam zona koneksi, jadi tanpa penanganan, baris lama (tersimpan dalam UTC) terbaca 7 jam lebih awal dan pengelompokan per jam di analitik tidak sejajar. Pilih **satu** kebijakan sebelum memakai DB lama:
