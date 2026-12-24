@@ -1,16 +1,19 @@
 package com.TryCatch.NusaCart.service;
+import java.time.Duration;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
-import java.util.Date;
+import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.util.StringUtils;
 
 import com.TryCatch.NusaCart.dto.AuthResponseDTO;
 import com.TryCatch.NusaCart.dto.SellerRegisterDTO;
@@ -22,19 +25,27 @@ import com.TryCatch.NusaCart.entity.RefreshTokenEntity;
 import com.TryCatch.NusaCart.entity.TokoEntity;
 import com.TryCatch.NusaCart.entity.UserEntity;
 import com.TryCatch.NusaCart.enums.UserRole;
+import com.TryCatch.NusaCart.exception.NotFoundException;
 import com.TryCatch.NusaCart.repository.RefreshTokenRepository;
-import com.TryCatch.NusaCart.repository.TokoRepository;
 import com.TryCatch.NusaCart.repository.UserRepository;
 import com.TryCatch.NusaCart.security.JwtUtil;
 
-import jakarta.persistence.EntityNotFoundException;
+import com.TryCatch.NusaCart.security.AdminRoleSynchronizer;
+
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
 import jakarta.transaction.Transactional;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
+import org.springframework.security.authentication.BadCredentialsException;
 
 @Service
 @Slf4j
 public class AuthService {
+    private static final String BAD_CREDENTIALS = "Email atau password salah";
+
+    /** Masa tenggang setelah rotasi: refresh token lama yang datang bersamaan tidak dianggap dicuri. */
+    static final Duration ROTATION_GRACE = Duration.ofSeconds(30);
+
     @Autowired
     UserRepository userRepository;
     
@@ -45,7 +56,7 @@ public class AuthService {
     private JwtUtil jwtUtil;
     
     @Autowired
-    private TokoRepository tokoRepository;
+    private TokoService tokoService;
 
     @Autowired
     private RefreshTokenRepository refreshTokenRepository;
@@ -53,39 +64,55 @@ public class AuthService {
     @Autowired
     private UserService userService;
 
+    @Autowired
+    private AdminRoleSynchronizer adminRoleSynchronizer;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
+
     public AuthService(UserRepository userRepository, 
                       PasswordEncoder passwordEncoder, 
                       JwtUtil jwtUtil,
-                      TokoRepository tokoRepository, 
+                      TokoService tokoService, 
                       RefreshTokenRepository refreshTokenRepository,
                       UserService userService) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtUtil = jwtUtil;
-        this.tokoRepository = tokoRepository;
+        this.tokoService = tokoService;
         this.refreshTokenRepository = refreshTokenRepository;
         this.userService = userService;
     }
 
 
-    @Transactional
+    /**
+     * Login dua tahap. BCrypt berjalan pada bacaan tanpa kunci, jadi tebakan password yang salah tidak
+     * pernah mengantre di kunci baris user. Setelah password cocok, baris user dikunci dan email serta
+     * hash password dicocokkan ulang di DB: jika salah satunya berubah selama BCrypt (mis. reset password),
+     * login ditolak seperti password salah. Sesi diterbitkan sambil memegang kunci (singkat), sehingga
+     * reset atau perubahan profil yang mulai sesudahnya menunggu lalu mencabut sesi ini.
+     */
     public AuthResponseDTO login(UserLoginDTO request) {
-        
-        log.info("Login attempt for email: {}", request.getEmail());
-        
-        Optional<UserEntity> userOpt = userRepository.findByEmail(request.getEmail());
-        
-        // Check if user exists and password matches
-        if (!userOpt.isPresent() || !passwordEncoder.matches(request.getPassword(), userOpt.get().getPassword())) {
-            throw new IllegalArgumentException("Email/Password salah");
+        log.debug("Percobaan login untuk {}", UserService.maskEmail(request.getEmail()));
+
+        Optional<UserEntity> candidate = userRepository.findByEmail(request.getEmail());
+        // Pesan sama untuk email tak dikenal maupun password salah
+        if (candidate.isEmpty() || !passwordEncoder.matches(request.getPassword(), candidate.get().getPassword())) {
+            throw new BadCredentialsException(BAD_CREDENTIALS);
         }
-        
-        UserEntity user = userOpt.get();
+        UserEntity verified = candidate.get();
+        return transactionTemplate.execute(status ->
+                completeLogin(verified.getUserId(), verified.getEmail(), verified.getPassword()));
+    }
+
+    private AuthResponseDTO completeLogin(Integer userId, String email, String verifiedPasswordHash) {
+        UserEntity user = userRepository.findByUserIdEmailAndPasswordForUpdate(userId, email, verifiedPasswordHash)
+                .orElseThrow(() -> new BadCredentialsException(BAD_CREDENTIALS));
 
         // Check if user is verified
         if (!user.isVerified()) {
             // For unverified users, return user data without setting login status or generating tokens
-            log.info("User {} attempted login but is not verified", user.getEmail());
+            log.debug("User {} login tetapi belum terverifikasi", user.getUserId());
             
             // Create response with user data but no tokens - this allows frontend to redirect to verification
             AuthResponseDTO response = new AuthResponseDTO(
@@ -95,267 +122,204 @@ public class AuthService {
                 new UserBasicDTO(user), 
                 "Login berhasil, namun akun belum diverifikasi"
             );
+            // Token registrasi untuk halaman verifikasi, hanya setelah password terbukti benar
+            response.setRegistrationToken(userService.startExistingUserVerification(user));
             
             return response;
         }
 
-        // Always delete any existing refresh token for this user (regardless of login status)
-        refreshTokenRepository.deleteByUser(user);
-        refreshTokenRepository.flush(); 
-        log.info("Existing refresh tokens deleted for user: {}", user.getEmail());
-
-        // Update user login status
+        adminRoleSynchronizer.sync(user);
         user.setLogin(true);
         user.setLastLogin(LocalDateTime.now());
-        UserEntity currentUser = userRepository.save(user);
 
-        // Generate new access token
-        String access_token = jwtUtil.generateToken(currentUser);
-        
-        // Generate new refresh token
-        String refresh_token = jwtUtil.generateRefreshToken(currentUser);
-        
-        // Get token expiration time
-        Date expDate = new Date(System.currentTimeMillis() + jwtUtil.getExpirationTime());
-        LocalDateTime expires_in = LocalDateTime.ofInstant(expDate.toInstant(), ZoneId.systemDefault());
-
-        // Create response with both tokens using the new constructor
-        AuthResponseDTO response = new AuthResponseDTO(access_token, refresh_token, expires_in, new UserBasicDTO(currentUser), "Login berhasil");
-        
-        log.info("User {} berhasil login dengan token baru", user.getEmail());
-        
-        return response;
+        // Satu sesi aktif per akun: sesi lama (access dan refresh token) dicabut di startSession.
+        SessionTokens session = startSession(user);
+        log.info("User {} berhasil login", user.getUserId());
+        return new AuthResponseDTO(session.accessToken(), session.refreshToken(), session.accessExpiresAt(),
+                new UserBasicDTO(user), "Login berhasil");
     }
 
-    @Transactional
-    public Map<String, String> logout() {
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        
-        if (authentication == null || !authentication.isAuthenticated() || authentication.getPrincipal().equals("anonymousUser")) {
-            log.error("Logout gagal: user tidak terautentikasi");
-            throw new AuthenticationCredentialsNotFoundException("User sedang tidak login");
-        }
-        
-        UserEntity user = (UserEntity) authentication.getPrincipal();
-        String email = user.getEmail();
-        log.info("Logout attempt for email: {}", email);
-        
-        UserEntity currentUser = userRepository.findByEmail(email)
-            .orElseThrow(() -> new EntityNotFoundException("User dengan email " + email + " tidak ditemukan"));
-            
-        currentUser.setLogin(false);
-        userRepository.save(currentUser);
-        log.info("User {} logged out successfully", email);
-
-        // Delete any existing refresh token for this user
-        refreshTokenRepository.deleteByUser(currentUser);
-        refreshTokenRepository.flush(); // Tambahkan ini untuk memastikan DELETE dieksekusi
-        
-        SecurityContextHolder.clearContext();
-        
-        Map<String, String> responseMap = new HashMap<>();
-        responseMap.put("status", "success");
-        responseMap.put("message", "Logout berhasil");
-        return responseMap;
+    /** Token sesi baru; hanya dipakai untuk ditulis ke cookie, tidak pernah dikembalikan di body. */
+    public record SessionTokens(String accessToken, String refreshToken, LocalDateTime accessExpiresAt) {
     }
 
     /**
-     * Normalisasi nomor telepon Indonesia ke format internasional
-     * Menggunakan logic yang sama dengan UserService
+     * Mencabut semua sesi user lalu menerbitkan access token dan refresh token baru. Yang disimpan
+     * hanya hash refresh token.
      */
-    private String normalizePhoneNumber(String phoneNumber) {
-        if (phoneNumber == null || phoneNumber.trim().isEmpty()) {
-            throw new IllegalArgumentException("Nomor telepon tidak boleh kosong");
-        }
-        
-        // Remove all non-digit characters except +
-        String cleaned = phoneNumber.replaceAll("[^+\\d]", "");
-        
-        // Remove leading + if exists
-        if (cleaned.startsWith("+")) {
-            cleaned = cleaned.substring(1);
-        }
-        
-        // Handle different Indonesian phone number formats
-        if (cleaned.startsWith("08")) {
-            // 08xxxxxxxxx -> 628xxxxxxxxx
-            cleaned = "62" + cleaned.substring(1);
-        } else if (cleaned.startsWith("8") && cleaned.length() >= 9) {
-            // 8xxxxxxxxx -> 628xxxxxxxxx (missing leading 0)
-            cleaned = "62" + cleaned;
-        } else if (cleaned.startsWith("62")) {
-            // Already in international format, keep as is
-            // 62xxxxxxxxxx -> 62xxxxxxxxxx
-        } else {
-            throw new IllegalArgumentException("Format nomor telepon tidak valid. Gunakan format: 08xxxxxxxxx atau 62xxxxxxxxx");
-        }
-        
-        // Validate length (Indonesian mobile numbers should be 12-13 digits with country code)
-        if (cleaned.length() < 11 || cleaned.length() > 14) {
-            throw new IllegalArgumentException("Panjang nomor telepon tidak valid. Nomor telepon Indonesia harus 10-13 digit (tanpa kode negara)");
-        }
-        
-        // Validate Indonesian mobile prefixes
-        if (!cleaned.matches("^62(8[1-9]|9[0-9])\\d{7,10}$")) {
-            throw new IllegalArgumentException("Nomor telepon bukan nomor mobile Indonesia yang valid");
-        }
-        
-        log.debug("Phone number normalized from {} to {}", phoneNumber, cleaned);
-        return cleaned;
+    @Transactional
+    public SessionTokens startSession(UserEntity user) {
+        UserEntity current = userRepository.findById(user.getUserId())
+                .orElseThrow(() -> new NotFoundException("Akun tidak ditemukan"));
+        userService.revokeSessions(current);
+
+        String accessToken = jwtUtil.generateAccessToken(current);
+        String refreshToken = jwtUtil.generateRefreshToken(current);
+        LocalDateTime now = LocalDateTime.now();
+        refreshTokenRepository.save(RefreshTokenEntity.builder()
+                .tokenHash(JwtUtil.hash(refreshToken))
+                .user(current)
+                .predecessorMarker(now) // belum ada pendahulu
+                .expiredAt(now.plus(jwtUtil.getRefreshTokenTtl()))
+                .build());
+        return new SessionTokens(accessToken, refreshToken, now.plus(jwtUtil.getAccessTokenTtl()));
     }
 
+    /**
+     * Mencabut sesi milik refresh token (jika masih berlaku) atau, jika tidak ada, sesi user yang
+     * access token-nya masih sah. Tidak melempar error untuk token yang kosong atau tidak sah.
+     */
     @Transactional
+    public void logout(String refreshToken, UserEntity authenticatedUser) {
+        Optional<UserEntity> owner = userWithCurrentSession(refreshToken)
+                .filter(user -> refreshTokenRepository.existsByUserAndTokenHash(user, JwtUtil.hash(refreshToken)));
+        if (owner.isEmpty() && authenticatedUser != null) {
+            owner = userRepository.findById(authenticatedUser.getUserId());
+        }
+        owner.ifPresent(user -> {
+            user.setLogin(false);
+            userService.revokeSessions(user);
+            log.info("User {} logout", user.getUserId());
+        });
+    }
+
+    // Tanpa @Transactional: OTP dikirim lewat WhatsApp, yang tidak boleh terjadi di dalam transaksi DB.
     public Map<String, String> register(UserRegisterDTO request) {
-        if (userRepository.findByEmail(request.getEmail()).isPresent()) {
-            throw new IllegalArgumentException("Email " + request.getEmail() + " sudah terdaftar");
-        }
+        String phoneNumber = userService.normalizePhoneNumber(request.getPhoneNumber());
+        // 409 generik: tidak menyebut apakah email atau nomor yang sudah dipakai
+        userService.ensureEmailAndPhoneAvailable(request.getEmail(), phoneNumber, null);
 
-        // Normalize phone number before creating user
-        String normalizedPhoneNumber;
-        try {
-            normalizedPhoneNumber = normalizePhoneNumber(request.getPhoneNumber());
-        } catch (IllegalArgumentException e) {
-            log.error("Phone number normalization failed during registration: {}", e.getMessage());
-            throw new IllegalArgumentException("Format nomor telepon tidak valid: " + e.getMessage());
-        }
-        
-        // Check if phone number already exists
-        if (userRepository.existsByPhoneNumber(normalizedPhoneNumber)) {
-            throw new IllegalArgumentException("Nomor telepon " + request.getPhoneNumber() + " sudah terdaftar");
-        }
-
-        UserEntity user = new UserEntity();
-        user.setEmail(request.getEmail());
-        user.setName(request.getName());
-        user.setPassword(passwordEncoder.encode(request.getPassword()));
-        user.addRole(UserRole.USER);
-        user.setRegisteredDate(LocalDateTime.now());
-        user.setProfilePicture("");
-        user.setPhoneNumber(normalizedPhoneNumber); // Use normalized phone number
-        user.setVerified(false);
-        
-        // Tidak langsung save ke database, tapi kirim OTP dulu
-        return userService.sendRegistrationOTP(user);
+        // Akun belum disimpan; dibuat setelah OTP diverifikasi
+        return userService.startRegistration(
+                request.getName(), request.getEmail(), passwordEncoder.encode(request.getPassword()), phoneNumber);
     }
     
-    public Map<String, String> verifyRegistration(String email, Integer verificationCode) {
+    public Map<String, String> verifyRegistration(String email, String verificationCode) {
         return userService.verifyRegistrationOTP(email, verificationCode);
     }
     
-    public Map<String, String> resendRegistrationOTP(String email) {
-        return userService.resendRegistrationOTP(email);
+    public Map<String, String> resendRegistrationOTP(String email, String registrationToken) {
+        return userService.resendRegistrationOTP(email, registrationToken);
     }
     
-    public Map<String, String> updatePhoneRegistration(String email, String phoneNumber) {
-        return userService.updatePhoneRegistration(email, phoneNumber);
+    public Map<String, String> updatePhoneRegistration(String email, String registrationToken, String newPhoneNumber) {
+        return userService.updatePhoneRegistration(email, registrationToken, newPhoneNumber);
     }
     
-    public Map<String, String> updateEmailRegistration(String oldEmail, String newEmail, String phoneNumber) {
-        return userService.updateEmailRegistration(oldEmail, newEmail, phoneNumber);
+    public Map<String, String> updateEmailRegistration(String oldEmail, String newEmail, String registrationToken) {
+        return userService.updateEmailRegistration(oldEmail, newEmail, registrationToken);
     }
     
-    public Map<String, String> getRegistrationInfo(String email) {
-        return userService.getRegistrationInfo(email);
+    public Map<String, String> getRegistrationInfo(String email, String registrationToken) {
+        return userService.getRegistrationInfo(email, registrationToken);
     }
 
-    @Transactional
+    /**
+     * Mendaftarkan user yang login sebagai seller beserta tokonya (satu toko per seller, lihat
+     * {@link TokoService#createStoreFor}). READ COMMITTED: pengecekan toko yang sudah ada sesudah baris user
+     * dikunci harus membaca data terbaru, bukan snapshot awal transaksi.
+     */
+    @org.springframework.transaction.annotation.Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, String> registerSeller(SellerRegisterDTO request) {
-        // Get current authenticated user
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        
-        if (authentication == null || !authentication.isAuthenticated() || authentication.getPrincipal().equals("anonymousUser")) {
-            log.error("Registrasi seller gagal: user tidak terautentikasi");
-            throw new AuthenticationCredentialsNotFoundException("User harus login terlebih dahulu");
-        }
-        
-        UserEntity user = (UserEntity) authentication.getPrincipal();
-        log.info("Registering seller for user: {}", user.getEmail());
-        
-        // Check if email toko already exists
-        if (tokoRepository.existsByEmailToko(request.getEmailToko())) {
-            throw new IllegalArgumentException("Email toko " + request.getEmailToko() + " sudah digunakan");
-        }
-        
-        // Check if nama toko already exists
-        if (tokoRepository.existsByNamaToko(request.getNamaToko())) {
-            throw new IllegalArgumentException("Nama toko " + request.getNamaToko() + " sudah digunakan");
-        }
-        
-        // Add SELLER role to user if they don't have it yet
+        // Dibaca ulang di dalam transaksi: principal dari filter adalah salinan lepas yang bisa sudah usang,
+        // dan menyimpannya akan menimpa password/email/nomor yang diubah sejak request dimulai.
+        UserEntity user = userService.getCurrentUser();
+        log.info("Registering seller for user: {}", user.getUserId());
+
+        TokoEntity savedToko = tokoService.createStoreFor(user, request);
+
         if (!user.getRoles().contains(UserRole.SELLER)) {
             user.addRole(UserRole.SELLER);
             userRepository.save(user);
-            log.info("Added SELLER role to user: {}", user.getEmail());
+            log.info("Peran SELLER ditambahkan untuk user {}", user.getUserId());
         }
-        
-        // Create and save the store entity
-        TokoEntity toko = new TokoEntity();
-        toko.setNamaToko(request.getNamaToko());
-        toko.setDeskripsiToko(request.getDescriptionToko());
-        toko.setAlamatToko(request.getAlamatToko());
-        toko.setSeller(user);
-        toko.setNoTelpToko(request.getNoTelpToko());
-        toko.setEmailToko(request.getEmailToko());
-        toko.setProfilePictureToko(request.getProfilePictureTokoURL());
-        
-        TokoEntity savedToko = tokoRepository.save(toko);
-        log.info("Store registered with ID: {}", savedToko.getIdToko());
-        
+
         Map<String, String> response = new HashMap<>();
         response.put("message", "Pendaftaran toko " + savedToko.getNamaToko() + " berhasil");
         response.put("status", "success");
         return response;
     }
 
+    /**
+     * Merotasi refresh token: token lama diganti token baru dan access token baru diterbitkan. Kosong
+     * jika token tidak sah, kedaluwarsa, atau sesinya sudah dicabut. Refresh token lama yang dipakai
+     * ulang setelah dirotasi dianggap bocor: semua sesi user dicabut. Pengecualian: pendahulu langsung
+     * token yang tersimpan, dalam {@link #ROTATION_GRACE} setelah rotasi (refresh bersamaan dari dua tab),
+     * hanya ditolak.
+     */
     @Transactional
-    public AuthResponseDTO refreshToken(String refreshToken) {
-        log.info("Processing refresh token request");
-        
-        // Validate refresh token
-        if (!jwtUtil.validateRefreshToken(refreshToken)) {
-            throw new IllegalArgumentException("Refresh token tidak valid atau sudah kadaluarsa");
+    public Optional<SessionTokens> refreshSession(String refreshToken) {
+        Optional<UserEntity> owner = userWithCurrentSession(refreshToken);
+        if (owner.isEmpty()) {
+            return Optional.empty();
         }
-        
+        UserEntity user = owner.get();
+        String presentedHash = JwtUtil.hash(refreshToken);
+        String newRefreshToken = jwtUtil.generateRefreshToken(user);
+        LocalDateTime now = LocalDateTime.now();
+        int rotated = refreshTokenRepository.rotate(user, presentedHash, JwtUtil.hash(newRefreshToken),
+                now.plus(jwtUtil.getRefreshTokenTtl()), predecessorMarker(presentedHash));
+        if (rotated == 1) {
+            // Peran ADMIN mengikuti ADMIN_EMAILS terbaru: email yang dicabut dari daftar kehilangan ADMIN
+            // paling lambat pada refresh berikutnya, bukan baru saat login ulang.
+            adminRoleSynchronizer.sync(user);
+            return Optional.of(new SessionTokens(jwtUtil.generateAccessToken(user), newRefreshToken,
+                    now.plus(jwtUtil.getAccessTokenTtl())));
+        }
+        // Versi sesinya masih berlaku, tetapi bukan token yang tersimpan: token ini sudah pernah dirotasi.
+        Optional<RefreshTokenEntity> stored = refreshTokenRepository.findFirstByUserOrderByExpiredAtDesc(user);
+        if (stored.isEmpty()) {
+            return Optional.empty();
+        }
+        // Rotasi selalu menyetel expiredAt = waktu rotasi + TTL, jadi waktu rotasi terakhir bisa dihitung balik.
+        LocalDateTime lastRotation = stored.get().getExpiredAt().minus(jwtUtil.getRefreshTokenTtl());
+        boolean directPredecessor = stored.get().getPredecessorMarker().equals(predecessorMarker(presentedHash));
+        if (directPredecessor && lastRotation.isAfter(now.minus(ROTATION_GRACE))) {
+            // Dua tab me-refresh bersamaan dengan cookie yang sama: yang kalah ditolak tanpa token baru,
+            // sesi pemenang tidak ikut dicabut. Token yang lebih tua dari pendahulu langsung tetap dianggap dicuri.
+            log.info("Refresh token lama user {} dipakai lagi dalam masa tenggang rotasi; ditolak tanpa mencabut sesi",
+                    user.getUserId());
+            return Optional.empty();
+        }
+        log.warn("Refresh token lama dipakai ulang untuk user {}; semua sesi dicabut", user.getUserId());
+        userService.revokeSessions(user);
+        return Optional.empty();
+    }
+
+    /**
+     * Penanda token pendahulu yang muat di kolom DATETIME lama: 31 bit pertama hash token sebagai detik
+     * sejak epoch (UTC, tanpa pecahan detik, jadi utuh pada presisi kolom berapa pun).
+     */
+    static LocalDateTime predecessorMarker(String tokenHash) {
+        long seconds = Long.parseLong(tokenHash.substring(0, 8), 16) & 0x7FFF_FFFFL;
+        return LocalDateTime.ofEpochSecond(seconds, 0, ZoneOffset.UTC);
+    }
+
+    /** Menghapus refresh token kedaluwarsa agar tabel tidak menyimpan sesi mati. */
+    @Scheduled(initialDelay = 1, fixedDelay = 1, timeUnit = TimeUnit.HOURS)
+    @Transactional
+    public void purgeExpiredRefreshTokens() {
+        int removed = refreshTokenRepository.deleteExpired(LocalDateTime.now());
+        log.debug("{} refresh token kedaluwarsa dihapus", removed);
+    }
+
+    /** User pemilik refresh token yang sah (tanda tangan, masa berlaku, jenis) dan versi sesinya masih berlaku. */
+    private Optional<UserEntity> userWithCurrentSession(String refreshToken) {
+        if (!StringUtils.hasText(refreshToken)) {
+            return Optional.empty();
+        }
+        int userId;
+        int tokenVersion;
         try {
-            // Get user from refresh token
-            Optional<RefreshTokenEntity> tokenEntityOpt = refreshTokenRepository.findByToken(refreshToken);
-            if (!tokenEntityOpt.isPresent()) {
-                throw new IllegalArgumentException("Refresh token tidak valid atau sudah tidak berlaku");
-            }
-            
-            RefreshTokenEntity oldTokenEntity = tokenEntityOpt.get();
-            UserEntity user = oldTokenEntity.getUser();
-            if (user == null) {
-                throw new EntityNotFoundException("User tidak ditemukan untuk refresh token ini");
-            }
-
-            // Invalidate (delete) the old refresh token
-            refreshTokenRepository.delete(oldTokenEntity);
-            refreshTokenRepository.flush(); // Tambahkan ini untuk memastikan DELETE dieksekusi
-            log.info("Old refresh token invalidated and flushed for user: {}", user.getEmail());
-            
-            // Generate new access token
-            String newAccessToken = jwtUtil.generateToken(user);
-
-            // Generate NEW refresh token (ini juga akan menyimpan ke DB)
-            String newRefreshTokenString = jwtUtil.generateRefreshToken(user); 
-            log.info("New refresh token generated for user: {}", user.getEmail());
-            
-            // Calculate expiration for the new access token
-            Date expDate = new Date(System.currentTimeMillis() + jwtUtil.getExpirationTime());
-            LocalDateTime expiresIn = LocalDateTime.ofInstant(expDate.toInstant(), ZoneId.systemDefault());
-            
-            log.info("Access token refreshed for user: {}", user.getEmail());
-            
-            // Return response with new access token and NEW refresh token
-            return new AuthResponseDTO(newAccessToken, newRefreshTokenString, expiresIn, new UserBasicDTO(user), "Token berhasil diperbaharui");
-            
-        } catch (IllegalArgumentException | EntityNotFoundException e) {
-            // Re-throw specific exceptions to be handled by GlobalExceptionHandler
-            throw e;
-        } catch (Exception e) {
-            log.error("Error refreshing token: {}", e.getMessage());
-            throw new RuntimeException("Error saat memperbaharui token: " + e.getMessage());
+            Claims claims = jwtUtil.parseRefreshToken(refreshToken);
+            userId = JwtUtil.userIdOf(claims);
+            tokenVersion = JwtUtil.tokenVersionOf(claims);
+        } catch (JwtException | IllegalArgumentException e) {
+            log.debug("Refresh token ditolak: {}", e.getClass().getSimpleName());
+            return Optional.empty();
         }
+        // Dikunci: refresh/logout bersamaan untuk user yang sama berjalan satu per satu, dengan urutan
+        // kunci yang sama seperti login (users lalu refresh_tokens).
+        return userRepository.findByUserIdForUpdate(userId).filter(user -> user.tokenVersionOrZero() == tokenVersion);
     }
 }

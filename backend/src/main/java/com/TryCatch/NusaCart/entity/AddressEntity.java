@@ -49,4 +49,11 @@ public class AddressEntity {
 
     @Column(name = "is_utama")
     private boolean isUtama;
+
+    /**
+     * Dihapus pengguna (soft delete): pesanan lama tetap mereferensikan baris ini. Null pada baris lama =
+     * belum dihapus. Alamat yang dihapus tidak tampil dan tidak bisa dipakai checkout.
+     */
+    @Column(name = "deleted")
+    private Boolean deleted;
 }

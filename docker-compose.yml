@@ -1,0 +1,82 @@
+# Jalankan: salin .env.example ke .env, isi nilainya, lalu `docker compose up --build`.
+# Aplikasi tersedia di http://localhost:8080 (nginx meneruskan /api dan /uploads ke backend); ganti port lewat APP_PORT.
+# Sudah punya DB dari compose lama? Pakai juga docker-compose.db-lama.yml (lihat README "Memakai DB dari compose lama").
+services:
+  mysql:
+    image: mysql:8
+    # MySQL 8 memakai binlog_format=ROW secara bawaan; checkout memakai READ COMMITTED sehingga
+    # nilainya harus ROW atau MIXED (jangan STATEMENT).
+    command: ["--binlog-format=ROW"]
+    environment:
+      MYSQL_DATABASE: nusacart
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:?isi DB_PASSWORD di .env}
+      TZ: Asia/Jakarta
+    volumes:
+      - mysql-data:/var/lib/mysql
+    # TCP ke 127.0.0.1, bukan socket "localhost": selama inisialisasi pertama mysqld sementara hanya membuka socket,
+    # sehingga ping lewat socket lolos terlalu dini dan backend gagal terhubung.
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      TZ: Asia/Jakarta
+      # DB_URL di .env menunjuk localhost (jalan tanpa Docker), jadi compose memakai variabel sendiri.
+      # Isi COMPOSE_DB_URL di .env untuk menambah parameter, mis. zona waktu saat cutover (lihat README).
+      DB_URL: ${COMPOSE_DB_URL:-jdbc:mysql://mysql:3306/nusacart}
+      DB_USERNAME: root
+      DB_PASSWORD: ${DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?isi JWT_SECRET di .env (openssl rand -hex 64)}
+      WHATSAPP_API_URL: ${WHATSAPP_API_URL:-}
+      WHATSAPP_API_USERNAME: ${WHATSAPP_API_USERNAME:-}
+      WHATSAPP_API_PASSWORD: ${WHATSAPP_API_PASSWORD:-}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:8080}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      UPLOAD_DIR: /app/uploads
+      PAYMENT_MANUAL_BANK_NAME: ${PAYMENT_MANUAL_BANK_NAME:?isi PAYMENT_MANUAL_BANK_NAME di .env}
+      PAYMENT_MANUAL_ACCOUNT_NUMBER: ${PAYMENT_MANUAL_ACCOUNT_NUMBER:?isi PAYMENT_MANUAL_ACCOUNT_NUMBER di .env}
+      PAYMENT_MANUAL_ACCOUNT_NAME: ${PAYMENT_MANUAL_ACCOUNT_NAME:?isi PAYMENT_MANUAL_ACCOUNT_NAME di .env}
+      # Kosong = zona JVM (TZ). Lihat README "Cutover zona waktu".
+      DB_TIME_ZONE: ${DB_TIME_ZONE:-}
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-}
+      # Backend berada di balik nginx: pakai IP klien asli untuk pembatas laju (rate limiter).
+      SERVER_FORWARD_HEADERS_STRATEGY: native
+    volumes:
+      - uploads-data:/app/uploads
+
+  frontend:
+    build:
+      context: ./Frontend/NusaCart
+      args:
+        VITE_API_BASE_URL: ""
+        # Kontak resmi yang tampil di situs; kosong = disembunyikan (lihat Frontend/NusaCart/.env.example).
+        VITE_CONTACT_EMAIL: ${VITE_CONTACT_EMAIL:-}
+        VITE_CONTACT_WHATSAPP: ${VITE_CONTACT_WHATSAPP:-}
+        VITE_CONTACT_PHONE_DISPLAY: ${VITE_CONTACT_PHONE_DISPLAY:-}
+        VITE_CONTACT_ADDRESS: ${VITE_CONTACT_ADDRESS:-}
+        # Media sosial resmi di footer; kosong = disembunyikan.
+        VITE_SOCIAL_INSTAGRAM: ${VITE_SOCIAL_INSTAGRAM:-}
+        VITE_SOCIAL_TWITTER: ${VITE_SOCIAL_TWITTER:-}
+        VITE_SOCIAL_FACEBOOK: ${VITE_SOCIAL_FACEBOOK:-}
+        VITE_SOCIAL_YOUTUBE: ${VITE_SOCIAL_YOUTUBE:-}
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      # Port di host; boleh dengan alamat, mis. APP_PORT=127.0.0.1:8088 bila di balik reverse proxy.
+      - "${APP_PORT:-8080}:8080"
+
+volumes:
+  mysql-data:
+  uploads-data:

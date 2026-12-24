@@ -8,4 +8,7 @@ import java.util.List;
 
 public interface TrackingRepository extends JpaRepository<TrackingEntity, Integer> {
     List<TrackingEntity> findByOrder(OrderEntity order);
+
+    /** Riwayat tracking pesanan dari yang paling awal. */
+    List<TrackingEntity> findByOrderOrderByTrackingIdAsc(OrderEntity order);
 }

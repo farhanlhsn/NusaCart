@@ -3,10 +3,14 @@ package com.TryCatch.NusaCart.controller;
 import com.TryCatch.NusaCart.dto.CartCreateDTO;
 import com.TryCatch.NusaCart.dto.CartResponseDTO;
 import com.TryCatch.NusaCart.service.CartService;
+
+import jakarta.validation.Valid;
+
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
-/* com */
+
+/** Keranjang user yang login. Bentuk item: lihat {@link CartResponseDTO}. */
 @RestController
 @RequestMapping("/api/cart")
 public class CartController {
@@ -23,7 +27,7 @@ public class CartController {
     }
 
     @PostMapping
-    public void addToCart(@RequestBody CartCreateDTO dto) {
+    public void addToCart(@Valid @RequestBody CartCreateDTO dto) {
         cartService.addToCart(dto);
     }
 

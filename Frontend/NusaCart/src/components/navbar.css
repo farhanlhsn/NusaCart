@@ -1,3 +1,14 @@
+/* Tinggi navbar (bar merah + navigasi). Nilai awal untuk render pertama; navbar.jsx mengukurnya dan menimpa. */
+:root {
+  --navbar-h: 88px;
+}
+
+@media (min-width: 768px) {
+  :root {
+    --navbar-h: 136px;
+  }
+}
+
 /* Base styles */
 .navbar-container {
   width: 100%;
@@ -11,7 +22,7 @@
 .top-bar {
   width: 100%;
   height: 32px;
-  background-color: #E64646;
+  background-color: var(--color-brand-500);
 }
 
 .main-nav {
@@ -21,7 +32,7 @@
 
 /* Add this new class for main content */
 .main-content {
-  padding-top: 104px; /* 32px (top-bar) + 56px (main-nav) + 16px (extra space) */
+  padding-top: calc(var(--navbar-h) + 16px);
 }
 
 .nav-content {
@@ -57,8 +68,9 @@
   white-space: nowrap;
 }
 
-.menu-item:hover {
-  color: #E64646;
+.menu-item:hover,
+.menu-item.active {
+  color: var(--color-brand-600);
 }
 
 /* Search */
@@ -97,7 +109,7 @@
 }
 
 .search-icon:hover {
-  color: #E64646;
+  color: var(--color-brand-600);
 }
 
 /* Icons */
@@ -126,19 +138,20 @@
 }
 
 .icon-button:hover .icon {
-  color: #E64646;
+  color: var(--color-brand-600);
 }
 
 .notification-badge {
   position: absolute;
   top: -8px;
   right: -8px;
-  background-color: #E64646;
+  background-color: var(--color-brand-600);
   color: white;
-  font-size: 12px;
+  font-size: 11px;
   border-radius: 9999px;
-  width: 16px;
-  height: 16px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -150,7 +163,7 @@
 }
 
 .mobile-menu-button:hover {
-  color: #E64646;
+  color: var(--color-brand-600);
 }
 
 /* Mobile Menu */
@@ -159,9 +172,9 @@
   box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
   position: fixed;
   width: 100%;
-  top: 88px;
+  top: var(--navbar-h);
   left: 0;
-  animation: slideDown 0.3s ease;
+  animation: navbar-menu-slide-down 0.3s ease;
 }
 
 .mobile-menu-content {
@@ -200,8 +213,9 @@
   transition: color 0.3s ease;
 }
 
-.mobile-menu-item:hover {
-  color: #E64646;
+.mobile-menu-item:hover,
+.mobile-menu-item.active {
+  color: var(--color-brand-600);
 }
 
 .mobile-icons-grid {
@@ -220,7 +234,7 @@
 }
 
 .mobile-icon-button:hover {
-  color: #E64646;
+  color: var(--color-brand-600);
 }
 
 .icon-container {
@@ -232,8 +246,8 @@
   color: #374151;
 }
 
-/* Animations */
-@keyframes slideDown {
+/* Animations (nama unik: `slideDown` juga dipakai halaman lain) */
+@keyframes navbar-menu-slide-down {
   from {
     transform: translateY(-100%);
     opacity: 0;
@@ -252,10 +266,6 @@
 
   .main-nav {
     padding: 16px 32px;
-  }
-
-  .main-content {
-    padding-top: 136px; /* 48px (top-bar) + 72px (main-nav) + 16px (extra space) */
   }
 
   .logo {

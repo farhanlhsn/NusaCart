@@ -1,66 +1,51 @@
 package com.TryCatch.NusaCart.controller;
 
-import com.TryCatch.NusaCart.dto.DiscountDTO;
-import com.TryCatch.NusaCart.service.DiscountService;
-import lombok.RequiredArgsConstructor;
-
-import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+
+import com.TryCatch.NusaCart.dto.DiscountDTO;
+import com.TryCatch.NusaCart.service.DiscountService;
+
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
 
 @RestController
 @RequestMapping("/api/discounts")
 @RequiredArgsConstructor
 public class DiscountController {
 
-    private final DiscountService DPService;
+    private final DiscountService discountService;
 
-    // Ambil detail promo berdasarkan kode
+    // Publik: validasi satu kode promo
     @GetMapping("/{promoCode}")
-    public Map<String, Object> getPromotion(@PathVariable String promoCode) {
-        Map<String, Object> response = new HashMap<>();
-        response.put("message", "Promo code fetched successfully");
-        response.put("data", DPService.getPromotionByCode(promoCode));
-        return response;
+    public DiscountDTO getPromotion(@PathVariable String promoCode) {
+        return discountService.getPromotionByCode(promoCode);
     }
 
-    // Buat promo baru
-    @PostMapping
-    public Map<String, Object> createPromotion(@RequestBody DiscountDTO dto) {
-        Map<String, Object> response = new HashMap<>();
-        response.put("message", "Promo code created successfully");
-        response.put("data", DPService.createPromotion(dto));
-        return response;
-    }
-
-    // Update promo berdasarkan kode
-    @PutMapping("/{promoCode}")
-    public Map<String, Object> updatePromotion(@PathVariable String promoCode, @RequestBody DiscountDTO dto) {
-        Map<String, Object> response = new HashMap<>();
-        response.put("message", "Promo code updated successfully");
-        response.put("data", DPService.updatePromotion(promoCode, dto));
-        return response;
-    }
-
-    // Hapus promo berdasarkan kode
-    @DeleteMapping("/{promoCode}")
-    public Map<String, String> deletePromotion(@PathVariable String promoCode) {
-        return DPService.deletePromotion(promoCode);
-    }
-
-    // Ambil semua promo
+    // Publik: hanya promo yang masih berlaku
     @GetMapping
-    public Map<String, Object> getAllPromotions() {
-        Map<String, Object> response = new HashMap<>();
-        response.put("message", "Promo codes fetched successfully");
-        response.put("data", DPService.getAllPromotions());
-        return response;
+    public List<DiscountDTO> getAllPromotions() {
+        return discountService.listPublicActive();
     }
 
-    // Gunakan promo berdasarkan kode
-    @PostMapping("/use/{promoCode}")
-    public Map<String, String> usePromotion(@PathVariable String promoCode) {   
-        return DPService.usePromotion(promoCode);
+    @PostMapping
+    @PreAuthorize("hasRole('ADMIN')")
+    public DiscountDTO createPromotion(@Valid @RequestBody DiscountDTO dto) {
+        return discountService.createPromotion(dto);
+    }
+
+    @PutMapping("/{promoCode}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public DiscountDTO updatePromotion(@PathVariable String promoCode, @Valid @RequestBody DiscountDTO dto) {
+        return discountService.updatePromotion(promoCode, dto);
+    }
+
+    @DeleteMapping("/{promoCode}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Map<String, String> deletePromotion(@PathVariable String promoCode) {
+        return discountService.deletePromotion(promoCode);
     }
 }

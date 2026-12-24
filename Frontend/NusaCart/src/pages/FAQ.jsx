@@ -17,15 +17,15 @@ const FAQ = () => {
             questions: [
                 {
                     question: "Apa itu NusaCart?",
-                    answer: "NusaCart adalah marketplace online yang menghubungkan pembeli dan penjual di seluruh Indonesia. Kami menyediakan platform yang aman dan mudah digunakan untuk berbelanja berbagai produk lokal dan internasional."
+                    answer: "NusaCart adalah marketplace yang mempertemukan pembeli dengan toko-toko lokal. Anda bisa menelusuri produk, berbelanja dari beberapa toko sekaligus, dan mengobrol dengan penjual."
                 },
                 {
                     question: "Bagaimana cara mendaftar di NusaCart?",
-                    answer: "Anda dapat mendaftar dengan mengklik tombol 'Masuk / Daftar' di bagian atas halaman atau di footer. Isi formulir pendaftaran dengan email dan password, atau daftar menggunakan akun Google atau Facebook."
+                    answer: "Klik 'Masuk / Daftar', lalu isi formulir pendaftaran. Kami mengirim kode verifikasi 6 digit ke nomor WhatsApp Anda; masukkan kode itu untuk mengaktifkan akun."
                 },
                 {
                     question: "Apakah gratis untuk berbelanja di NusaCart?",
-                    answer: "Ya, mendaftar dan browsing produk di NusaCart sepenuhnya gratis. Anda hanya perlu membayar untuk produk yang Anda beli dan biaya pengiriman yang berlaku."
+                    answer: "Mendaftar dan menelusuri produk gratis. Anda hanya membayar harga produk sesuai pesanan. Biaya pengiriman tidak dihitung oleh platform, jadi tanyakan kepada penjual melalui chat sebelum membayar."
                 }
             ]
         },
@@ -34,16 +34,20 @@ const FAQ = () => {
             icon: <LuShoppingBag className="w-5 h-5" />,
             questions: [
                 {
-                    question: "Metode pembayaran apa saja yang tersedia?",
-                    answer: "Kami menerima berbagai metode pembayaran termasuk transfer bank, kartu kredit/debit, e-wallet (GoPay, OVO, DANA), dan cicilan 0% untuk pembelian tertentu."
+                    question: "Bagaimana cara membayar?",
+                    answer: "Pembayaran lewat transfer bank manual. Setelah checkout, transfer sesuai jumlah dan rekening yang tertera di halaman pembayaran, lalu tekan 'Saya Sudah Bayar'. Penjual akan memeriksa dan mengonfirmasi pembayaran Anda. Kami tidak menyediakan bayar di tempat (COD), kartu kredit, atau e-wallet."
+                },
+                {
+                    question: "Berapa lama batas waktu pembayaran?",
+                    answer: "Pesanan yang belum dibayar otomatis dibatalkan setelah 24 jam, dan stok dikembalikan. Batas waktunya tertera di halaman pembayaran dan riwayat pesanan."
                 },
                 {
                     question: "Bagaimana cara membatalkan pesanan?",
-                    answer: "Anda dapat membatalkan pesanan melalui halaman 'Pesanan Saya' selama pesanan belum diproses oleh penjual. Setelah diproses, hubungi customer service untuk bantuan pembatalan."
+                    answer: "Dari halaman 'Pesanan Saya', Anda dapat membatalkan pesanan yang belum Anda tandai sudah dibayar. Jika pembayaran sudah ditandai atau dikonfirmasi, hubungi penjual melalui chat; pembatalan dilakukan oleh penjual, dan pengembalian dana dilakukan langsung oleh penjual."
                 },
                 {
                     question: "Apakah ada minimum pembelian?",
-                    answer: "Tidak ada minimum pembelian untuk berbelanja di NusaCart. Namun, beberapa penjual mungkin memiliki minimum order tersendiri yang akan ditampilkan di halaman produk."
+                    answer: "NusaCart tidak menetapkan minimum pembelian. Beberapa kode promo punya syarat minimal belanja yang tertera pada detail promo."
                 }
             ]
         },
@@ -52,52 +56,34 @@ const FAQ = () => {
             icon: <LuSendHorizontal className="w-5 h-5" />,
             questions: [
                 {
-                    question: "Berapa lama waktu pengiriman?",
-                    answer: "Waktu pengiriman bervariasi tergantung lokasi dan jenis pengiriman yang dipilih. Umumnya 1-3 hari untuk dalam kota, 3-7 hari untuk antar provinsi. Pengiriman ekspres tersedia untuk pengiriman lebih cepat."
+                    question: "Berapa ongkos kirimnya?",
+                    answer: "Platform tidak menghitung ongkos kirim dan tidak ada program gratis ongkir. Sepakati biaya dan kurir dengan penjual melalui chat sebelum membayar."
                 },
                 {
                     question: "Bagaimana cara melacak pesanan?",
-                    answer: "Setelah pesanan dikirim, Anda akan mendapat nomor resi yang dapat digunakan untuk melacak paket di halaman 'Pesanan Saya' atau langsung di website kurir yang bersangkutan."
+                    answer: "Setelah penjual mengirim pesanan, kurir dan nomor resi muncul di halaman 'Pesanan Saya' beserta riwayat status pesanan. Anda dapat memakai nomor resi di situs kurir terkait."
                 },
                 {
-                    question: "Apakah ada gratis ongkir?",
-                    answer: "Ya, kami sering mengadakan promo gratis ongkir untuk pembelian minimal tertentu atau untuk daerah tertentu. Pantau terus halaman utama untuk penawaran terbaru."
+                    question: "Bagaimana setelah barang sampai?",
+                    answer: "Setelah status pesanan Dikirim atau Sampai Tujuan, tekan 'Pesanan Diterima' untuk menyelesaikan pesanan. Ulasan produk hanya dapat ditulis setelah pesanan selesai."
                 }
             ]
         },
         {
-            category: "Keamanan & Garansi",
-            icon: <LuShield className="w-5 h-5" />,
-            questions: [
-                {
-                    question: "Apakah transaksi di NusaCart aman?",
-                    answer: "Ya, semua transaksi dilindungi dengan enkripsi SSL dan sistem escrow. Uang Anda akan disimpan aman sampai pesanan diterima dan dikonfirmasi."
-                },
-                {
-                    question: "Bagaimana jika produk tidak sesuai?",
-                    answer: "Kami memiliki kebijakan pengembalian barang. Jika produk tidak sesuai deskripsi atau rusak, Anda dapat mengajukan komplain dalam 7 hari setelah barang diterima."
-                },
-                {
-                    question: "Apakah ada garansi untuk produk elektronik?",
-                    answer: "Garansi tergantung pada kebijakan masing-masing penjual dan brand. Informasi garansi akan tercantum di halaman produk. Kami juga menyediakan perlindungan pembeli untuk klaim garansi."
-                }
-            ]
-        },
-        {
-            category: "Pengembalian & Refund",
+            category: "Chat, Ulasan & Promo",
             icon: <LuHeart className="w-5 h-5" />,
             questions: [
                 {
-                    question: "Bagaimana cara mengembalikan barang?",
-                    answer: "Masuk ke halaman 'Pesanan Saya', pilih pesanan yang ingin dikembalikan, klik 'Ajukan Pengembalian', upload foto dan alasan pengembalian, lalu tunggu persetujuan dari penjual."
+                    question: "Apakah chat dengan penjual berlangsung real-time?",
+                    answer: "Chat dimuat ulang secara berkala, bukan real-time, sehingga balasan bisa muncul dengan jeda beberapa detik."
                 },
                 {
-                    question: "Berapa lama proses refund?",
-                    answer: "Setelah pengembalian disetujui dan barang diterima penjual, refund akan diproses dalam 3-5 hari kerja ke rekening atau metode pembayaran asal."
+                    question: "Bagaimana memakai kode promo?",
+                    answer: "Lihat kode yang berlaku di halaman Promo, salin, lalu masukkan saat checkout. Kode punya masa berlaku, kuota, dan bisa punya syarat minimal belanja."
                 },
                 {
-                    question: "Siapa yang menanggung ongkos kirim pengembalian?",
-                    answer: "Jika produk cacat atau tidak sesuai deskripsi, ongkos kirim ditanggung penjual. Jika pengembalian karena alasan pribadi pembeli, ongkos kirim ditanggung pembeli."
+                    question: "Bagaimana jika produk tidak sesuai?",
+                    answer: "Hubungi penjual melalui chat dan jelaskan masalahnya. NusaCart belum menyediakan fitur pengajuan pengembalian barang di dalam aplikasi, jadi penyelesaiannya dilakukan bersama penjual. Jika buntu, hubungi kami lewat halaman Kontak."
                 }
             ]
         }
@@ -108,25 +94,25 @@ const FAQ = () => {
             <div className="max-w-4xl mx-auto px-4">
                 {/* Header */}
                 <div className="text-center mb-12">
-                    <div className="inline-flex items-center justify-center w-16 h-16 bg-red-100 rounded-full mb-4">
-                        <LuUser className="w-8 h-8 text-red-600" />
+                    <div className="inline-flex items-center justify-center w-16 h-16 bg-brand-100 rounded-full mb-4">
+                        <LuUser className="w-8 h-8 text-brand-600" />
                     </div>
-                    <h1 className="text-4xl font-bold text-gray-900 mb-4">Frequently Asked Questions</h1>
+                    <h1 className="text-4xl font-bold text-gray-900 mb-4">Pertanyaan yang Sering Diajukan</h1>
                     <p className="text-xl text-gray-600 max-w-2xl mx-auto">
                         Temukan jawaban untuk pertanyaan yang sering diajukan tentang NusaCart
                     </p>
                 </div>
 
                 {/* Contact CTA */}
-                <div className="bg-gradient-to-r from-red-600 to-red-700 rounded-2xl p-6 mb-12 text-white">
+                <div className="bg-gradient-to-r from-brand-600 to-brand-700 rounded-2xl p-6 mb-12 text-white">
                     <div className="flex flex-col md:flex-row items-center justify-between">
                         <div>
                             <h3 className="text-xl font-semibold mb-2">Tidak menemukan jawaban yang dicari?</h3>
-                            <p className="text-red-100">Tim customer service kami siap membantu Anda 24/7</p>
+                            <p className="text-white">Hubungi kami lewat email atau WhatsApp.</p>
                         </div>
                         <button 
                             onClick={() => navigate('/kontak')}
-                            className="mt-4 md:mt-0 bg-white text-red-600 px-6 py-3 rounded-xl font-semibold hover:bg-gray-100 transition-colors"
+                            className="mt-4 md:mt-0 bg-white text-brand-600 px-6 py-3 rounded-xl font-semibold hover:bg-gray-100 transition-colors"
                         >
                             Hubungi Kami
                         </button>
@@ -139,7 +125,7 @@ const FAQ = () => {
                         <div key={categoryIndex} className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
                             <div className="bg-gray-50 px-6 py-4 border-b border-gray-200">
                                 <div className="flex items-center gap-3">
-                                    <div className="w-10 h-10 bg-red-100 rounded-full flex items-center justify-center">
+                                    <div className="w-10 h-10 bg-brand-100 rounded-full flex items-center justify-center">
                                         {category.icon}
                                     </div>
                                     <h2 className="text-xl font-semibold text-gray-900">{category.category}</h2>
@@ -154,15 +140,19 @@ const FAQ = () => {
                                     return (
                                         <div key={questionIndex}>
                                             <button
+                                                type="button"
+                                                id={`faq-button-${globalIndex}`}
+                                                aria-expanded={isOpen}
+                                                aria-controls={`faq-panel-${globalIndex}`}
                                                 onClick={() => toggleFAQ(globalIndex)}
-                                                className="w-full px-6 py-5 text-left hover:bg-gray-50 transition-colors focus:outline-none focus:bg-gray-50"
+                                                className="w-full px-6 py-5 text-left hover:bg-gray-50 transition-colors focus:bg-gray-50"
                                             >
                                                 <div className="flex items-center justify-between">
-                                                    <h3 className="text-lg font-medium text-gray-900 pr-4">
+                                                    <span className="block text-lg font-medium text-gray-900 pr-4">
                                                         {item.question}
-                                                    </h3>
+                                                    </span>
                                                     <div className="flex-shrink-0">
-                                                        <span className="text-gray-500 text-xl">
+                                                        <span aria-hidden="true" className="text-gray-500 text-xl">
                                                             {isOpen ? "▲" : "▼"}
                                                         </span>
                                                     </div>
@@ -170,8 +160,8 @@ const FAQ = () => {
                                             </button>
                                             
                                             {isOpen && (
-                                                <div className="px-6 pb-5">
-                                                    <div className="border-l-4 border-red-200 pl-4">
+                                                <div id={`faq-panel-${globalIndex}`} role="region" aria-labelledby={`faq-button-${globalIndex}`} className="px-6 pb-5">
+                                                    <div className="border-l-4 border-brand-200 pl-4">
                                                         <p className="text-gray-700 leading-relaxed">
                                                             {item.answer}
                                                         </p>
@@ -190,14 +180,14 @@ const FAQ = () => {
                 <div className="mt-12 text-center bg-white rounded-2xl p-8 shadow-sm border border-gray-200">
                     <h3 className="text-2xl font-semibold text-gray-900 mb-4">Masih butuh bantuan?</h3>
                     <p className="text-gray-600 mb-6">
-                        Tim support kami tersedia untuk membantu Anda dengan pertanyaan apapun
+                        Kirim email atau chat WhatsApp, dan kami akan membantu secepatnya.
                     </p>
                     <div className="flex flex-col sm:flex-row gap-4 justify-center">
                         <button 
                             onClick={() => navigate('/kontak')}
-                            className="bg-red-600 text-white px-6 py-3 rounded-xl font-semibold hover:bg-red-700 transition-colors"
+                            className="bg-brand-600 text-white px-6 py-3 rounded-xl font-semibold hover:bg-brand-700 transition-colors"
                         >
-                            Hubungi Customer Service
+                            Hubungi Kami
                         </button>
                         <button 
                             onClick={() => navigate('/')}

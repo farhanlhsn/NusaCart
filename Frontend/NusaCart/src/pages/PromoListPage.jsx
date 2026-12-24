@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
-import api from "../services/api";
-import { useNavigate } from "react-router-dom";
+import { discountAPI, getErrorMessage, unwrap } from "../services/api";
+import { Link } from "react-router-dom";
+import notify from "../lib/notify";
 
 const StatusBadge = ({ isValid }) => {
   const baseClasses = "px-2.5 py-0.5 text-xs font-semibold rounded-full inline-block";
@@ -12,7 +13,7 @@ const StatusBadge = ({ isValid }) => {
     );
   }
   return (
-    <span className={`${baseClasses} bg-red-100 text-red-800`}>
+    <span className={`${baseClasses} bg-brand-100 text-brand-800`}>
       Tidak Aktif
     </span>
   );
@@ -49,17 +50,17 @@ const SkeletonRow = () => (
  * @param {{ message: string }} props
  */
 const ErrorMessage = ({ message }) => (
-  <div className="bg-red-50 border-l-4 border-red-400 p-4" role="alert">
+  <div className="bg-brand-50 border-l-4 border-brand-400 p-4" role="alert">
     <div className="flex">
       <div className="py-1">
         {/* SVG Icon for alert */}
-        <svg className="h-6 w-6 text-red-400 mr-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <svg className="h-6 w-6 text-brand-400 mr-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
         </svg>
       </div>
       <div>
-        <p className="font-bold text-red-800">Terjadi Kesalahan</p>
-        <p className="text-sm text-red-700">{message}</p>
+        <p className="font-bold text-brand-800">Terjadi Kesalahan</p>
+        <p className="text-sm text-brand-700">{message}</p>
       </div>
     </div>
   </div>
@@ -68,27 +69,32 @@ const ErrorMessage = ({ message }) => (
 
 // --- Main Component (Komponen Utama) ---
 
+const endTime = (promo) => (promo.validUntil ? new Date(promo.validUntil).getTime() : Infinity);
+
+/** Hanya promo yang masih berlaku, yang berakhir paling dekat di atas (tanpa tanggal akhir di paling bawah). */
+function activePromosByExpiry(promos) {
+  const now = Date.now();
+  return promos
+    .filter((promo) => promo.valid !== false && endTime(promo) >= now)
+    .sort((a, b) => endTime(a) - endTime(b));
+}
+
 export default function PromoListPage() {
   const [promos, setPromos] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [copiedCode, setCopiedCode] = useState(null);
-  const navigate = useNavigate();
 
   useEffect(() => {
     const fetchPromos = async () => {
       setLoading(true);
       setError(null);
       try {
-        const res = await api.get("/api/discounts");
-        const sortedPromos = [...(res.data.data || [])].sort((a, b) => {
-          const dateA = new Date(a.validUntil).getTime();
-          const dateB = new Date(b.validUntil).getTime();
-          return dateA - dateB;
-        });
-        setPromos(sortedPromos);
+        // GET /api/discounts mengembalikan array biasa (bukan amplop {status, data}); unwrap menangani keduanya.
+        const list = unwrap(await discountAPI.list());
+        setPromos(activePromosByExpiry(Array.isArray(list) ? list : []));
       } catch (err) {
-        setError(err.response?.data?.message || "Gagal memuat daftar promo.");
+        setError(getErrorMessage(err, "Gagal memuat daftar promo."));
       } finally {
         setLoading(false);
       }
@@ -96,12 +102,17 @@ export default function PromoListPage() {
     fetchPromos();
   }, []);
 
-  const handleCopy = (promoCode) => {
-    navigator.clipboard.writeText(promoCode);
-    setCopiedCode(promoCode);
-    setTimeout(() => setCopiedCode(null), 2000); // Reset afrer 2 seconds
+  const handleCopy = async (promoCode) => {
+    try {
+      await navigator.clipboard.writeText(promoCode);
+      setCopiedCode(promoCode);
+      notify.success(`Kode ${promoCode} disalin.`);
+      setTimeout(() => setCopiedCode(null), 2000);
+    } catch {
+      notify.error("Tidak dapat menyalin kode. Salin secara manual.");
+    }
   };
-  
+
   const formatDate = (dateString) => {
     if (!dateString) return "-";
     return new Date(dateString).toLocaleDateString("id-ID", {
@@ -120,7 +131,7 @@ export default function PromoListPage() {
       return (
         <tr>
           <td colSpan={6} className="text-center py-10 text-gray-500">
-            <p className="text-lg">Belum ada promo yang tersedia.</p>
+            <p className="text-lg">Belum ada promo yang berlaku.</p>
             <p className="text-sm">Silakan cek kembali nanti.</p>
           </td>
         </tr>
@@ -131,11 +142,13 @@ export default function PromoListPage() {
       <tr key={promo.promoCode} className="hover:bg-gray-50 transition-colors">
         <td className="p-4 border-b border-gray-200">
           <div className="flex items-center space-x-2">
-            <span className="font-mono text-indigo-600 font-semibold">{promo.promoCode}</span>
+            <span className="font-mono text-brand-700 font-semibold">{promo.promoCode}</span>
             <button
+              type="button"
               onClick={() => handleCopy(promo.promoCode)}
-              className="p-1 rounded-md hover:bg-gray-200 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+              className="p-1 rounded-md hover:bg-gray-200"
               title="Salin kode"
+              aria-label={`Salin kode ${promo.promoCode}`}
             >
               {copiedCode === promo.promoCode ? (
                 // Checkmark Icon
@@ -168,14 +181,9 @@ export default function PromoListPage() {
         {/* Breadcrumb */}
         <div className="px-6 py-4 border-b border-gray-200">
           <div className="flex items-center space-x-2 text-sm text-gray-600">
-            <button 
-              onClick={() => navigate('/')} 
-              className="hover:text-red-600 cursor-pointer transition-colors"
-            >
-              Beranda
-            </button>
-            <span>|</span>
-            <span className="text-red-600 font-medium">Promo</span>
+            <Link to="/" className="hover:text-brand-600 transition-colors">Beranda</Link>
+            <span aria-hidden="true">|</span>
+            <span aria-current="page" className="text-brand-600 font-medium">Promo</span>
           </div>
         </div>
         <div className="p-6">

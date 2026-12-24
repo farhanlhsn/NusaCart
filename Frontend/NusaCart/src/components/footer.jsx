@@ -1,167 +1,134 @@
-import React from "react"
+import React from "react";
+import { Link } from "react-router-dom";
 import { FaInstagram, FaTwitter, FaFacebook, FaYoutube, FaEnvelope, FaPhone, FaMapMarkerAlt } from "react-icons/fa";
-import { LuSendHorizontal, LuShoppingBag, LuHeart, LuUser } from "react-icons/lu";
+import { LuShoppingBag, LuHeart, LuUser } from "react-icons/lu";
 import NusaCartLogo from "../assets/NusaCartLogo.svg";
 import NusaCartTitle from "../assets/NusaCartTitle.svg";
-import { useNavigate } from "react-router-dom";
+import { CONTACT, SOCIALS, phoneHref } from "../config";
+import useAuthStore from "../stores/authStore";
+
+const LINK_CLASS = "flex w-full items-center gap-3 text-left text-white/90 transition-all duration-200 hover:translate-x-1 hover:text-white";
+const SOCIAL_CLASS = "flex h-10 w-10 items-center justify-center rounded-full bg-white/20 backdrop-blur-sm transition-all duration-200 hover:scale-110 hover:bg-white/30";
+
+const SOCIAL_ICONS = { instagram: FaInstagram, twitter: FaTwitter, facebook: FaFacebook, youtube: FaYoutube };
 
 export default function Footer() {
-    const navigate = useNavigate();
-    
-    const handleNewsletterSubmit = (e) => {
-        e.preventDefault();
-        const email = e.target.email.value;
-        if (email) {
-            alert(`Newsletter subscription: ${email}`);
-            e.target.email.value = '';
-        }
-    };
-
-    return(
-        <div className="bg-gradient-to-br from-[#E64646] via-[#DC3545] to-[#C82333] text-white relative overflow-hidden">
-            {/* Decorative background elements */}
-            <div className="absolute inset-0 opacity-10">
-                <div className="absolute top-0 left-0 w-96 h-96 bg-white rounded-full blur-3xl -translate-x-1/2 -translate-y-1/2"></div>
-                <div className="absolute bottom-0 right-0 w-80 h-80 bg-white rounded-full blur-3xl translate-x-1/2 translate-y-1/2"></div>
+    const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+    const telHref = phoneHref(CONTACT);
+    return (
+        <footer className="relative overflow-hidden bg-gradient-to-br from-brand-600 via-brand-700 to-brand-800 text-white">
+            <div className="absolute inset-0 opacity-10" aria-hidden="true">
+                <div className="absolute left-0 top-0 h-96 w-96 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white blur-3xl"></div>
+                <div className="absolute bottom-0 right-0 h-80 w-80 translate-x-1/2 translate-y-1/2 rounded-full bg-white blur-3xl"></div>
             </div>
-            
-            <div className="relative z-10 max-w-7xl mx-auto px-4 py-12 md:py-16">
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8 md:gap-12">
-                    {/* Newsletter Section */}
+
+            <div className="relative z-10 mx-auto max-w-7xl px-4 py-12 md:py-16">
+                <div className="grid grid-cols-1 gap-8 md:grid-cols-2 md:gap-12 lg:grid-cols-4">
+                    {/* Tentang singkat */}
                     <div className="lg:col-span-2">
-                        <div className="bg-white/10 backdrop-blur-sm rounded-2xl p-6 border border-white/20">
-                            <div className="flex items-center gap-3 mb-4">
-                                <div className="w-10 h-10 bg-white/20 rounded-full flex items-center justify-center">
-                                    <FaEnvelope className="w-5 h-5" />
-                                </div>
-                                <div>
-                                    <img src={NusaCartTitle} alt="NusaCart" className="h-6 w-auto filter brightness-0 invert" />
-                                    <p className="text-white/80 text-sm">Stay Connected</p>
-                                </div>
-                            </div>
-                            <h3 className="text-lg font-semibold mb-2">Subscribe to Our Newsletter</h3>
-                            <p className="text-white/80 text-sm mb-4">Get 10% off your first order and stay updated with our latest offers!</p>
-                            <form onSubmit={handleNewsletterSubmit} className="relative">
-                                <input 
-                                    type="email" 
-                                    name="email"
-                                    placeholder="Enter your email address" 
-                                    className="w-full px-4 py-3 rounded-xl bg-white/20 backdrop-blur-sm border border-white/30 placeholder-white/60 text-white text-sm focus:outline-none focus:ring-2 focus:ring-white/50 focus:border-transparent"
-                                    required
-                                />
-                                <button type="submit" className="absolute right-2 top-1/2 -translate-y-1/2 bg-white/20 hover:bg-white/30 rounded-lg p-2 transition-colors">
-                                    <LuSendHorizontal className="w-5 h-5" />
-                                </button>
-                            </form>
+                        <div className="rounded-2xl border border-white/20 bg-white/10 p-6 backdrop-blur-sm">
+                            <img src={NusaCartTitle} alt="NusaCart" className="mb-4 h-6 w-auto brightness-0 invert" />
+                            <h2 className="mb-2 text-lg font-semibold">Belanja dari toko-toko di seluruh Indonesia</h2>
+                            <p className="mb-4 text-sm text-white/90">
+                                Pembayaran lewat transfer bank dan dikonfirmasi langsung oleh penjual. Ada pertanyaan sebelum membeli? Chat penjual atau hubungi kami.
+                            </p>
+                            {CONTACT.email && (
+                                <a href={`mailto:${CONTACT.email}`} className="inline-flex items-center gap-2 rounded-xl bg-white/20 px-4 py-2 text-sm font-medium hover:bg-white/30">
+                                    <FaEnvelope className="h-4 w-4" aria-hidden="true" />
+                                    {CONTACT.email}
+                                </a>
+                            )}
                         </div>
                     </div>
 
-                    {/* Quick Links */}
-                    <div>
-                        <h2 className="text-xl font-bold mb-6 flex items-center gap-2">
-                            <div className="w-1 h-6 bg-white rounded-full"></div>
-                            Quick Links
+                    {/* Tautan cepat */}
+                    <nav aria-label="Tautan cepat">
+                        <h2 className="mb-6 flex items-center gap-2 text-xl font-bold">
+                            <span className="h-6 w-1 rounded-full bg-white" aria-hidden="true"></span>
+                            Tautan Cepat
                         </h2>
-                        <div className="space-y-3">
-                            <button className="flex items-center gap-3 text-white/80 hover:text-white hover:translate-x-1 transition-all duration-200 group w-full text-left">
-                                <LuShoppingBag className="w-4 h-4 group-hover:scale-110 transition-transform" />
-                                <span>Toko</span>
-                            </button>
-                            <button onClick={() => navigate('/wishlist')} className="flex items-center gap-3 text-white/80 hover:text-white hover:translate-x-1 transition-all duration-200 group w-full text-left">
-                                <LuHeart className="w-4 h-4 group-hover:scale-110 transition-transform" />
-                                <span>Wishlist</span>
-                            </button>
-                            <button onClick={() => navigate('/profile')} className="flex items-center gap-3 text-white/80 hover:text-white hover:translate-x-1 transition-all duration-200 group w-full text-left">
-                                <LuUser className="w-4 h-4 group-hover:scale-110 transition-transform" />
-                                <span>Akun Saya</span>
-                            </button>
-                            <button onClick={() => navigate('/cart')} className="flex items-center gap-3 text-white/80 hover:text-white hover:translate-x-1 transition-all duration-200 w-full text-left">
-                                <span>Keranjang</span>
-                            </button>
-                            <button onClick={() => navigate('/login')} className="flex items-center gap-3 text-white/80 hover:text-white hover:translate-x-1 transition-all duration-200 w-full text-left">
-                                <span>Masuk / Daftar</span>
-                            </button>
-                        </div>
-                    </div>
+                        <ul className="space-y-3">
+                            <li><Link to="/products" className={LINK_CLASS}><LuShoppingBag className="h-4 w-4" aria-hidden="true" /><span>Toko</span></Link></li>
+                            <li><Link to="/wishlist" className={LINK_CLASS}><LuHeart className="h-4 w-4" aria-hidden="true" /><span>Wishlist</span></Link></li>
+                            <li><Link to="/profile" className={LINK_CLASS}><LuUser className="h-4 w-4" aria-hidden="true" /><span>Akun Saya</span></Link></li>
+                            <li><Link to="/cart" className={LINK_CLASS}><span>Keranjang</span></Link></li>
+                            {!isAuthenticated && (
+                                <li><Link to="/login" className={LINK_CLASS}><span>Masuk / Daftar</span></Link></li>
+                            )}
+                        </ul>
+                    </nav>
 
-                    {/* Support & Contact */}
+                    {/* Bantuan & kontak */}
                     <div>
-                        <h2 className="text-xl font-bold mb-6 flex items-center gap-2">
-                            <div className="w-1 h-6 bg-white rounded-full"></div>
-                            Support
-                        </h2>
-                        <div className="space-y-3">
-                            <button onClick={() => navigate('/faq')} className="flex items-center gap-3 text-white/80 hover:text-white hover:translate-x-1 transition-all duration-200 w-full text-left">
-                                <span>FAQ</span>
-                            </button>
-                            <button onClick={() => navigate('/kontak')} className="flex items-center gap-3 text-white/80 hover:text-white hover:translate-x-1 transition-all duration-200 w-full text-left">
-                                <span>Contact Us</span>
-                            </button>
-                            <button onClick={() => navigate('/terms')} className="flex items-center gap-3 text-white/80 hover:text-white hover:translate-x-1 transition-all duration-200 w-full text-left">
-                                <span>Terms of Use</span>
-                            </button>
-                            <button onClick={() => navigate('/privacy')} className="flex items-center gap-3 text-white/80 hover:text-white hover:translate-x-1 transition-all duration-200 w-full text-left">
-                                <span>Privacy Policy</span>
-                            </button>
-                        </div>
-                        
-                        {/* Contact Info */}
-                        <div className="mt-8 space-y-2">
-                            <div className="flex items-center gap-3 text-white/80 text-sm">
-                                <FaPhone className="w-4 h-4" />
-                                <span>+62 812 3456 7890</span>
+                        <nav aria-label="Bantuan">
+                            <h2 className="mb-6 flex items-center gap-2 text-xl font-bold">
+                                <span className="h-6 w-1 rounded-full bg-white" aria-hidden="true"></span>
+                                Bantuan
+                            </h2>
+                            <ul className="space-y-3">
+                                <li><Link to="/faq" className={LINK_CLASS}><span>FAQ</span></Link></li>
+                                <li><Link to="/kontak" className={LINK_CLASS}><span>Hubungi Kami</span></Link></li>
+                                <li><Link to="/terms" className={LINK_CLASS}><span>Syarat dan Ketentuan</span></Link></li>
+                                <li><Link to="/privacy" className={LINK_CLASS}><span>Kebijakan Privasi</span></Link></li>
+                            </ul>
+                        </nav>
+
+                        {(CONTACT.phoneDisplay || CONTACT.address) && (
+                            <div className="mt-8 space-y-2 text-sm text-white/90">
+                                {CONTACT.phoneDisplay && (telHref ? (
+                                    <a href={telHref} className="flex items-center gap-3 hover:text-white">
+                                        <FaPhone className="h-4 w-4" aria-hidden="true" />
+                                        <span>{CONTACT.phoneDisplay}</span>
+                                    </a>
+                                ) : (
+                                    <div className="flex items-center gap-3">
+                                        <FaPhone className="h-4 w-4" aria-hidden="true" />
+                                        <span>{CONTACT.phoneDisplay}</span>
+                                    </div>
+                                ))}
+                                {CONTACT.address && (
+                                    <div className="flex items-center gap-3">
+                                        <FaMapMarkerAlt className="h-4 w-4" aria-hidden="true" />
+                                        <span>{CONTACT.address}</span>
+                                    </div>
+                                )}
                             </div>
-                            <div className="flex items-center gap-3 text-white/80 text-sm">
-                                <FaMapMarkerAlt className="w-4 h-4" />
-                                <span>Bandung, Indonesia</span>
-                            </div>
-                        </div>
+                        )}
                     </div>
                 </div>
 
-                {/* Bottom Section */}
-                <div className="mt-12 pt-8 border-t border-white/20">
-                    <div className="flex flex-col md:flex-row items-center justify-between gap-6">
-                        {/* Logo */}
+                <div className="mt-12 border-t border-white/20 pt-8">
+                    <div className="flex flex-col items-center justify-between gap-6 md:flex-row">
                         <div className="flex items-center gap-4">
-                            <div className="w-12 h-12 bg-white/60 rounded-full flex items-center justify-center backdrop-blur-sm">
-                                <img src={NusaCartLogo} alt="NusaCart Logo" className="w-8 h-8" />
+                            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white/60 backdrop-blur-sm">
+                                <img loading="lazy" src={NusaCartLogo} alt="" className="h-8 w-8" />
                             </div>
                             <div>
-                                <img src={NusaCartTitle} alt="NusaCart" className="h-6 w-auto filter brightness-0 invert" />
-                                <p className="text-white/60 text-sm">Your Trusted Marketplace</p>
+                                <img loading="lazy" src={NusaCartTitle} alt="NusaCart" className="h-6 w-auto brightness-0 invert" />
+                                <p className="text-sm text-white/90">Marketplace tepercaya</p>
                             </div>
                         </div>
 
-                        {/* Social Media */}
-                        <div className="flex items-center gap-4">
-                            <span className="text-white/60 text-sm mr-2">Follow us:</span>
-                            <a href="https://instagram.com/nusacart" target="_blank" rel="noopener noreferrer" 
-                               className="w-10 h-10 bg-white/20 hover:bg-white/30 rounded-full flex items-center justify-center transition-all duration-200 hover:scale-110 backdrop-blur-sm">
-                                <FaInstagram className="w-5 h-5" />
-                            </a>
-                            <a href="https://twitter.com/nusacart" target="_blank" rel="noopener noreferrer" 
-                               className="w-10 h-10 bg-white/20 hover:bg-white/30 rounded-full flex items-center justify-center transition-all duration-200 hover:scale-110 backdrop-blur-sm">
-                                <FaTwitter className="w-5 h-5" />
-                            </a>
-                            <a href="https://facebook.com/nusacart" target="_blank" rel="noopener noreferrer" 
-                               className="w-10 h-10 bg-white/20 hover:bg-white/30 rounded-full flex items-center justify-center transition-all duration-200 hover:scale-110 backdrop-blur-sm">
-                                <FaFacebook className="w-5 h-5" />
-                            </a>
-                            <a href="https://youtube.com/nusacart" target="_blank" rel="noopener noreferrer" 
-                               className="w-10 h-10 bg-white/20 hover:bg-white/30 rounded-full flex items-center justify-center transition-all duration-200 hover:scale-110 backdrop-blur-sm">
-                                <FaYoutube className="w-5 h-5" />
-                            </a>
-                        </div>
+                        {SOCIALS.length > 0 && (
+                            <div className="flex items-center gap-4">
+                                <span className="mr-2 text-sm text-white/90">Ikuti kami:</span>
+                                {SOCIALS.map((social) => {
+                                    const Icon = SOCIAL_ICONS[social.key];
+                                    return (
+                                        <a key={social.key} href={social.href} target="_blank" rel="noopener noreferrer" aria-label={social.label} className={SOCIAL_CLASS}>
+                                            <Icon className="h-5 w-5" aria-hidden="true" />
+                                        </a>
+                                    );
+                                })}
+                            </div>
+                        )}
 
-                        {/* Copyright */}
                         <div className="text-center md:text-right">
-                            <p className="text-white/60 text-sm">© 2025 NusaCart. All rights reserved.</p>
-                            <p className="text-white/40 text-xs mt-1">Made with ❤️ in Indonesia</p>
+                            <p className="text-sm text-white/90">© {new Date().getFullYear()} NusaCart. Hak cipta dilindungi.</p>
                         </div>
                     </div>
                 </div>
             </div>
-        </div>
+        </footer>
     )
 }

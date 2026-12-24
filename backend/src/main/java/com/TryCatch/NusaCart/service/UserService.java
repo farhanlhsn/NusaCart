@@ -1,27 +1,44 @@
 package com.TryCatch.NusaCart.service;
 
-import java.util.Optional;
+import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
-import java.util.Random;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.http.HttpEntity;     
-import org.springframework.http.HttpHeaders;    
-import org.springframework.http.HttpMethod;     
-import org.springframework.http.MediaType;      
-import org.springframework.http.ResponseEntity; 
-import org.springframework.web.client.RestTemplate; 
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.util.StringUtils;
+
 import com.TryCatch.NusaCart.dto.ForgetPasswordDTO;
+import com.TryCatch.NusaCart.dto.ProfileOTPRequestDTO;
+import com.TryCatch.NusaCart.dto.ProfileOTPVerifyDTO;
+import com.TryCatch.NusaCart.dto.ResetPasswordDTO;
 import com.TryCatch.NusaCart.dto.UserUpdateDTO;
+import com.TryCatch.NusaCart.dto.VerifyResetOtpDTO;
+import com.TryCatch.NusaCart.entity.OtpEntity;
 import com.TryCatch.NusaCart.entity.UserEntity;
+import com.TryCatch.NusaCart.enums.OtpPurpose;
+import com.TryCatch.NusaCart.enums.UserRole;
+import com.TryCatch.NusaCart.exception.BusinessRuleException;
+import com.TryCatch.NusaCart.exception.ConflictException;
+import com.TryCatch.NusaCart.exception.ForbiddenException;
+import com.TryCatch.NusaCart.exception.NotFoundException;
+import com.TryCatch.NusaCart.exception.TooManyRequestsException;
+import com.TryCatch.NusaCart.repository.RefreshTokenRepository;
 import com.TryCatch.NusaCart.repository.UserRepository;
-import org.springframework.beans.factory.annotation.Value;
+import com.TryCatch.NusaCart.security.AdminRoleSynchronizer;
+import com.TryCatch.NusaCart.service.otp.OtpService;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import jakarta.transaction.Transactional;
 import lombok.extern.slf4j.Slf4j;
@@ -30,74 +47,54 @@ import lombok.extern.slf4j.Slf4j;
 @Service
 @Slf4j
 public class UserService {
+    public static final String ALREADY_REGISTERED = "Email atau nomor telepon sudah terdaftar.";
+    private static final String INVALID_CODE = "Kode verifikasi salah atau sudah kedaluwarsa.";
+    private static final String INVALID_RESET_TOKEN =
+            "Sesi reset password tidak valid atau sudah kedaluwarsa. Silakan ulangi dari awal.";
+    private static final String FORGET_PASSWORD_MESSAGE =
+            "Jika email terdaftar, kode verifikasi telah dikirim ke WhatsApp yang terhubung dengan akun tersebut.";
+    private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
+
     @Autowired
     UserRepository userRepository;
-    
+
     @Autowired
     PasswordEncoder passwordEncoder;
-    
+
     @Autowired
     ImageUploadService imageUploadService;
 
-    @Value("${whatsapp.api.url}")
-    private String whatsappApiUrl;
-    
-    @Value("${whatsapp.api.username}")
-    private String whatsappApiUsername;
+    @Autowired
+    ImageReferenceService imageReferenceService;
 
-    @Value("${whatsapp.api.password}")
-    private String whatsappApiPassword;
-    
-    // Storage sementara untuk verification codes
-    // ConcurrentHashMap digunakan karena:
-    // 1. Thread-safe: Multiple users bisa change password bersamaan
-    // 2. Performance: Lebih cepat dari synchronized HashMap
-    // 3. Spring Boot: Setiap HTTP request = thread berbeda
-    // Alternative: Redis cache untuk production scale
-    private final Map<String, VerificationData> pendingPasswordChanges = new ConcurrentHashMap<>();
-    private final Map<String, RegistrationVerificationData> pendingRegistrations = new ConcurrentHashMap<>();
-    
-    // Inner class untuk menyimpan data verifikasi sementara
-    private static class VerificationData {
-        private final String newPassword;
-        private final int verificationCode;
-        private final long timestamp;
-        private final String userId;
-        
-        // Constructor untuk forget password (user belum login)
-        public VerificationData(String newPassword, int verificationCode, String userId) {
-            this.newPassword = newPassword;
-            this.verificationCode = verificationCode;
-            this.timestamp = System.currentTimeMillis();
-            this.userId = userId;
+    @Autowired
+    OtpService otpService;
+
+    @Autowired
+    RefreshTokenRepository refreshTokenRepository;
+
+    @Autowired
+    ObjectMapper objectMapper;
+
+    @Autowired
+    AdminRoleSynchronizer adminRoleSynchronizer;
+
+    // Alur OTP sengaja tanpa @Transactional: OtpService.issue/verify menolak dipanggil di dalam
+    // transaksi. Langkah penyimpanan sesudahnya memakai transaksi pendek lewat template ini.
+    @Autowired
+    TransactionTemplate transactionTemplate;
+
+    /**
+     * Data pendaftar yang belum diverifikasi, disimpan sebagai payload token registrasi.
+     * {@code userId} terisi untuk akun lama yang sudah ada di DB tetapi belum terverifikasi.
+     */
+    record PendingRegistration(Integer userId, String name, String email, String passwordHash, String phoneNumber) {
+        PendingRegistration withPhoneNumber(String newPhoneNumber) {
+            return new PendingRegistration(userId, name, email, passwordHash, newPhoneNumber);
         }
-        
-        public String getNewPassword() { return newPassword; }
-        public int getVerificationCode() { return verificationCode; }
-        public String getUserId() { return userId; }
-        public boolean isExpired() { 
-            // Expired after 5 minutes
-            return System.currentTimeMillis() - timestamp > 300000; 
-        }
-    }
-    
-    // Inner class untuk menyimpan data verifikasi registrasi
-    private static class RegistrationVerificationData {
-        private final UserEntity user;
-        private final int verificationCode;
-        private final long timestamp;
-        
-        public RegistrationVerificationData(UserEntity user, int verificationCode) {
-            this.user = user;
-            this.verificationCode = verificationCode;
-            this.timestamp = System.currentTimeMillis();
-        }
-        
-        public UserEntity getUser() { return user; }
-        public int getVerificationCode() { return verificationCode; }
-        public boolean isExpired() { 
-            // Expired after 10 minutes
-            return System.currentTimeMillis() - timestamp > 600000; 
+
+        PendingRegistration withEmail(String newEmail) {
+            return new PendingRegistration(userId, name, newEmail, passwordHash, phoneNumber);
         }
     }
 
@@ -108,11 +105,11 @@ public class UserService {
 
     public UserEntity getCurrentUser() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        
+
         if (authentication != null && authentication.getPrincipal() instanceof UserEntity) {
             UserEntity user = (UserEntity) authentication.getPrincipal();
-            log.info("Getting fresh data for user: {} with roles: {}", user.getEmail(), user.getRoles());
-            
+            log.debug("Memuat data terbaru user {}", user.getUserId());
+
             return userRepository.findByUserId(user.getUserId())
                 .orElseThrow(() -> {
                     log.error("User not found in database: {}", user.getUserId());
@@ -123,88 +120,49 @@ public class UserService {
         throw new RuntimeException("User not authenticated");
     }
 
+    /** Hanya nama yang bisa diubah langsung; email, nomor HP, dan password wajib lewat OTP. */
     @Transactional
     public UserEntity updateUserProfile(UserUpdateDTO request) {
         UserEntity user = getCurrentUser();
-        log.info("Updating profile for user: {}", user.getEmail());
-        
-        // Validasi email jika berubah
-        if (!user.getEmail().equals(request.getEmail())) {
-            Optional<UserEntity> existingUser = userRepository.findByEmail(request.getEmail());
-            if (existingUser.isPresent() && !existingUser.get().getUserId().equals(user.getUserId())) {
-                throw new IllegalArgumentException("Email sudah digunakan oleh pengguna lain");
-            }
-        }
-        
-        // Update basic info
-        user.setName(request.getName());
-        user.setEmail(request.getEmail());
-        
-        if (request.getPhoneNumber() != null && !request.getPhoneNumber().isEmpty()) {
-            // Normalize phone number
-            String normalizedPhoneNumber;
-            try {
-                normalizedPhoneNumber = normalizePhoneNumber(request.getPhoneNumber());
-            } catch (IllegalArgumentException e) {
-                log.error("Phone number normalization failed during profile update: {}", e.getMessage());
-                throw new IllegalArgumentException("Format nomor telepon tidak valid: " + e.getMessage());
-            }
-            
-            // Check if phone number is different from current and already exists
-            if (!normalizedPhoneNumber.equals(user.getPhoneNumber())) {
-                if (userRepository.existsByPhoneNumber(normalizedPhoneNumber)) {
-                    throw new IllegalArgumentException("Nomor telepon " + request.getPhoneNumber() + " sudah digunakan oleh pengguna lain");
-                }
-            }
-            
-            user.setPhoneNumber(normalizedPhoneNumber);
-        }
-        
-        // Handle password change if provided
-        if (request.getNewPassword() != null && !request.getNewPassword().isEmpty()) {
-            if (request.getCurrentPassword() == null || request.getCurrentPassword().isEmpty()) {
-                throw new IllegalArgumentException("Password saat ini diperlukan untuk mengubah password");
-            }
-            
-            if (!passwordEncoder.matches(request.getCurrentPassword(), user.getPassword())) {
-                throw new IllegalArgumentException("Password saat ini tidak valid");
-            }
-            
-            if (!request.getNewPassword().equals(request.getConfirmPassword())) {
-                throw new IllegalArgumentException("Password baru dan konfirmasi password tidak cocok");
-            }
-            
-            user.setPassword(passwordEncoder.encode(request.getNewPassword()));
-            log.info("Password updated for user: {}", user.getEmail());
-        }
-        
+        user.setName(request.getName().trim());
         UserEntity updatedUser = userRepository.save(user);
-        log.info("Profile updated successfully for user: {}", updatedUser.getEmail());
-        
+        log.info("Nama profil user {} diperbarui", updatedUser.getUserId());
         return updatedUser;
+    }
+
+    /**
+     * Mencabut semua sesi user: access token yang sudah terbit ditolak karena tokenVersion naik, dan
+     * refresh token dihapus. tokenVersion dinaikkan atomik di DB (yang juga mengunci baris user sampai
+     * transaksi selesai), lalu nilai barunya disalin ke entity untuk token yang akan diterbitkan.
+     */
+    @Transactional
+    public void revokeSessions(UserEntity user) {
+        userRepository.incrementTokenVersion(user.getUserId());
+        user.setTokenVersion(userRepository.findTokenVersion(user.getUserId()));
+        refreshTokenRepository.deleteByUser(user);
     }
 
     /**
      * Normalisasi nomor telepon Indonesia ke format internasional
      * Contoh:
      * - 08123456789 -> 6281234567890
-     * - 8123456789 -> 6281234567890  
+     * - 8123456789 -> 6281234567890
      * - +6281234567890 -> 6281234567890
      * - 6281234567890 -> 6281234567890 (sudah benar)
      */
-    private String normalizePhoneNumber(String phoneNumber) {
+    public String normalizePhoneNumber(String phoneNumber) {
         if (phoneNumber == null || phoneNumber.trim().isEmpty()) {
             throw new IllegalArgumentException("Nomor telepon tidak boleh kosong");
         }
-        
+
         // Remove all non-digit characters except +
         String cleaned = phoneNumber.replaceAll("[^+\\d]", "");
-        
+
         // Remove leading + if exists
         if (cleaned.startsWith("+")) {
             cleaned = cleaned.substring(1);
         }
-        
+
         // Handle different Indonesian phone number formats
         if (cleaned.startsWith("08")) {
             // 08xxxxxxxxx -> 628xxxxxxxxx
@@ -218,778 +176,461 @@ public class UserService {
         } else {
             throw new IllegalArgumentException("Format nomor telepon tidak valid. Gunakan format: 08xxxxxxxxx atau 62xxxxxxxxx");
         }
-        
+
         // Validate length (Indonesian mobile numbers should be 12-13 digits with country code)
         if (cleaned.length() < 11 || cleaned.length() > 14) {
             throw new IllegalArgumentException("Panjang nomor telepon tidak valid. Nomor telepon Indonesia harus 10-13 digit (tanpa kode negara)");
         }
-        
+
         // Validate Indonesian mobile prefixes
         if (!cleaned.matches("^62(8[1-9]|9[0-9])\\d{7,10}$")) {
             throw new IllegalArgumentException("Nomor telepon bukan nomor mobile Indonesia yang valid");
         }
-        
-        log.debug("Phone number normalized from {} to {}", phoneNumber, cleaned);
+
         return cleaned;
     }
 
-    public ResponseEntity<String> sendWhatsappMessage(String phoneNumber, String message) {
-        log.info("Sending Whatsapp message to phone number: {}", phoneNumber);
-        log.debug("WhatsApp API URL: {}", whatsappApiUrl);
-        log.debug("WhatsApp API Username: {}", whatsappApiUsername);
-
-        // Validasi input
-        if (phoneNumber == null || phoneNumber.trim().isEmpty()) {
-            throw new RuntimeException("Phone number cannot be null or empty");
+    /** Menyamarkan nomor HP untuk respons dan log, mis. 6281234567890 menjadi 0812****890. */
+    public static String maskPhone(String phone) {
+        if (phone == null) {
+            return null;
         }
-        if (message == null || message.trim().isEmpty()) {
-            throw new RuntimeException("Message cannot be null or empty");
+        String digits = phone.replaceAll("\\D", "");
+        if (digits.startsWith("62")) {
+            digits = "0" + digits.substring(2);
         }
-
-        // Normalize dan format nomor telepon
-        String normalizedPhone;
-        try {
-            normalizedPhone = normalizePhoneNumber(phoneNumber);
-        } catch (IllegalArgumentException e) {
-            log.error("Phone number normalization failed for {}: {}", phoneNumber, e.getMessage());
-            throw new RuntimeException("Format nomor telepon tidak valid: " + e.getMessage());
+        if (digits.length() < 8) {
+            return "****";
         }
-        
-        String formattedPhone = normalizedPhone + "@s.whatsapp.net";
-        
-        Map<String, String> requestBody = new HashMap<>();
-        requestBody.put("phone", formattedPhone);
-        requestBody.put("message", message);
-        
-        log.debug("Request body: {}", requestBody);
+        return digits.substring(0, 4) + "****" + digits.substring(digits.length() - 3);
+    }
 
-        try {
-            RestTemplate restTemplate = new RestTemplate();
-            HttpHeaders headers = new HttpHeaders();
-            headers.setContentType(MediaType.APPLICATION_JSON);
-            headers.setBasicAuth(whatsappApiUsername, whatsappApiPassword);
+    /**
+     * Menyamarkan email untuk log, mis. budi@example.com menjadi b***@example.com. Karakter selain huruf, angka,
+     * dan {@code @._+-} diganti {@code ?} agar nilai dari request tidak bisa menyisipkan baris log palsu.
+     */
+    public static String maskEmail(String email) {
+        if (email == null || email.isBlank()) {
+            return "(kosong)";
+        }
+        String trimmed = email.trim();
+        int at = trimmed.indexOf('@');
+        String masked = at <= 0 ? "***" : trimmed.charAt(0) + "***" + trimmed.substring(at);
+        return masked.replaceAll("[^\\w@.*+-]", "?");
+    }
 
-            HttpEntity<Object> requestEntity = new HttpEntity<>(requestBody, headers);
-
-            ResponseEntity<String> apiResponse = restTemplate.exchange(
-                whatsappApiUrl, HttpMethod.POST, requestEntity, String.class);
-
-            if (apiResponse.getStatusCode().is2xxSuccessful()) {
-                log.info("Whatsapp message sent successfully to {}", formattedPhone);
-                log.debug("WhatsApp API response: {}", apiResponse.getBody());
-            } else {
-                log.error("Failed to send Whatsapp message, status: {}, response: {}", 
-                    apiResponse.getStatusCode(), apiResponse.getBody());
-                throw new RuntimeException("Failed to send Whatsapp message: " + apiResponse.getStatusCode());
-            }
-            return apiResponse;
-            
-        } catch (Exception e) {
-            log.error("Error sending WhatsApp message to {}: {}", formattedPhone, e.getMessage(), e);
-            throw new RuntimeException("Error sending WhatsApp message: " + e.getMessage(), e);
+    /**
+     * Melempar 409 dengan pesan generik jika email atau nomor dipakai akun lain, atau email tercantum di
+     * ADMIN_EMAILS (dicadangkan, lihat {@link #emailTakenOrReserved}).
+     */
+    public void ensureEmailAndPhoneAvailable(String email, String phoneNumber, Integer ownUserId) {
+        boolean emailTaken = emailTakenOrReserved(email, ownUserId);
+        boolean phoneTaken = userRepository.findByPhoneNumber(phoneNumber)
+                .filter(user -> !Objects.equals(user.getUserId(), ownUserId)).isPresent();
+        if (emailTaken || phoneTaken) {
+            throw new ConflictException(ALREADY_REGISTERED);
         }
     }
 
+    /**
+     * Email dipakai akun lain, atau tercantum di ADMIN_EMAILS dan belum menjadi milik akun ini. Email tidak
+     * diverifikasi, jadi alamat admin tidak boleh bisa diklaim lewat pendaftaran atau ganti email; akun admin
+     * harus terdaftar sebelum emailnya dimasukkan ke ADMIN_EMAILS.
+     */
+    private boolean emailTakenOrReserved(String email, Integer ownUserId) {
+        String normalized = email == null ? "" : email.trim();
+        Optional<UserEntity> owner = userRepository.findByEmail(normalized);
+        if (owner.isPresent()) {
+            return !Objects.equals(owner.get().getUserId(), ownUserId);
+        }
+        return adminRoleSynchronizer.isAdminEmail(normalized);
+    }
+
+    // ---------------------------------------------------------------- Lupa password
+
+    // Respons selalu sama, apa pun yang terjadi: email tak dikenal, WhatsApp gagal, atau batas tercapai.
     public Map<String, String> forgetPassword(ForgetPasswordDTO request) {
-        UserEntity user = userRepository.findByEmail(request.getEmail())
-        .orElseThrow(() -> new RuntimeException("User not found"));
-        // Generate verification code
-        Random random = new Random();
-        int verificationCode = random.nextInt(9000) + 1000;
-        
-        // Simpan data sementara
-        String userId = String.valueOf(user.getUserId());
-        VerificationData verificationData = new VerificationData(request.getNewPassword(), verificationCode, userId);
-        pendingPasswordChanges.put(userId, verificationData);
-        
-        // Kirim verification code
+        String subject = emailKey(request.getEmail());
         try {
-            ResponseEntity<String> whatsappResponse = sendWhatsappMessage(user.getPhoneNumber(), "Kode verifikasi untuk mengganti password: " + verificationCode);
-            if (!whatsappResponse.getStatusCode().is2xxSuccessful()) {
-                // Hapus data sementara jika gagal kirim SMS
-                pendingPasswordChanges.remove(userId);
-                throw new RuntimeException("Failed to send verification code");
+            Optional<UserEntity> user = userRepository.findByEmail(request.getEmail().trim());
+            if (user.isPresent()) {
+                sendPasswordResetCode(user.get(), subject);
+            } else {
+                // Email tak dikenal mendapat kode tiruan agar jeda dan batas per subjek identik.
+                otpService.issueDecoy(OtpPurpose.PASSWORD_RESET, subject);
             }
+        } catch (TooManyRequestsException e) {
+            // Jeda atau batas per subjek tercapai: tidak ada yang dikirim.
+        }
+        return Map.of("message", FORGET_PASSWORD_MESSAGE);
+    }
 
-            Map<String, String> response = new HashMap<>();
-            response.put("message", "Kode verifikasi telah dikirim ke nomor telepon Anda");
-            response.put("status", "verification_sent");
-            response.put("nextStep", "Masukkan kode verifikasi untuk menyelesaikan perubahan password");
-            return response;
-            
-        } catch (Exception e) {
-            // Hapus data sementara jika error
-            pendingPasswordChanges.remove(userId);
-            log.error("Error sending verification code: " + e.getMessage());
-            throw new RuntimeException("Error sending verification code: " + e.getMessage());
+    private void sendPasswordResetCode(UserEntity user, String subject) {
+        try {
+            sendOtp(OtpPurpose.PASSWORD_RESET, subject, String.valueOf(user.getUserId()), user.getPhoneNumber());
+        } catch (BusinessRuleException | IllegalArgumentException e) {
+            log.warn("Kode reset password untuk user {} tidak terkirim: {}", user.getUserId(), e.getMessage());
+            otpService.issueDecoy(OtpPurpose.PASSWORD_RESET, subject);
         }
     }
 
+    public Map<String, String> verifyResetOtp(VerifyResetOtpDTO request) {
+        String subject = emailKey(request.getEmail());
+        String userId = otpService.verify(OtpPurpose.PASSWORD_RESET, subject, request.getOtp())
+                .orElseThrow(() -> new IllegalArgumentException(INVALID_CODE));
+        return Map.of("resetToken", otpService.issueToken(OtpPurpose.RESET_TOKEN, subject, userId));
+    }
+
     @Transactional
-    public Map<String, String> confirmForgetPassword(Integer verificationCodeInput) {
-        String verificationKey = null;
-        VerificationData verificationData = null;
-        
-        // Cari verification code di semua pending changes
-        for (Map.Entry<String, VerificationData> entry : pendingPasswordChanges.entrySet()) {
-            if (entry.getValue().getVerificationCode() == verificationCodeInput) {
-                verificationKey = entry.getKey();
-                verificationData = entry.getValue();
-                break;
-            }
-        }
-        
-        if (verificationData == null) {
-            throw new RuntimeException("Invalid verification code or no pending password change found.");
-        }
-        
-        if (verificationData.isExpired()) {
-            pendingPasswordChanges.remove(verificationKey);
-            throw new RuntimeException("Verification code has expired. Please start the process again.");
-        }
-        
-        // Ambil user berdasarkan userId yang disimpan dalam verification data
-        UserEntity user = userRepository.findByUserId(Integer.valueOf(verificationData.getUserId()))
-            .orElseThrow(() -> new RuntimeException("User not found"));
-        
-        // Update password
-        user.setPassword(passwordEncoder.encode(verificationData.getNewPassword()));
-        userRepository.save(user);
-        
-        // Hapus data sementara
-        pendingPasswordChanges.remove(verificationKey);
-        
-        log.info("Password reset successfully for user: {}", user.getEmail());
-        
-        Map<String, String> response = new HashMap<>();
-        response.put("message", "Password berhasil direset");
-        response.put("status", "success");
+    public Map<String, String> resetPassword(ResetPasswordDTO request) {
+        OtpEntity token = otpService.consumeToken(OtpPurpose.RESET_TOKEN, request.getResetToken())
+                .orElseThrow(() -> new IllegalArgumentException(INVALID_RESET_TOKEN));
+        UserEntity user = userRepository.findByUserId(Integer.valueOf(token.getPayload()))
+                .orElseThrow(() -> new IllegalArgumentException(INVALID_RESET_TOKEN));
+
+        user.setPassword(passwordEncoder.encode(request.getNewPassword()));
+        user.setLogin(false);
+        // Semua sesi dicabut, termasuk access token yang mungkin sudah dicuri.
+        revokeSessions(user);
+
+        log.info("Password direset untuk user {}", user.getUserId());
+        return Map.of("message", "Password berhasil diubah. Silakan login dengan password baru.");
+    }
+
+    // ---------------------------------------------------------------- Registrasi
+
+    /**
+     * Mengirim OTP lalu menyimpan pendaftaran sebagai token registrasi. Akun dibuat setelah OTP
+     * diverifikasi. Jika WhatsApp gagal, tidak ada token yang dibuat.
+     */
+    public Map<String, String> startRegistration(String name, String email, String passwordHash, String phoneNumber) {
+        PendingRegistration pending = new PendingRegistration(null, name, email, passwordHash, phoneNumber);
+        String subject = emailKey(email);
+        String payload = toJson(pending);
+        sendOtp(OtpPurpose.REGISTRATION, subject, payload, phoneNumber);
+        String registrationToken = otpService.issueToken(OtpPurpose.REGISTRATION_TOKEN, subject, payload);
+
+        Map<String, String> response = new LinkedHashMap<>();
+        response.put("message", "Kode verifikasi telah dikirim ke nomor WhatsApp Anda.");
+        response.put("status", "verification_sent");
+        response.put("email", email);
+        response.put("registrationToken", registrationToken);
         return response;
     }
-    
-    public Map<String, String> sendRegistrationOTP(UserEntity user) {
-        // Generate verification code
-        Random random = new Random();
-        int verificationCode = random.nextInt(9000) + 1000;
-        
-        // Simpan data sementara
-        String userKey = user.getEmail();
-        RegistrationVerificationData verificationData = new RegistrationVerificationData(user, verificationCode);
-        pendingRegistrations.put(userKey, verificationData);
-        
-        // Kirim verification code
-        try {
-            ResponseEntity<String> whatsappResponse = sendWhatsappMessage(user.getPhoneNumber(), 
-                "Selamat datang di NusaCart! Kode verifikasi registrasi Anda: *" + verificationCode + 
-                "*. Masukkan kode ini untuk menyelesaikan pendaftaran.");
-            
-            if (!whatsappResponse.getStatusCode().is2xxSuccessful()) {
-                // Hapus data sementara jika gagal kirim WhatsApp
-                pendingRegistrations.remove(userKey);
-                throw new RuntimeException("Failed to send verification code");
-            }
 
-            Map<String, String> response = new HashMap<>();
-            response.put("message", "Kode verifikasi telah dikirim ke nomor WhatsApp Anda");
-            response.put("status", "verification_sent");
-            response.put("email", user.getEmail());
-            response.put("phoneNumber", user.getPhoneNumber());
-            return response;
-            
-        } catch (Exception e) {
-            // Hapus data sementara jika error
-            pendingRegistrations.remove(userKey);
-            log.error("Error sending registration verification code: " + e.getMessage());
-            throw new RuntimeException("Error sending verification code: " + e.getMessage());
-        }
-    }
-    
+    /** Untuk akun lama yang belum terverifikasi; hanya dipanggil setelah password terbukti benar saat login. */
     @Transactional
-    public Map<String, String> verifyRegistrationOTP(String email, Integer verificationCodeInput) {
-        RegistrationVerificationData verificationData = pendingRegistrations.get(email);
-        
-        if (verificationData == null) {
-            // Check if this is an existing unverified user (from login -> verification flow)
-            Optional<UserEntity> existingUser = userRepository.findByEmail(email);
-            if (existingUser.isPresent()) {
-                UserEntity user = existingUser.get();
-                if (user.isVerified()) {
-                    throw new RuntimeException("User is already verified.");
-                } else {
-                    // For existing unverified users, we need to send OTP first
-                    // This handles the case where user logged in and was redirected to verification
-                    throw new RuntimeException("Please request a new verification code first.");
-                }
-            }
-            throw new RuntimeException("No pending registration found for this email.");
-        }
-        
-        if (verificationData.isExpired()) {
-            pendingRegistrations.remove(email);
-            throw new RuntimeException("Verification code has expired. Please request a new code.");
-        }
-        
-        if (verificationData.getVerificationCode() != verificationCodeInput) {
-            throw new RuntimeException("Invalid verification code.");
-        }
-        
-        // Verifikasi berhasil
-        UserEntity user = verificationData.getUser();
+    public String startExistingUserVerification(UserEntity user) {
+        PendingRegistration pending = new PendingRegistration(
+                user.getUserId(), user.getName(), user.getEmail(), null, user.getPhoneNumber());
+        return otpService.issueToken(OtpPurpose.REGISTRATION_TOKEN, emailKey(user.getEmail()), toJson(pending));
+    }
+
+    public Map<String, String> verifyRegistrationOTP(String email, String verificationCode) {
+        String subject = emailKey(email);
+        PendingRegistration pending = otpService.verify(OtpPurpose.REGISTRATION, subject, verificationCode)
+                .map(this::pendingFromJson)
+                .orElseThrow(() -> new IllegalArgumentException(INVALID_CODE));
+
+        UserEntity saved = transactionTemplate.execute(status -> activateRegistration(pending, subject));
+        log.info("Registrasi terverifikasi untuk user {}", saved.getUserId());
+        return Map.of("message", "Verifikasi berhasil! Akun Anda telah aktif.");
+    }
+
+    private UserEntity activateRegistration(PendingRegistration pending, String subject) {
+        UserEntity user = pending.userId() == null ? newUser(pending) : unverifiedUser(pending.userId());
+        ensureEmailAndPhoneAvailable(pending.email(), pending.phoneNumber(), user.getUserId());
+        user.setEmail(pending.email());
+        user.setPhoneNumber(pending.phoneNumber());
         user.setVerified(true);
-        
-        // Check if user is already in database (existing user) or needs to be saved (new registration)
-        UserEntity savedUser;
-        if (user.getUserId() != null) {
-            // Existing user - update verification status
-            savedUser = userRepository.save(user);
-            log.info("Existing user verified successfully: {}", user.getEmail());
-        } else {
-            // New registration - save user to database
-            savedUser = userRepository.save(user);
-            log.info("New registration verified successfully: {}", user.getEmail());
-        }
-        
-        // Hapus data sementara
-        pendingRegistrations.remove(email);
-        
-        Map<String, String> response = new HashMap<>();
-        response.put("message", "Verifikasi berhasil! Akun Anda telah aktif.");
-        response.put("status", "success");
-        response.put("userId", savedUser.getUserId().toString());
+        UserEntity saved = userRepository.save(user);
+        otpService.invalidate(OtpPurpose.REGISTRATION_TOKEN, subject);
+        return saved;
+    }
+
+    public Map<String, String> resendRegistrationOTP(String email, String registrationToken) {
+        OtpEntity token = requireRegistrationToken(email, registrationToken);
+        PendingRegistration pending = pendingFromJson(token.getPayload());
+        sendOtp(OtpPurpose.REGISTRATION, token.getSubject(), token.getPayload(), pending.phoneNumber());
+        return Map.of(
+                "message", "Kode verifikasi baru telah dikirim ke nomor WhatsApp Anda.",
+                "maskedPhone", maskPhone(pending.phoneNumber()));
+    }
+
+    public Map<String, String> getRegistrationInfo(String email, String registrationToken) {
+        PendingRegistration pending = pendingFromJson(requireRegistrationToken(email, registrationToken).getPayload());
+        Map<String, String> response = new LinkedHashMap<>();
+        response.put("email", pending.email());
+        response.put("name", pending.name());
+        response.put("maskedPhone", maskPhone(pending.phoneNumber()));
         return response;
     }
-    
-    public Map<String, String> resendRegistrationOTP(String email) {
-        RegistrationVerificationData verificationData = pendingRegistrations.get(email);
-        
-        if (verificationData == null) {
-            // Check if this is an existing unverified user (from login -> verification flow)
-            Optional<UserEntity> existingUser = userRepository.findByEmail(email);
-            if (existingUser.isPresent()) {
-                UserEntity user = existingUser.get();
-                if (user.isVerified()) {
-                    throw new RuntimeException("User is already verified.");
-                } else {
-                    // Create verification session for existing unverified user
-                    Random random = new Random();
-                    int verificationCode = random.nextInt(9000) + 1000;
-                    
-                    RegistrationVerificationData newVerificationData = new RegistrationVerificationData(user, verificationCode);
-                    pendingRegistrations.put(email, newVerificationData);
-                    
-                    // Send verification code
-                    try {
-                        ResponseEntity<String> whatsappResponse = sendWhatsappMessage(user.getPhoneNumber(), 
-                            "Kode verifikasi akun NusaCart Anda: *" + verificationCode + 
-                            "*. Masukkan kode ini untuk menyelesaikan verifikasi akun.");
-                        
-                        if (!whatsappResponse.getStatusCode().is2xxSuccessful()) {
-                            throw new RuntimeException("Failed to send verification code");
-                        }
 
-                        Map<String, String> response = new HashMap<>();
-                        response.put("message", "Kode verifikasi telah dikirim ke nomor WhatsApp Anda");
-                        response.put("status", "verification_sent");
-                        response.put("phoneNumber", user.getPhoneNumber());
-                        return response;
-                        
-                    } catch (Exception e) {
-                        log.error("Error sending verification code to existing user: " + e.getMessage());
-                        throw new RuntimeException("Error sending verification code: " + e.getMessage());
-                    }
-                }
-            }
-            throw new RuntimeException("No pending registration found for this email.");
+    public Map<String, String> updatePhoneRegistration(String email, String registrationToken, String newPhoneNumber) {
+        OtpEntity token = requireRegistrationToken(email, registrationToken);
+        PendingRegistration pending = pendingFromJson(token.getPayload());
+        String phoneNumber = normalizePhoneNumber(newPhoneNumber);
+        if (userRepository.findByPhoneNumber(phoneNumber)
+                .filter(user -> !Objects.equals(user.getUserId(), pending.userId())).isPresent()) {
+            throw new ConflictException("Nomor telepon sudah terdaftar.");
         }
-        
-        // Generate new verification code
-        Random random = new Random();
-        int newVerificationCode = random.nextInt(9000) + 1000;
-        
-        // Update verification data
-        UserEntity user = verificationData.getUser();
-        RegistrationVerificationData newVerificationData = new RegistrationVerificationData(user, newVerificationCode);
-        pendingRegistrations.put(email, newVerificationData);
-        
-        // Kirim verification code baru
-        try {
-            ResponseEntity<String> whatsappResponse = sendWhatsappMessage(user.getPhoneNumber(), 
-                "Kode verifikasi registrasi NusaCart yang baru: " + newVerificationCode + 
-                ". Masukkan kode ini untuk menyelesaikan pendaftaran.");
-            
-            if (!whatsappResponse.getStatusCode().is2xxSuccessful()) {
-                throw new RuntimeException("Failed to send verification code");
-            }
 
-            Map<String, String> response = new HashMap<>();
-            response.put("message", "Kode verifikasi baru telah dikirim ke nomor WhatsApp Anda");
-            response.put("status", "verification_sent");
-            response.put("phoneNumber", user.getPhoneNumber());
-            return response;
-            
-        } catch (Exception e) {
-            log.error("Error resending registration verification code: " + e.getMessage());
-            throw new RuntimeException("Error sending verification code: " + e.getMessage());
+        // Kirim dulu; token diperbarui hanya setelah kode benar-benar terkirim ke nomor baru.
+        String payload = toJson(pending.withPhoneNumber(phoneNumber));
+        sendOtp(OtpPurpose.REGISTRATION, token.getSubject(), payload, phoneNumber);
+        otpService.updateToken(token, token.getSubject(), payload);
+        return Map.of(
+                "message", "Nomor telepon diperbarui. Kode verifikasi baru telah dikirim ke nomor tersebut.",
+                "maskedPhone", maskPhone(phoneNumber));
+    }
+
+    public Map<String, String> updateEmailRegistration(String oldEmail, String newEmail, String registrationToken) {
+        OtpEntity token = requireRegistrationToken(oldEmail, registrationToken);
+        PendingRegistration pending = pendingFromJson(token.getPayload());
+        String email = newEmail.trim();
+        if (!EMAIL_PATTERN.matcher(email).matches()) {
+            throw new IllegalArgumentException("Format email tidak valid");
+        }
+        if (emailTakenOrReserved(email, pending.userId())) {
+            throw new ConflictException("Email sudah terdaftar.");
+        }
+        // Jeda dan batas subjek lama tetap berlaku; subjek baru diperiksa lagi saat kode diterbitkan.
+        String oldSubject = token.getSubject();
+        otpService.assertResendAllowed(OtpPurpose.REGISTRATION, oldSubject);
+
+        String newSubject = emailKey(email);
+        String payload = toJson(pending.withEmail(email));
+        // Kode selalu ke nomor yang tersimpan di pendaftaran, bukan nomor dari request.
+        sendOtp(OtpPurpose.REGISTRATION, newSubject, payload, pending.phoneNumber());
+        transactionTemplate.executeWithoutResult(status -> {
+            otpService.updateToken(token, newSubject, payload);
+            // Subjek sama (hanya beda huruf besar/kecil): kode yang baru dikirim tidak boleh ikut dibatalkan.
+            if (!oldSubject.equals(newSubject)) {
+                otpService.invalidate(OtpPurpose.REGISTRATION, oldSubject);
+            }
+        });
+        return Map.of(
+                "message", "Email diperbarui. Kode verifikasi telah dikirim ke nomor WhatsApp Anda.",
+                "email", email);
+    }
+
+    private OtpEntity requireRegistrationToken(String email, String registrationToken) {
+        return otpService.findToken(OtpPurpose.REGISTRATION_TOKEN, registrationToken)
+                .filter(token -> token.getSubject().equals(emailKey(email)))
+                .orElseThrow(() -> new ForbiddenException(
+                        "Sesi pendaftaran tidak valid atau sudah kedaluwarsa. Silakan daftar atau login ulang."));
+    }
+
+    private UserEntity newUser(PendingRegistration pending) {
+        UserEntity user = new UserEntity();
+        user.setName(pending.name());
+        user.setPassword(pending.passwordHash());
+        user.addRole(UserRole.USER);
+        user.setRegisteredDate(LocalDateTime.now());
+        user.setProfilePicture("");
+        return user;
+    }
+
+    private UserEntity unverifiedUser(Integer userId) {
+        UserEntity user = userRepository.findByUserId(userId)
+                .orElseThrow(() -> new NotFoundException("Akun tidak ditemukan"));
+        if (user.isVerified()) {
+            throw new ConflictException("Akun sudah terverifikasi. Silakan login.");
+        }
+        return user;
+    }
+
+    private String toJson(PendingRegistration pending) {
+        try {
+            return objectMapper.writeValueAsString(pending);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Data pendaftaran tidak dapat disimpan", e);
         }
     }
-    
-    public Map<String, String> getRegistrationInfo(String email) {
-        RegistrationVerificationData verificationData = pendingRegistrations.get(email);
-        
-        if (verificationData == null) {
-            // Check if user already exists in database
-            Optional<UserEntity> existingUser = userRepository.findByEmail(email);
-            if (existingUser.isPresent()) {
-                UserEntity user = existingUser.get();
-                if (user.isVerified()) {
-                    throw new RuntimeException("User is already registered and verified. Please login instead.");
-                } else {
-                    // User exists but not verified - this is valid for login -> verification flow
-                    // Return user info so verification page can work
-                    log.info("Returning registration info for existing unverified user: {}", email);
-                    Map<String, String> response = new HashMap<>();
-                    response.put("email", user.getEmail());
-                    response.put("phoneNumber", user.getPhoneNumber());
-                    response.put("name", user.getName());
-                    response.put("status", "existing_unverified");
-                    return response;
-                }
-            }
-            throw new RuntimeException("No pending registration found for this email.");
-        }
-        
-        UserEntity user = verificationData.getUser();
-        Map<String, String> response = new HashMap<>();
-        response.put("email", user.getEmail());
-        response.put("phoneNumber", user.getPhoneNumber());
-        response.put("name", user.getName());
-        response.put("status", "pending_verification");
-        return response;
-    }
-    
-    public Map<String, String> updatePhoneRegistration(String email, String newPhoneNumber) {
-        RegistrationVerificationData verificationData = pendingRegistrations.get(email);
-        
-        if (verificationData == null) {
-            // Check if this is an existing unverified user (from login -> verification flow)
-            Optional<UserEntity> existingUser = userRepository.findByEmail(email);
-            if (existingUser.isPresent()) {
-                UserEntity user = existingUser.get();
-                if (user.isVerified()) {
-                    throw new RuntimeException("User is already verified. Cannot update phone number through registration.");
-                } else {
-                    // Handle phone update for existing unverified user
-                    // Normalize phone number before updating
-                    String normalizedPhoneNumber;
-                    try {
-                        normalizedPhoneNumber = normalizePhoneNumber(newPhoneNumber);
-                    } catch (IllegalArgumentException e) {
-                        log.error("Phone number normalization failed during phone update: {}", e.getMessage());
-                        throw new RuntimeException("Format nomor telepon tidak valid: " + e.getMessage());
-                    }
-                    
-                    // Check if phone number already exists
-                    if (userRepository.existsByPhoneNumber(normalizedPhoneNumber)) {
-                        throw new RuntimeException("Nomor telepon " + newPhoneNumber + " sudah terdaftar oleh pengguna lain");
-                    }
-                    
-                    // Generate new verification code
-                    Random random = new Random();
-                    int newVerificationCode = random.nextInt(9000) + 1000;
-                    
-                    // Update user data with new phone number
-                    user.setPhoneNumber(normalizedPhoneNumber);
-                    
-                    // Create verification data for existing user
-                    RegistrationVerificationData newVerificationData = new RegistrationVerificationData(user, newVerificationCode);
-                    pendingRegistrations.put(email, newVerificationData);
-                    
-                    // Send verification code to new phone number
-                    try {
-                        ResponseEntity<String> whatsappResponse = sendWhatsappMessage(normalizedPhoneNumber, 
-                            "Nomor telepon Anda telah diperbarui untuk akun NusaCart. Kode verifikasi baru: *" + newVerificationCode + 
-                            "*. Masukkan kode ini untuk menyelesaikan verifikasi.");
-                        
-                        if (!whatsappResponse.getStatusCode().is2xxSuccessful()) {
-                            throw new RuntimeException("Failed to send verification code to new phone number");
-                        }
 
-                        Map<String, String> response = new HashMap<>();
-                        response.put("message", "Nomor telepon berhasil diperbarui. Kode verifikasi baru telah dikirim ke nomor WhatsApp yang baru.");
-                        response.put("status", "phone_updated");
-                        response.put("phoneNumber", normalizedPhoneNumber);
-                        return response;
-                        
-                    } catch (Exception e) {
-                        log.error("Error updating phone number for existing user: " + e.getMessage());
-                        throw new RuntimeException("Error updating phone number: " + e.getMessage());
-                    }
-                }
-            }
-            throw new RuntimeException("No pending registration found for this email.");
-        }
-        
-        // Normalize phone number before updating
-        String normalizedPhoneNumber;
+    private PendingRegistration pendingFromJson(String payload) {
         try {
-            normalizedPhoneNumber = normalizePhoneNumber(newPhoneNumber);
-        } catch (IllegalArgumentException e) {
-            log.error("Phone number normalization failed during phone update: {}", e.getMessage());
-            throw new RuntimeException("Format nomor telepon tidak valid: " + e.getMessage());
-        }
-        
-        // Check if phone number already exists
-        if (userRepository.existsByPhoneNumber(normalizedPhoneNumber)) {
-            throw new RuntimeException("Nomor telepon " + newPhoneNumber + " sudah terdaftar oleh pengguna lain");
-        }
-        
-        // Generate new verification code
-        Random random = new Random();
-        int newVerificationCode = random.nextInt(9000) + 1000;
-        
-        // Update user data with new phone number
-        UserEntity user = verificationData.getUser();
-        user.setPhoneNumber(normalizedPhoneNumber);
-        
-        // Update verification data
-        RegistrationVerificationData newVerificationData = new RegistrationVerificationData(user, newVerificationCode);
-        pendingRegistrations.put(email, newVerificationData);
-        
-        // Kirim verification code ke nomor baru
-        try {
-            ResponseEntity<String> whatsappResponse = sendWhatsappMessage(normalizedPhoneNumber, 
-                "Nomor telepon Anda telah diperbarui untuk registrasi NusaCart. Kode verifikasi baru: *" + newVerificationCode + 
-                "*. Masukkan kode ini untuk menyelesaikan pendaftaran.");
-            
-            if (!whatsappResponse.getStatusCode().is2xxSuccessful()) {
-                throw new RuntimeException("Failed to send verification code to new phone number");
-            }
-
-            Map<String, String> response = new HashMap<>();
-            response.put("message", "Nomor telepon berhasil diperbarui. Kode verifikasi baru telah dikirim ke nomor WhatsApp yang baru.");
-            response.put("status", "phone_updated");
-            response.put("phoneNumber", normalizedPhoneNumber);
-            return response;
-            
-        } catch (Exception e) {
-            log.error("Error updating phone number for registration: " + e.getMessage());
-            throw new RuntimeException("Error updating phone number: " + e.getMessage());
+            return objectMapper.readValue(payload, PendingRegistration.class);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Data pendaftaran rusak", e);
         }
     }
-    
-    public Map<String, String> updateEmailRegistration(String oldEmail, String newEmail, String phoneNumber) {
-        // Check if new email already exists
-        if (userRepository.findByEmail(newEmail).isPresent()) {
-            throw new RuntimeException("Email " + newEmail + " sudah terdaftar oleh pengguna lain");
-        }
-        
-        // Check if there's a pending registration for old email
-        RegistrationVerificationData verificationData = pendingRegistrations.get(oldEmail);
-        
-        if (verificationData == null) {
-            // Check if this is an existing unverified user
-            Optional<UserEntity> existingUser = userRepository.findByEmail(oldEmail);
-            if (existingUser.isPresent()) {
-                UserEntity user = existingUser.get();
-                if (user.isVerified()) {
-                    throw new RuntimeException("User is already verified. Cannot update email through registration.");
-                } else {
-                    // Create new registration session with new email but same phone number
-                    Random random = new Random();
-                    int verificationCode = random.nextInt(9000) + 1000;
-                    
-                    // Update user email
-                    user.setEmail(newEmail);
-                    
-                    // Create verification data for new email
-                    RegistrationVerificationData newVerificationData = new RegistrationVerificationData(user, verificationCode);
-                    pendingRegistrations.put(newEmail, newVerificationData);
-                    
-                    // Remove old email session if exists
-                    pendingRegistrations.remove(oldEmail);
-                    
-                    // Send verification code to existing phone number
-                    try {
-                        ResponseEntity<String> whatsappResponse = sendWhatsappMessage(phoneNumber, 
-                            "Email Anda telah diperbarui untuk akun NusaCart. Kode verifikasi baru: *" + verificationCode + 
-                            "*. Masukkan kode ini untuk menyelesaikan verifikasi dengan email baru.");
-                        
-                        if (!whatsappResponse.getStatusCode().is2xxSuccessful()) {
-                            throw new RuntimeException("Failed to send verification code");
-                        }
 
-                        Map<String, String> response = new HashMap<>();
-                        response.put("message", "Email berhasil diperbarui. Kode verifikasi telah dikirim ke nomor WhatsApp Anda.");
-                        response.put("status", "email_updated");
-                        response.put("newEmail", newEmail);
-                        response.put("phoneNumber", phoneNumber);
-                        return response;
-                        
-                    } catch (Exception e) {
-                        log.error("Error updating email for existing user: " + e.getMessage());
-                        throw new RuntimeException("Error updating email: " + e.getMessage());
-                    }
-                }
-            }
-            throw new RuntimeException("No pending registration found for this email.");
-        }
-        
-        // For pending registrations, update email and create new session
-        UserEntity user = verificationData.getUser();
-        
-        // Generate new verification code
-        Random random = new Random();
-        int newVerificationCode = random.nextInt(9000) + 1000;
-        
-        // Update user email
-        user.setEmail(newEmail);
-        
-        // Create verification data for new email
-        RegistrationVerificationData newVerificationData = new RegistrationVerificationData(user, newVerificationCode);
-        pendingRegistrations.put(newEmail, newVerificationData);
-        
-        // Remove old email session
-        pendingRegistrations.remove(oldEmail);
-        
-        // Send verification code to existing phone number
-        try {
-            ResponseEntity<String> whatsappResponse = sendWhatsappMessage(phoneNumber, 
-                "Email registrasi NusaCart Anda telah diperbarui. Kode verifikasi baru: *" + newVerificationCode + 
-                "*. Masukkan kode ini untuk menyelesaikan pendaftaran dengan email baru.");
-            
-            if (!whatsappResponse.getStatusCode().is2xxSuccessful()) {
-                throw new RuntimeException("Failed to send verification code");
-            }
-
-            Map<String, String> response = new HashMap<>();
-            response.put("message", "Email berhasil diperbarui. Kode verifikasi telah dikirim ke nomor WhatsApp Anda.");
-            response.put("status", "email_updated");
-            response.put("newEmail", newEmail);
-            response.put("phoneNumber", phoneNumber);
-            return response;
-            
-        } catch (Exception e) {
-            log.error("Error updating email for registration: " + e.getMessage());
-            throw new RuntimeException("Error updating email: " + e.getMessage());
-        }
-    }
-    
     @Transactional
     public Map<String, String> updateProfileImage(String imageUrl) {
         UserEntity user = getCurrentUser();
         String oldImageUrl = user.getProfilePicture();
-        
+
+        imageReferenceService.requireClientUrl(
+                imageUrl, ImageUploadService.ImageType.PROFILE, oldImageUrl, "URL gambar profil tidak valid");
+
         // Update URL gambar profil di database
         user.setProfilePicture(imageUrl);
         userRepository.save(user);
-        
-        log.info("Profile image updated for user: {} from {} to {}", user.getEmail(), oldImageUrl, imageUrl);
-        
+
+        // File lama milik user ini dihapus hanya setelah perubahan tersimpan
+        if (oldImageUrl != null && !oldImageUrl.equals(imageUrl)) {
+            imageUploadService.deleteAfterCommit(List.of(oldImageUrl));
+        }
+
+        log.debug("Foto profil user {} diperbarui", user.getUserId());
+
         Map<String, String> response = new HashMap<>();
         response.put("status", "success");
         response.put("message", "Gambar profil berhasil diupdate");
         response.put("imageUrl", imageUrl);
-        response.put("oldImageUrl", oldImageUrl);
-        
+
         return response;
     }
 
-    // Profile OTP verification methods
-    private final Map<String, ProfileVerificationData> pendingProfileChanges = new ConcurrentHashMap<>();
-    
-    // Inner class untuk menyimpan data verifikasi profil
-    private static class ProfileVerificationData {
-        private final String changeType;
-        private final int verificationCode;
-        private final long timestamp;
-        private final String userId;
-        private final String newPhoneNumber; // Optional, only for phone changes
-        
-        public ProfileVerificationData(String changeType, int verificationCode, String userId, String newPhoneNumber) {
-            this.changeType = changeType;
-            this.verificationCode = verificationCode;
-            this.timestamp = System.currentTimeMillis();
-            this.userId = userId;
-            this.newPhoneNumber = newPhoneNumber;
-        }
-        
-        public String getChangeType() { return changeType; }
-        public int getVerificationCode() { return verificationCode; }
-        public String getUserId() { return userId; }
-        public String getNewPhoneNumber() { return newPhoneNumber; }
-        public boolean isExpired() { 
-            // Expired after 5 minutes
-            return System.currentTimeMillis() - timestamp > 300000; 
-        }
+    // ---------------------------------------------------------------- OTP perubahan profil
+
+    /** Data sensitif yang hanya bisa diubah lewat OTP. */
+    private enum ProfileChange {
+        PHONE, EMAIL, PASSWORD
     }
 
-    public void requestProfileOTP(com.TryCatch.NusaCart.dto.ProfileOTPRequestDTO request) {
+    /**
+     * Memeriksa password saat ini dan data baru, lalu mengirim OTP. Untuk PHONE kode dikirim ke nomor
+     * baru (bukti kepemilikan); untuk EMAIL dan PASSWORD ke nomor yang terdaftar. Nomor atau email baru
+     * disimpan sebagai payload kode, jadi yang diterapkan saat verifikasi adalah nilai yang diminta di sini.
+     */
+    public Map<String, String> requestProfileOTP(ProfileOTPRequestDTO request) {
         UserEntity user = getCurrentUser();
-        String changeType = request.getChangeType();
-        
-        // Validate change type
-        if (!changeType.equals("phone") && !changeType.equals("password") && !changeType.equals("both")) {
-            throw new IllegalArgumentException("Invalid change type. Must be 'phone', 'password', or 'both'");
+        ProfileChange change = profileChange(request.getChangeType());
+        if (!StringUtils.hasText(request.getCurrentPassword())
+                || !passwordEncoder.matches(request.getCurrentPassword(), user.getPassword())) {
+            throw new IllegalArgumentException("Password saat ini tidak valid");
         }
-        
-        // For phone changes, validate the new phone number
-        String targetPhoneNumber = user.getPhoneNumber(); // Default to current phone
-        if (changeType.equals("phone") || changeType.equals("both")) {
-            if (request.getNewPhoneNumber() == null || request.getNewPhoneNumber().trim().isEmpty()) {
-                throw new IllegalArgumentException("New phone number is required for phone changes");
+
+        String targetPhoneNumber = user.getPhoneNumber();
+        String payload = null;
+        switch (change) {
+            case PHONE -> {
+                if (!StringUtils.hasText(request.getNewPhoneNumber())) {
+                    throw new IllegalArgumentException("Nomor telepon baru wajib diisi");
+                }
+                String phoneNumber = normalizePhoneNumber(request.getNewPhoneNumber());
+                if (phoneNumber.equals(user.getPhoneNumber())) {
+                    throw new IllegalArgumentException("Nomor telepon baru sama dengan nomor saat ini");
+                }
+                ensurePhoneAvailable(phoneNumber, user.getUserId());
+                targetPhoneNumber = phoneNumber;
+                payload = phoneNumber;
             }
-            
-            // Normalize and validate new phone number
-            String normalizedPhoneNumber;
-            try {
-                normalizedPhoneNumber = normalizePhoneNumber(request.getNewPhoneNumber());
-            } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException("Invalid phone number format: " + e.getMessage());
+            case EMAIL -> {
+                String email = request.getNewEmail() == null ? "" : request.getNewEmail().trim();
+                if (!EMAIL_PATTERN.matcher(email).matches()) {
+                    throw new IllegalArgumentException("Format email tidak valid");
+                }
+                if (email.equalsIgnoreCase(user.getEmail())) {
+                    throw new IllegalArgumentException("Email baru sama dengan email saat ini");
+                }
+                ensureEmailAvailable(email, user.getUserId());
+                payload = email;
             }
-            
-            // Check if phone number already exists (and it's not the current user's phone)
-            if (!normalizedPhoneNumber.equals(user.getPhoneNumber()) && 
-                userRepository.existsByPhoneNumber(normalizedPhoneNumber)) {
-                throw new IllegalArgumentException("Phone number " + request.getNewPhoneNumber() + " is already used by another user");
+            case PASSWORD -> {
+                // Password baru dikirim saat verifikasi; kode ke nomor yang terdaftar.
             }
-            
-            targetPhoneNumber = normalizedPhoneNumber;
         }
-        
-        // Generate verification code
-        Random random = new Random();
-        int verificationCode = random.nextInt(9000) + 1000;
-        
-        // Store verification data
-        String verificationKey = user.getUserId().toString() + "_profile_" + changeType;
-        ProfileVerificationData verificationData = new ProfileVerificationData(
-            changeType, verificationCode, user.getUserId().toString(), 
-            changeType.equals("phone") || changeType.equals("both") ? targetPhoneNumber : null
-        );
-        pendingProfileChanges.put(verificationKey, verificationData);
-        
-        // Send WhatsApp message
-        String message = createProfileOTPMessage(changeType, verificationCode);
-        try {
-            ResponseEntity<String> whatsappResponse = sendWhatsappMessage(targetPhoneNumber, message);
-            
-            if (!whatsappResponse.getStatusCode().is2xxSuccessful()) {
-                pendingProfileChanges.remove(verificationKey); // Clean up on failure
-                throw new RuntimeException("Failed to send verification code via WhatsApp");
-            }
-            
-            log.info("Profile OTP sent successfully to user: {} for change type: {}", user.getEmail(), changeType);
-            
-        } catch (Exception e) {
-            pendingProfileChanges.remove(verificationKey); // Clean up on failure
-            log.error("Error sending profile OTP to user {}: {}", user.getEmail(), e.getMessage());
-            throw new RuntimeException("Failed to send verification code: " + e.getMessage());
-        }
-    }
-    
-    private String createProfileOTPMessage(String changeType, int verificationCode) {
-        String baseMessage = "Kode verifikasi NusaCart untuk ";
-        
-        switch (changeType) {
-            case "phone":
-                return baseMessage + "perubahan nomor telepon: *" + verificationCode + 
-                       "*. Jangan bagikan kode ini kepada siapapun.";
-            case "password":
-                return baseMessage + "perubahan password: *" + verificationCode + 
-                       "*. Jangan bagikan kode ini kepada siapapun.";
-            case "both":
-                return baseMessage + "perubahan nomor telepon dan password: *" + verificationCode + 
-                       "*. Jangan bagikan kode ini kepada siapapun.";
-            default:
-                return baseMessage + "perubahan profil: *" + verificationCode + 
-                       "*. Jangan bagikan kode ini kepada siapapun.";
-        }
+
+        sendOtp(OtpPurpose.PROFILE_CHANGE, profileSubject(user, change), payload, targetPhoneNumber);
+        log.info("OTP perubahan profil ({}) dikirim untuk user {} ke {}",
+                change, user.getUserId(), maskPhone(targetPhoneNumber));
+        return Map.of(
+                "message", "Kode verifikasi telah dikirim ke WhatsApp Anda.",
+                "maskedPhone", maskPhone(targetPhoneNumber));
     }
 
-    @Transactional
-    public UserEntity verifyProfileOTP(com.TryCatch.NusaCart.dto.ProfileOTPVerifyDTO request) {
+    /**
+     * Menerapkan perubahan setelah kode cocok, lalu mencabut semua sesi user. Data dari request diperiksa
+     * sebelum kode dipakai, sehingga input yang salah tidak menghabiskan kode.
+     */
+    public UserEntity verifyProfileOTP(ProfileOTPVerifyDTO request) {
         UserEntity user = getCurrentUser();
-        String changeType = request.getChangeType();
-        Integer verificationCodeInput = request.getVerificationCode();
-        
-        // Find verification data
-        String verificationKey = user.getUserId().toString() + "_profile_" + changeType;
-        ProfileVerificationData verificationData = pendingProfileChanges.get(verificationKey);
-        
-        if (verificationData == null) {
-            throw new IllegalArgumentException("No pending verification found for this change type");
+        ProfileChange change = profileChange(request.getChangeType());
+        String newPassword = change == ProfileChange.PASSWORD ? validatedNewPassword(request.getUpdateData()) : null;
+
+        // Payload: nomor atau email baru dari permintaan kode (kosong untuk PASSWORD).
+        String payload = otpService.verify(OtpPurpose.PROFILE_CHANGE, profileSubject(user, change),
+                        request.getVerificationCode())
+                .orElseThrow(() -> new IllegalArgumentException(INVALID_CODE));
+
+        // BCrypt (mahal) hanya setelah kode terbukti benar, dan di luar transaksi.
+        String newPasswordHash = newPassword == null ? null : passwordEncoder.encode(newPassword);
+        return transactionTemplate.execute(
+                status -> applyProfileChange(user.getUserId(), change, payload, newPasswordHash));
+    }
+
+    /** Memeriksa format password baru tanpa hashing; mengembalikan password mentah. */
+    private static String validatedNewPassword(ProfileOTPVerifyDTO.UpdateData updateData) {
+        if (updateData == null || !StringUtils.hasText(updateData.getNewPassword())) {
+            throw new IllegalArgumentException("Password baru wajib diisi");
         }
-        
-        if (verificationData.isExpired()) {
-            pendingProfileChanges.remove(verificationKey);
-            throw new IllegalArgumentException("Verification code has expired. Please request a new one");
+        if (!updateData.getNewPassword().equals(updateData.getConfirmPassword())) {
+            throw new IllegalArgumentException("Password baru dan konfirmasi password tidak cocok");
         }
-        
-        if (!verificationData.getUserId().equals(user.getUserId().toString())) {
-            throw new IllegalArgumentException("Verification code does not belong to current user");
+        return updateData.getNewPassword();
+    }
+
+    private UserEntity applyProfileChange(Integer userId, ProfileChange change, String payload,
+                                          String newPasswordHash) {
+        UserEntity user = userRepository.findByUserId(userId)
+                .orElseThrow(() -> new NotFoundException("Akun tidak ditemukan"));
+        if (change != ProfileChange.PASSWORD && !StringUtils.hasText(payload)) {
+            throw new IllegalArgumentException(INVALID_CODE);
         }
-        
-        if (verificationData.getVerificationCode() != verificationCodeInput.intValue()) {
-            throw new IllegalArgumentException("Invalid verification code");
-        }
-        
-        // Verification successful, now update the profile
-        UserUpdateDTO updateData = request.getUpdateData();
-        
-        try {
-            // Validate email if changed
-            if (!user.getEmail().equals(updateData.getEmail())) {
-                Optional<UserEntity> existingUser = userRepository.findByEmail(updateData.getEmail());
-                if (existingUser.isPresent() && !existingUser.get().getUserId().equals(user.getUserId())) {
-                    throw new IllegalArgumentException("Email is already used by another user");
-                }
+        switch (change) {
+            case PHONE -> {
+                // Diperiksa lagi: nomor bisa saja dipakai akun lain sejak kode diminta.
+                ensurePhoneAvailable(payload, userId);
+                user.setPhoneNumber(payload);
             }
-            
-            // Update basic info
-            user.setName(updateData.getName());
-            user.setEmail(updateData.getEmail());
-            
-            // Update phone number if this is a phone change
-            if (changeType.equals("phone") || changeType.equals("both")) {
-                if (verificationData.getNewPhoneNumber() != null) {
-                    user.setPhoneNumber(verificationData.getNewPhoneNumber());
-                    log.info("Phone number updated for user: {} to {}", user.getEmail(), verificationData.getNewPhoneNumber());
-                }
+            case EMAIL -> {
+                ensureEmailAvailable(payload, userId);
+                user.setEmail(payload);
             }
-            
-            // Update password if this is a password change
-            if (changeType.equals("password") || changeType.equals("both")) {
-                if (updateData.getNewPassword() != null && !updateData.getNewPassword().isEmpty()) {
-                    if (updateData.getCurrentPassword() == null || updateData.getCurrentPassword().isEmpty()) {
-                        throw new IllegalArgumentException("Current password is required for password change");
-                    }
-                    
-                    if (!passwordEncoder.matches(updateData.getCurrentPassword(), user.getPassword())) {
-                        throw new IllegalArgumentException("Current password is invalid");
-                    }
-                    
-                    if (!updateData.getNewPassword().equals(updateData.getConfirmPassword())) {
-                        throw new IllegalArgumentException("New password and confirm password do not match");
-                    }
-                    
-                    user.setPassword(passwordEncoder.encode(updateData.getNewPassword()));
-                    log.info("Password updated for user: {}", user.getEmail());
-                }
-            }
-            
-            UserEntity updatedUser = userRepository.save(user);
-            
-            // Clean up verification data
-            pendingProfileChanges.remove(verificationKey);
-            
-            log.info("Profile updated successfully for user: {} with change type: {}", updatedUser.getEmail(), changeType);
-            
-            return updatedUser;
-            
-        } catch (Exception e) {
-            log.error("Error updating profile for user {}: {}", user.getEmail(), e.getMessage());
-            throw e;
+            case PASSWORD -> user.setPassword(newPasswordHash);
+        }
+        // Sesi lain (mis. sesi yang dicuri) dicabut; perangkat ini mendapat sesi baru dari controller.
+        revokeSessions(user);
+        log.info("Profil user {} diperbarui lewat OTP ({})", userId, change);
+        return user;
+    }
+
+    private void ensurePhoneAvailable(String phoneNumber, Integer ownUserId) {
+        if (userRepository.findByPhoneNumber(phoneNumber)
+                .filter(other -> !Objects.equals(other.getUserId(), ownUserId)).isPresent()) {
+            throw new ConflictException("Nomor telepon sudah digunakan oleh pengguna lain");
         }
     }
 
+    private void ensureEmailAvailable(String email, Integer ownUserId) {
+        if (emailTakenOrReserved(email, ownUserId)) {
+            throw new ConflictException("Email sudah digunakan oleh pengguna lain");
+        }
+    }
+
+    private static ProfileChange profileChange(String changeType) {
+        for (ProfileChange change : ProfileChange.values()) {
+            if (change.name().equalsIgnoreCase(changeType == null ? null : changeType.trim())) {
+                return change;
+            }
+        }
+        throw new IllegalArgumentException("Jenis perubahan tidak valid. Gunakan PHONE, EMAIL, atau PASSWORD");
+    }
+
+    private static String profileSubject(UserEntity user, ProfileChange change) {
+        return user.getUserId() + ":" + change.name();
+    }
+
+    // ---------------------------------------------------------------- Bantuan OTP
+
+    private void sendOtp(OtpPurpose purpose, String subject, String payload, String phoneNumber) {
+        otpService.issue(purpose, subject, payload, normalizePhoneNumber(phoneNumber));
+    }
+
+    private static String emailKey(String email) {
+        return email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
+    }
 }

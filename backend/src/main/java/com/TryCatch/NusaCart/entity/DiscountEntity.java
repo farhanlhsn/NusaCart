@@ -2,6 +2,8 @@ package com.TryCatch.NusaCart.entity;
 
 import java.util.Date;
 
+import org.hibernate.annotations.DynamicUpdate;
+
 import jakarta.persistence.*;
 import jakarta.validation.constraints.*;
 
@@ -13,6 +15,9 @@ import lombok.*;
 @Builder
 @Entity
 @Table(name = "discount_promotion")
+// Hanya kolom yang berubah yang ditulis: edit promo tidak menimpa kuota (usage_limit) yang sementara itu
+// dipakai/dikembalikan checkout lewat UPDATE atomik (DiscountRepository.decrementUsage/incrementUsage).
+@DynamicUpdate
 public class DiscountEntity {
 
     @Id
@@ -37,16 +42,27 @@ public class DiscountEntity {
     @Min(value = 0)
     private int usageLimit;
 
-    // Check if the promotion is still valid based on the current date and usage limit.
+    /** Minimal subtotal seluruh checkout agar promo berlaku. Null = tanpa minimal. */
+    @Column(name = "min_purchase")
+    private Double minPurchase;
+
+    /** Batas checkout (yang belum batal) per pengguna untuk kode ini. Null = tanpa batas. */
+    @Column(name = "per_user_limit")
+    private Integer perUserLimit;
+
+    /** Promo dinonaktifkan admin (atau dihapus soft karena sudah dipakai). Null (data lama) = aktif. */
+    @Column(name = "active")
+    @Builder.Default
+    private Boolean active = true;
+
+    /** Null pada baris lama dianggap aktif. */
+    public boolean isEnabled() {
+        return active == null || active;
+    }
+
+    // Promo masih bisa dipakai: aktif, kuota tersisa, dan belum kedaluwarsa.
     public boolean isValid() {
-        return usageLimit > 0 && validUntil.after(new Date());
+        return isEnabled() && usageLimit > 0 && validUntil.after(new Date());
     }
 
-
-    // Update discount percentage and optionally reset usage limit and/or validity.
-    public void updateDiscount(double newPercentage, int newUsageLimit, Date newValidUntil) {
-        this.discountPercentage = newPercentage;
-        this.usageLimit = newUsageLimit;
-        this.validUntil = newValidUntil;
-    }
 }

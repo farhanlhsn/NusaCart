@@ -21,6 +21,8 @@ public class SalesAnalyticsDTO {
     private Map<String, Long> orderStatusDistribution;
     private Map<String, Long> paymentStatusDistribution;
     private RevenueAnalyticsDTO revenueAnalytics;
+    /** Nilai parameter {@code period} yang diterima endpoint analitik. */
+    private List<String> supportedPeriods;
 
     @Data
     @AllArgsConstructor
@@ -32,7 +34,8 @@ public class SalesAnalyticsDTO {
         private Long totalProductsSold;
         private Double averageOrderValue;
         private Long totalCustomers;
-        private Double growthRate; // percentage growth compared to previous period
+        /** Persentase perubahan pendapatan dibanding periode sebelumnya; null bila periode itu tanpa penjualan. */
+        private Double growthRate;
     }
 
     @Data

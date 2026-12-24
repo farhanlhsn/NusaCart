@@ -11,6 +11,10 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+/**
+ * Produk untuk listing dan detail. {@code terjual}, {@code ratingAvg} (null jika belum ada ulasan),
+ * {@code ratingCount}, dan {@code isWishlisted} (false untuk tamu) diisi service per halaman, bukan per produk.
+ */
 @Data
 @Builder
 @NoArgsConstructor
@@ -32,8 +36,10 @@ public class ProductDTO {
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private Boolean isWishlisted;
-    private Long terjual; 
-    
+    private Long terjual;
+    private Double ratingAvg;
+    private Long ratingCount;
+
     public ProductDTO(ProductEntity product) {
         this.productId = product.getProductId();
         this.productName = product.getProductName();
@@ -49,6 +55,7 @@ public class ProductDTO {
         this.isActive = product.getIsActive();
         this.createdAt = product.getCreatedAt();
         this.updatedAt = product.getUpdatedAt();
-        this.terjual = 0L; 
+        this.terjual = 0L;
+        this.ratingCount = 0L;
     }
 }

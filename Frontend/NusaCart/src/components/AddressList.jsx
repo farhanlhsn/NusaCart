@@ -1,114 +1,101 @@
-import React, { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import useAuthStore from '../stores/authStore';
 import useAddressStore from '../stores/addressStore';
+import useConfirm from '../hooks/useConfirm';
+import { notify } from '../lib/notify';
 import AddressModal from './AddressModal';
+import Button from './ui/Button';
+import EmptyState from './ui/EmptyState';
 
-// --- KOMPONEN BARU: MANAJEMEN ALAMAT ---
-const AddressList = () => {
-    const { user } = useAuthStore();
-    const {
-        addresses,
-        loading,
-        error,
-        isModalOpen,
-        editingAddress,
-        fetchAddresses,
-        setMainAddress,
-        deleteAddress,
-        setEditingAddress,
-        setModalOpen
-    } = useAddressStore();
+/** Daftar alamat di halaman profil: tambah, ubah, hapus, dan jadikan utama. */
+export default function AddressList() {
+  const userId = useAuthStore((s) => s.user?.userId);
+  const confirm = useConfirm();
+  const { addresses, loading, error, isModalOpen, editingAddress, fetchAddresses, setMainAddress, deleteAddress, setEditingAddress, setModalOpen } =
+    useAddressStore();
+  const [busyId, setBusyId] = useState(null);
 
-    useEffect(() => {
-        if (user?.userId) {
-            fetchAddresses();
-        }
-    }, [user?.userId, fetchAddresses]);
+  useEffect(() => {
+    if (userId) fetchAddresses();
+  }, [userId, fetchAddresses]);
 
-    const handleDelete = async (addressId) => {
-        if (window.confirm("Apakah Anda yakin ingin menghapus alamat ini?")) {
-            await deleteAddress(addressId);
-        }
-    };
-    
-    const handleSetPrimary = async (addressId) => {
-        await setMainAddress(addressId);
-    };
+  const run = async (addressId, action, success) => {
+    setBusyId(addressId);
+    try {
+      await action(addressId);
+      notify.success(success);
+    } catch (err) {
+      notify.error(err.message);
+    } finally {
+      setBusyId(null);
+    }
+  };
 
-    const openAddModal = () => {
-        setEditingAddress(null);
-        setModalOpen(true);
-    };
+  const handleDelete = async (addressId) => {
+    const ok = await confirm({
+      title: 'Hapus alamat?',
+      message: 'Alamat ini akan dihapus dari daftar Anda. Pesanan yang sudah dibuat tidak terpengaruh.',
+      confirmText: 'Hapus',
+      danger: true,
+    });
+    if (ok) await run(addressId, deleteAddress, 'Alamat dihapus.');
+  };
 
-    const openEditModal = (address) => {
-        setEditingAddress(address);
-        setModalOpen(true);
-    };
+  const openModal = (address) => {
+    setEditingAddress(address);
+    setModalOpen(true);
+  };
 
-    return (
-        <div className="shadow-lg rounded-2xl p-6 bg-white">
-            <div className="flex justify-between items-center mb-6">
-                <h2 className="text-2xl font-bold text-gray-800">Daftar Alamat Saya</h2>
-                <button
-                    onClick={openAddModal}
-                    className="bg-red-500 text-white py-2 px-4 rounded-lg font-medium hover:bg-red-600 transition-colors"
-                >
-                    + Tambah Alamat Baru
-                </button>
-            </div>
+  return (
+    <div className="rounded-2xl bg-white p-4 shadow-lg sm:p-6">
+      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <h2 className="text-2xl font-bold text-gray-800">Daftar Alamat Saya</h2>
+        <Button onClick={() => openModal(null)}>+ Tambah Alamat Baru</Button>
+      </div>
 
-            {loading && <p>Memuat alamat...</p>}
-            {error && <p className="text-red-500">{error}</p>}
-            
-            {!loading && !error && addresses.length === 0 && (
-                <div className="text-center py-10 bg-gray-50 rounded-lg">
-                    <p className="text-gray-500">Anda belum memiliki alamat tersimpan.</p>
-                </div>
-            )}
-
-            <div className="space-y-4">
-                {addresses.map(address => (
-                    <div key={address.addressId} className="border rounded-lg p-4 flex justify-between items-start">
-                        <div>
-                            <div className="flex items-center gap-3 mb-2">
-                                <span className="font-semibold text-lg">{address.namaPenerima}</span>
-                                {address.utama && (
-                                    <span className="bg-green-100 text-green-700 text-xs font-semibold px-2.5 py-0.5 rounded-full">Utama</span>
-                                )}
-                            </div>
-                            <p className="text-gray-600">{address.phoneNumber}</p>
-                            <p className="text-gray-600">
-                                {`${address.jalan}, ${address.kelurahan}, ${address.kecamatan}, ${address.kotaKabupaten}, ${address.provinsi}, ${address.kodePos}`}
-                            </p>
-                        </div>
-                        <div className="flex flex-col items-end gap-2">
-                            <div className="flex gap-2">
-                                <button onClick={() => openEditModal(address)} className="text-blue-500 hover:underline">Ubah</button>
-                                <button onClick={() => handleDelete(address.addressId)} className="text-red-500 hover:underline">Hapus</button>
-                            </div>
-                             {!address.utama && (
-                                <button
-                                    onClick={() => handleSetPrimary(address.addressId)}
-                                    className="text-sm mt-2 border border-gray-300 px-3 py-1 rounded-md hover:bg-gray-100"
-                                    disabled={loading}
-                                >
-                                    Jadikan Utama
-                                </button>
-                            )}
-                        </div>
-                    </div>
-                ))}
-            </div>
-
-            {isModalOpen && (
-                <AddressModal
-                    address={editingAddress}
-                    onClose={() => setModalOpen(false)}
-                    onSuccess={fetchAddresses}
-                />
-            )}
+      {loading && addresses.length === 0 && <p className="text-gray-600">Memuat alamat...</p>}
+      {error && (
+        <div role="alert" className="mb-4 flex items-center justify-between gap-3 rounded-lg bg-brand-50 p-3 text-sm text-brand-700">
+          <span>{error}</span>
+          <Button size="sm" variant="secondary" onClick={fetchAddresses}>Coba Lagi</Button>
         </div>
-    );
-};
+      )}
 
-export default AddressList;
+      {!loading && !error && addresses.length === 0 && (
+        <EmptyState title="Belum ada alamat" description="Anda belum memiliki alamat tersimpan. Alamat pertama otomatis menjadi alamat utama." />
+      )}
+
+      <ul className="space-y-4">
+        {addresses.map((address) => (
+          <li key={address.addressId} className="flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <div className="mb-2 flex items-center gap-3">
+                <span className="text-lg font-semibold">{address.namaPenerima}</span>
+                {address.isUtama && <span className="rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-semibold text-green-700">Utama</span>}
+              </div>
+              <p className="text-gray-600">{address.phoneNumber}</p>
+              <p className="text-gray-600">
+                {`${address.jalan}, ${address.kelurahan}, ${address.kecamatan}, ${address.kotaKabupaten}, ${address.provinsi}, ${address.kodePos}`}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2 sm:flex-col sm:items-end">
+              <div className="flex gap-2">
+                <Button size="sm" variant="ghost" onClick={() => openModal(address)}>Ubah</Button>
+                <Button size="sm" variant="ghost" className="text-brand-600" onClick={() => handleDelete(address.addressId)} disabled={busyId === address.addressId}>
+                  Hapus
+                </Button>
+              </div>
+              {!address.isUtama && (
+                <Button size="sm" variant="secondary" onClick={() => run(address.addressId, setMainAddress, 'Alamat utama diperbarui.')} loading={busyId === address.addressId}>
+                  Jadikan Utama
+                </Button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      {isModalOpen && <AddressModal address={editingAddress} onClose={() => setModalOpen(false)} />}
+    </div>
+  );
+}
